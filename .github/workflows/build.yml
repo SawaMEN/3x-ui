@@ -47,4 +47,4 @@ jobs:
           name: x-ui-linux-amd64-${{ github.sha }}
           path: x-ui
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
