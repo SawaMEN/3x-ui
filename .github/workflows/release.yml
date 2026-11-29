@@ -95,6 +95,7 @@ jobs:
           path: internal/web/dist
           if-no-files-found: error
           compression-level: 0
+          retention-days: 1
 
   go-tests:
     name: Full Go release test gate (parallel to compilation)
@@ -390,6 +391,7 @@ jobs:
             x-ui-linux-${{ matrix.platform }}.tar.gz
             x-ui-linux-${{ matrix.platform }}.tar.gz.sha256
             x-ui-linux-${{ matrix.platform }}.sizes.json
+          retention-days: 1
 
   publish-stable:
     name: Publish verified stable archives
