@@ -165,6 +165,7 @@ jobs:
           name: telemt-linux-${{ matrix.platform }}
           path: ${{ runner.temp }}/telemt-build/telemt
           if-no-files-found: error
+          retention-days: 1
 
   build:
     needs: [frontend, telemt, resolve-telemt, resolve-core]
