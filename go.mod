@@ -3,7 +3,7 @@ module github.com/SawaMEN/3x-ui/v3
 go 1.27.4
 
 require (
-	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20260828
+	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261116
 	github.com/apernet/quic-go v0.61.1-0.20260806010916-184d081eef3e
 	github.com/caddyserver/certmagic v0.25.6
 	github.com/enfein/mieru/v3 v3.38.0
