@@ -16,6 +16,7 @@ type Source = {
   lastSuccess: string;
   lastAttempt: string;
   error?: string;
+  canRollback?: boolean;
 };
 type Mode = 'off' | 'observe' | 'filter';
 type Runtime = { mode: Mode; actual: Mode | 'unknown'; backend: string; packets: number; bytes: number; error?: string };
@@ -59,7 +60,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
     };
   }, [active, busy, revision]);
 
-  async function mutate(path: string, settings?: Settings | { mode: Mode } | Policy): Promise<boolean> {
+  async function mutate(path: string, settings?: Settings | { mode: Mode } | Policy | { id: string }): Promise<boolean> {
     if (busy) return false;
     setBusy(true);
     setError('');
@@ -121,7 +122,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
                   options={(['off', 'observe', 'filter'] as const).map((value) => ({ value, label: modeName(value) }))}
                   onChange={(mode: Mode) => {
                     if (mode === 'filter') {
-                      Modal.confirm({ title: l('Enable RST filtering?', 'Включить фильтрацию RST?'), content: l('Legitimate resets may also be dropped. Start with monitoring.', 'Легитимные пакеты RST тоже могут отбрасываться. Рекомендуется сначала наблюдение.'), onOk: () => mutate('/mode', { mode }) });
+                      Modal.confirm({ title: l('Enable RST filtering?', 'Включить фильтрацию RST?'), content: l('Legitimate resets may also be dropped. Start with monitoring.', 'Легитимные пакеты RST тоже могут отбрасываться. Рекомендуется сначала наблюдение.'), onOk: async () => { if (!await mutate('/mode', { mode })) throw new Error('Mode change failed'); } });
                     } else void mutate('/mode', { mode });
                   }} />
               </div>
@@ -164,7 +165,14 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
                       <Tag color={source.error ? 'warning' : source.hash ? 'success' : 'default'}>{source.error ? l('Error', 'Ошибка') : source.hash ? l('Ready', 'Готово') : l('Not loaded', 'Нет данных')}</Tag>
                     </div>
                     {source.error && <Alert type="warning" title={source.error} />}
-                    <Typography.Link href={source.url} target="_blank" rel="noreferrer">{l('Source', 'Источник')}</Typography.Link>
+                    <div className="anti-dpi-row">
+                      <Typography.Link href={source.url} target="_blank" rel="noreferrer">{l('Source', 'Источник')}</Typography.Link>
+                      {source.canRollback && <Button size="small" disabled={disabled} onClick={() => Modal.confirm({
+                        title: l('Restore previous IP list?', 'Восстановить предыдущий список IP?'),
+                        content: l('Only this source will be restored. Automatic updates remain enabled if configured.', 'Будет восстановлен только этот источник. Настройки автообновления сохранятся.'),
+                        onOk: async () => { if (!await mutate('/rollback', { id: source.id })) throw new Error('Rollback failed'); },
+                      })}>{l('Rollback', 'Откат')}</Button>}
+                    </div>
                   </div>
                 );
               })}

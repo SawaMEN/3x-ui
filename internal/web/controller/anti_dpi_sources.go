@@ -76,3 +76,17 @@ func (a *SettingController) antiDPISourcePolicyRollback(c *gin.Context) {
 	}
 	a.antiDPISourceStatus(c)
 }
+
+func (a *SettingController) antiDPISourceRollback(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	var req struct { ID string `json:"id"` }
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	if err := service.RollbackAntiDPISource(c.Request.Context(), req.ID); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	a.antiDPISourceStatus(c)
+}

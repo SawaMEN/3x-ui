@@ -134,6 +134,7 @@ func (a *SettingController) initRouter(g *gin.RouterGroup) {
 	g.GET("/anti-dpi/sources", a.antiDPISourceStatus)
 	g.POST("/anti-dpi/sources/settings", a.antiDPISourceSettings)
 	g.POST("/anti-dpi/sources/refresh", a.antiDPISourceRefresh)
+	g.POST("/anti-dpi/sources/rollback", a.antiDPISourceRollback)
 	g.POST("/anti-dpi/sources/mode", a.antiDPISourceMode)
 	g.POST("/anti-dpi/sources/policy", a.antiDPISourcePolicy)
 	g.POST("/anti-dpi/sources/policy/rollback", a.antiDPISourcePolicyRollback)

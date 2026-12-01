@@ -74,3 +74,22 @@ func TestAntiDPISourceSettingsValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAntiDPISourcePreviousGeneration(t *testing.T) {
+	t.Setenv("XUI_DB_FOLDER", t.TempDir())
+	old := antiDPICache{Entries: []string{"192.0.2.0/24"}}
+	old.Hash = antidpi.SourceHash(old.Entries)
+	next := antiDPICache{Entries: []string{"198.51.100.0/24"}}
+	next.Hash = antidpi.SourceHash(next.Entries)
+	if err := publishAntiDPICache("tspublock", antiDPICache{}, old); err != nil { t.Fatal(err) }
+	if err := publishAntiDPICache("tspublock", old, next); err != nil { t.Fatal(err) }
+	failed := next
+	failed.Error = "temporary error"
+	if err := publishAntiDPICache("tspublock", next, failed); err != nil { t.Fatal(err) }
+	previous, err := readAntiDPICacheAt(antiDPICachePath("tspublock")+".previous")
+	if err != nil || previous.Hash != old.Hash { t.Fatalf("previous cache: %v, %v", previous, err) }
+	if err := rollbackAntiDPICache("tspublock"); err != nil { t.Fatal(err) }
+	restored, err := readAntiDPICache("tspublock")
+	if err != nil || restored.Hash != old.Hash || restored.Error != "" { t.Fatalf("restored cache: %v, %v", restored, err) }
+	if err := rollbackAntiDPICache("tspublock"); err == nil { t.Fatal("duplicate rollback accepted") }
+}

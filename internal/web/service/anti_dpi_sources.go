@@ -46,6 +46,7 @@ type AntiDPISourceStatus struct {
 	LastSuccess time.Time `json:"lastSuccess"`
 	LastAttempt time.Time `json:"lastAttempt"`
 	Error string `json:"error,omitempty"`
+	CanRollback bool `json:"canRollback"`
 }
 
 type AntiDPIStatus struct {
@@ -92,8 +93,12 @@ func antiDPICachePath(id string) string {
 }
 
 func readAntiDPICache(id string) (antiDPICache, error) {
+	return readAntiDPICacheAt(antiDPICachePath(id))
+}
+
+func readAntiDPICacheAt(path string) (antiDPICache, error) {
 	var cache antiDPICache
-	f, err := os.Open(antiDPICachePath(id))
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) { return cache, nil }
 	if err != nil { return cache, err }
 	defer f.Close()
@@ -111,7 +116,10 @@ func readAntiDPICache(id string) (antiDPICache, error) {
 // Publish complete metadata and entries together. Failed downloads leave
 // the previous accepted list intact; no firewall state is modified here.
 func writeAntiDPICache(id string, cache antiDPICache) error {
-	path := antiDPICachePath(id)
+	return writeAntiDPICacheAt(antiDPICachePath(id), cache)
+}
+
+func writeAntiDPICacheAt(path string, cache antiDPICache) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil { return err }
 	f, err := os.CreateTemp(dir, ".source-*")
@@ -141,6 +149,9 @@ func GetAntiDPIStatus() (AntiDPIStatus, error) {
 			for _, ip := range cache.Entries {
 				if strings.ContainsRune(ip, ':') { entry.IPv6++ } else { entry.IPv4++ }
 			}
+		}
+		if previous, err := readAntiDPICacheAt(antiDPICachePath(source.ID)+".previous"); err == nil && previous.Hash != "" && previous.Hash != entry.Hash {
+			entry.CanRollback = true
 		}
 		status.Sources = append(status.Sources, entry)
 	}
@@ -212,7 +223,7 @@ func refreshAntiDPISources(ctx context.Context, automatic bool) error {
 			next.Error = ""
 		}
 		next.LastAttempt = now
-		if err := writeAntiDPICache(source.ID, next); err != nil {
+		if err := publishAntiDPICache(source.ID, old, next); err != nil {
 			failures = append(failures, fmt.Errorf("%s cache: %w", source.ID, err))
 		}
 	}
@@ -241,4 +252,53 @@ func RunAntiDPISourceScheduler(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// Preserve the last accepted generation before replacing it. Metadata-only
+// changes (304 responses or errors) never rotate the previous list.
+func publishAntiDPICache(id string, old, next antiDPICache) error {
+	if old.Hash != "" && old.Hash != next.Hash {
+		if err := writeAntiDPICacheAt(antiDPICachePath(id)+".previous", old); err != nil {
+			return fmt.Errorf("save previous source: %w", err)
+		}
+	}
+	return writeAntiDPICache(id, next)
+}
+
+func rollbackAntiDPICache(id string) error {
+	previous, err := readAntiDPICacheAt(antiDPICachePath(id)+".previous")
+	if err != nil { return err }
+	if previous.Hash == "" { return fmt.Errorf("no previous source generation") }
+	current, err := readAntiDPICache(id)
+	if err != nil { return err }
+	if previous.Hash == current.Hash { return fmt.Errorf("previous source is already current") }
+	// Validate the local backup as data again, including its source format.
+	var input strings.Builder
+	for _, entry := range previous.Entries {
+		if id == "govips" { input.WriteString("add blacklist-v4 ") }
+		input.WriteString(entry)
+		input.WriteByte('\n')
+	}
+	normalized, err := antidpi.ParseSource(id, strings.NewReader(input.String()))
+	if err != nil { return err }
+	if antidpi.SourceHash(normalized) != previous.Hash { return fmt.Errorf("invalid previous source generation") }
+	previous.Entries = normalized
+	previous.LastAttempt = time.Now().UTC()
+	previous.Error = ""
+	// Restore without rotating the backup; one previous accepted generation
+	// remains until the next successful changed download.
+	return writeAntiDPICache(id, previous)
+}
+
+func RollbackAntiDPISource(ctx context.Context, id string) error {
+	valid := false
+	for _, source := range antidpi.Sources() {
+		if source.ID == id { valid = true; break }
+	}
+	if !valid { return fmt.Errorf("unknown source") }
+	if !antiDPISourceMu.TryLock() { return fmt.Errorf("source refresh already running") }
+	err := rollbackAntiDPICache(id)
+	antiDPISourceMu.Unlock()
+	if err != nil { return err }
+	return ReconcileAntiDPI(ctx)
 }
