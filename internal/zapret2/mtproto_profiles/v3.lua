@@ -24,7 +24,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ]]
-- Zapret2 MTProto fix v3 — MTProxyL
+-- Zapret2 MTProto fix v3 — MTProxyL
 -- Профиль ios+all: обработка всех клиентов на этапе рукопожатия.
 -- https://github.com/Liafanx/MTProxyL
 

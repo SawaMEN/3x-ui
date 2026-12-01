@@ -61,4 +61,4 @@ jobs:
         env:
           XUI_BIN_FOLDER: ${{ runner.temp }}/3x-ui-bin
           ZAPRET2_UPSTREAM_SMOKE: '1'
-        run: go test ./internal/zapret2 -run TestOfficialNfqws2DryRunProfiles -v -count=1
+        run: go test ./internal/zapret2 -run 'TestOfficialNfqws2' -v -count=1
