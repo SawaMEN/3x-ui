@@ -19,10 +19,10 @@ func TestManagerRelaySafetyPreflight(t *testing.T) {
 				t.Fatalf("missing %q", fragment)
 			}
 		}
-		if strings.Count(script, "sport = :12345") != 2 || ports[0] != 23456 {
+		if strings.Count(script, "sport = :12345") != 6 || ports[0] != 23456 {
 			t.Fatal("duplicate port or caller slice mutated")
 		}
-		if strings.Index(script, "is occupied by a local listener") > strings.Index(script, "trap rollback 0") {
+		if strings.Index(script, "is occupied by a local listener") > strings.LastIndex(script, "trap rollback 0") {
 			t.Fatal("preflight must precede deployment")
 		}
 		if sh, err := exec.LookPath("sh"); err == nil {
@@ -82,7 +82,7 @@ func TestManagerRelayHealthReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := strings.Index(script, "if [ \"$#\" -gt 0 ] && [ \"$1\" = --check ]; then")
+	start := strings.LastIndex(script, "if [ \"$#\" -gt 0 ] && [ \"$1\" = --check ]; then")
 	if start < 0 {
 		t.Fatal("missing check mode")
 	}
@@ -107,5 +107,23 @@ func TestManagerRelayHealthReadOnly(t *testing.T) {
 	}
 	if _, err := managerRelayHealthScript(0); err == nil {
 		t.Fatal("accepted invalid relay ID")
+	}
+}
+
+
+func TestManagerRelayNativeBackend(t *testing.T) {
+	for _, addr := range []string{"203.0.113.5", "2001:db8::5"} {
+		script, err := managerRelayScript(9, netip.MustParseAddr(addr), []int{443}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fragment := range []string{"# XUI_RELAY_BACKEND_NFT", "foreign nftables table present", "nft --check --file", "nft --file", "fib daddr type local", "ct status dnat", "xui_relay_9", "nft --stateless --numeric", "iptables"} {
+			if !strings.Contains(script, fragment) {
+				t.Fatalf("missing %q", fragment)
+			}
+		}
+		if strings.Contains(script, "flush ruleset") {
+			t.Fatal("must not flush foreign tables")
+		}
 	}
 }
