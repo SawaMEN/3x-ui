@@ -91,7 +91,9 @@ func PrepareMTProtoProfile(p MTProtoProfile, queue int, luaPath string) (MTProto
 		return MTProtoCandidate{}, fmt.Errorf("unsupported iOS mode %q; exclusion requires a separate nftables policy", p.IOS)
 	}
 	root, err := filepath.Abs(Directory())
-	if err != nil { return MTProtoCandidate{}, err }
+	if err != nil {
+		return MTProtoCandidate{}, err
+	}
 	args := []string{
 		fmt.Sprintf("--qnum=%d", queue),
 		"--server",

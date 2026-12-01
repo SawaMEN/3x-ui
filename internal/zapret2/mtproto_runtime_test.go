@@ -5,91 +5,140 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestMTProtoFirewallGenerationIsLocalAndExclusive(t *testing.T){
-	workers:=[]mtprotoWorker{{port:8443,queue:2500,profile:MTProtoProfileV2},{port:9443,queue:2501,profile:MTProtoProfileV3}}
-	batch:=mtprotoFirewallBatch(true,workers)
-	for _,s:=range []string{"delete table inet xui_telemt_zapret2","ports { 8443, 9443 }","hook input","hook output","tcp dport 8443","tcp sport 9443","queue num 2501 bypass","ct reply packets 1-40"}{
-		if !strings.Contains(batch,s){t.Fatalf("missing %s: %s",s,batch)}
+func TestMTProtoFirewallGenerationIsLocalAndExclusive(t *testing.T) {
+	workers := []mtprotoWorker{{port: 8443, queue: 2500, profile: MTProtoProfileV2}, {port: 9443, queue: 2501, profile: MTProtoProfileV3}}
+	batch := mtprotoFirewallBatch(true, workers)
+	for _, s := range []string{"delete table inet xui_telemt_zapret2", "ports { 8443, 9443 }", "hook input", "hook output", "tcp dport 8443", "tcp sport 9443", "queue num 2501 bypass", "ct reply packets 1-40"} {
+		if !strings.Contains(batch, s) {
+			t.Fatalf("missing %s: %s", s, batch)
+		}
 	}
-	if strings.Contains(batch,"hook forward")||strings.Contains(batch,"xui_zapret2 ")||strings.Contains(batch,"flush ruleset"){t.Fatal("unrelated traffic affected")}
-	if _,err:=normalizeMTProtoPlans([]MTProtoProfile{{Ports:[]int{443}},{Ports:[]int{443}}});err==nil{t.Fatal("duplicate port accepted")}
+	if strings.Contains(batch, "hook forward") || strings.Contains(batch, "xui_zapret2 ") || strings.Contains(batch, "flush ruleset") {
+		t.Fatal("unrelated traffic affected")
+	}
+	if _, err := normalizeMTProtoPlans([]MTProtoProfile{{Ports: []int{443}}, {Ports: []int{443}}}); err == nil {
+		t.Fatal("duplicate port accepted")
+	}
 }
 
 func TestMTProtoRejectsStalePortOnRollback(t *testing.T) {
-	old:=[]mtprotoWorker{{port:443},{port:8443}}
-	if workersMatchRequestedPorts(old,[]MTProtoProfile{{Ports:[]int{443}}}){t.Fatal("removed port retained")}
-	if !workersMatchRequestedPorts(old,[]MTProtoProfile{{Ports:[]int{443}},{Ports:[]int{8443}}}){t.Fatal("valid previous generation rejected")}
+	old := []mtprotoWorker{{port: 443}, {port: 8443}}
+	if workersMatchRequestedPorts(old, []MTProtoProfile{{Ports: []int{443}}}) {
+		t.Fatal("removed port retained")
+	}
+	if !workersMatchRequestedPorts(old, []MTProtoProfile{{Ports: []int{443}}, {Ports: []int{8443}}}) {
+		t.Fatal("valid previous generation rejected")
+	}
 }
 
 func TestMTProtoRuleVerification(t *testing.T) {
-	workers:=[]mtprotoWorker{{port:8443,queue:2500,profile:MTProtoProfileV2}}
-	for _,form:=range []string{"queue num 2500 bypass","queue flags bypass to 2500","queue to 2500 bypass"}{
-		rules:="hook input\ntcp dport 8443 counter "+form+"\nhook output\ntcp sport 8443 counter "+form+"\n"
-		if !verifyMTProtoRules(rules,workers){t.Fatalf("valid queue representation rejected: %s",form)}
-		if verifyMTProtoRules(rules+"tcp dport 9443 queue num 2501 bypass\n",workers){t.Fatal("unexpected queue accepted")}
+	workers := []mtprotoWorker{{port: 8443, queue: 2500, profile: MTProtoProfileV2}}
+	for _, form := range []string{"queue num 2500 bypass", "queue flags bypass to 2500", "queue to 2500 bypass"} {
+		rules := "hook input\ntcp dport 8443 counter " + form + "\nhook output\ntcp sport 8443 counter " + form + "\n"
+		if !verifyMTProtoRules(rules, workers) {
+			t.Fatalf("valid queue representation rejected: %s", form)
+		}
+		if verifyMTProtoRules(rules+"tcp dport 9443 queue num 2501 bypass\n", workers) {
+			t.Fatal("unexpected queue accepted")
+		}
 	}
 }
 
 func TestMTProtoKernelRules(t *testing.T) {
-	if os.Getenv("XUI_MTPROTO_KERNEL_TEST")!="1"{t.Skip("requires isolated Linux network namespace")}
-	self,err:=os.Readlink("/proc/self/ns/net")
-	if err!=nil||os.Geteuid()!=0||self==os.Getenv("XUI_MTPROTO_HOST_NETNS")||os.Getenv("XUI_MTPROTO_HOST_NETNS")==""{t.Fatal("refusing host firewall mutations")}
-	ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second)
+	if os.Getenv("XUI_MTPROTO_KERNEL_TEST") != "1" {
+		t.Skip("requires isolated Linux network namespace")
+	}
+	self, err := os.Readlink("/proc/self/ns/net")
+	if err != nil || os.Geteuid() != 0 || self == os.Getenv("XUI_MTPROTO_HOST_NETNS") || os.Getenv("XUI_MTPROTO_HOST_NETNS") == "" {
+		t.Fatal("refusing host firewall mutations")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	run:=func(args ...string)string{
+	run := func(args ...string) string {
 		t.Helper()
-		out,err:=exec.CommandContext(ctx,"nft",args...).CombinedOutput()
-		if err!=nil{t.Fatalf("nft %v: %v %s",args,err,out)}
+		out, err := exec.CommandContext(ctx, "nft", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("nft %v: %v %s", args, err, out)
+		}
 		return string(out)
 	}
-	run("add","table","inet","mtproto_admin_test")
-	before:=run("-s","list","table","inet","mtproto_admin_test")
-	apply:=func(batch string){
+	run("add", "table", "inet", "mtproto_admin_test")
+	before := run("-s", "list", "table", "inet", "mtproto_admin_test")
+	apply := func(batch string) {
 		t.Helper()
-		cmd:=exec.CommandContext(ctx,"nft","-f","-")
-		cmd.Stdin=strings.NewReader(batch)
-		if out,err:=cmd.CombinedOutput();err!=nil{t.Fatalf("nft transaction: %v %s",err,out)}
+		cmd := exec.CommandContext(ctx, "nft", "-f", "-")
+		cmd.Stdin = strings.NewReader(batch)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("nft transaction: %v %s", err, out)
+		}
 	}
-	workers:=[]mtprotoWorker{{port:8443,queue:2500,profile:MTProtoProfileV2},{port:9443,queue:2501,profile:MTProtoProfileV3}}
-	apply(mtprotoFirewallBatch(false,workers))
-	if !verifyMTProtoRules(run("-n","list","table","inet",mtprotoTable),workers){t.Fatal("kernel rules not verified")}
-	apply(mtprotoFirewallBatch(true,workers[:1]))
-	if !verifyMTProtoRules(run("-n","list","table","inet",mtprotoTable),workers[:1]){t.Fatal("replacement not verified")}
-	apply(mtprotoFirewallBatch(true,nil))
-	if strings.Contains(run("list","tables"),mtprotoTable){t.Fatal("owned table remains")}
-	if run("-s","list","table","inet","mtproto_admin_test")!=before{t.Fatal("administrator table changed")}
+	workers := []mtprotoWorker{{port: 8443, queue: 2500, profile: MTProtoProfileV2}, {port: 9443, queue: 2501, profile: MTProtoProfileV3}}
+	apply(mtprotoFirewallBatch(false, workers))
+	if !verifyMTProtoRules(run("-n", "list", "table", "inet", mtprotoTable), workers) {
+		t.Fatal("kernel rules not verified")
+	}
+	apply(mtprotoFirewallBatch(true, workers[:1]))
+	if !verifyMTProtoRules(run("-n", "list", "table", "inet", mtprotoTable), workers[:1]) {
+		t.Fatal("replacement not verified")
+	}
+	apply(mtprotoFirewallBatch(true, nil))
+	if strings.Contains(run("list", "tables"), mtprotoTable) {
+		t.Fatal("owned table remains")
+	}
+	if run("-s", "list", "table", "inet", "mtproto_admin_test") != before {
+		t.Fatal("administrator table changed")
+	}
 }
 
 // Exercise the same staging helpers used for the real worker and upstream smoke test.
 func TestMTProtoStagePermissions(t *testing.T) {
 	stage, err := newMTProtoStage(t.TempDir())
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(stage, "34271.lua")
-	if err := writeMTProtoLua(path, "-- generated profile"); err != nil { t.Fatal(err) }
-	for _, tc := range []struct{ path string; mode os.FileMode }{{stage, 0o711}, {path, 0o644}} {
+	if err := writeMTProtoLua(path, "-- generated profile"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path string
+		mode os.FileMode
+	}{{stage, 0o711}, {path, 0o644}} {
 		info, err := os.Stat(tc.path)
-		if err != nil { t.Fatal(err) }
-		if info.Mode().Perm() != tc.mode { t.Fatalf("%s: mode %o, want %o", tc.path, info.Mode().Perm(), tc.mode) }
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != tc.mode {
+			t.Fatalf("%s: mode %o, want %o", tc.path, info.Mode().Perm(), tc.mode)
+		}
 	}
 }
 
 func TestMTProtoConntrackAccounting(t *testing.T) {
 	for _, initial := range []string{"0\n", "1\n", "invalid\n"} {
 		path := filepath.Join(t.TempDir(), "nf_conntrack_acct")
-		if err := os.WriteFile(path, []byte(initial), 0o600); err != nil { t.Fatal(err) }
+		if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		err := ensureMTProtoConntrackAccounting(path)
 		if initial == "invalid\n" {
-			if err == nil { t.Fatal("unexpected value accepted") }
+			if err == nil {
+				t.Fatal("unexpected value accepted")
+			}
 			continue
 		}
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		raw, err := os.ReadFile(path)
-		if err != nil || string(raw) != "1\n" { t.Fatalf("accounting not enabled: %q, %v", raw, err) }
+		if err != nil || string(raw) != "1\n" {
+			t.Fatalf("accounting not enabled: %q, %v", raw, err)
+		}
 	}
 	if err := ensureMTProtoConntrackAccounting(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("missing sysctl accepted")

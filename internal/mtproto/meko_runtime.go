@@ -192,8 +192,8 @@ func reconcileMekoProfiles(ctx context.Context, force bool) error {
 	}
 	// A changed inbound or newly installed component bypasses cooldown.
 	keyData, _ := json.Marshal(struct {
-		Desired     map[int]string
-		Ready       bool
+		Desired   map[int]string
+		Ready     bool
 		Available []int
 	}{desired, ready, availableMekoPorts(plans)})
 	key := string(keyData)

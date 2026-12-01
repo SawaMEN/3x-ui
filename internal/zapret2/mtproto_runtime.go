@@ -99,52 +99,62 @@ func normalizeMTProtoPlans(plans []MTProtoProfile) ([]MTProtoProfile, error) {
 	if len(out) > 32 {
 		return nil, errors.New("at most 32 advanced MTProto ports are supported")
 	}
-	sort.Slice(out,func(i,j int)bool{return out[i].Ports[0]<out[j].Ports[0]})
-	for i:=1;i<len(out);i++ {
-		if out[i-1].Ports[0]==out[i].Ports[0] {
-			return nil, fmt.Errorf("duplicate advanced MTProto port %d",out[i].Ports[0])
+	sort.Slice(out, func(i, j int) bool { return out[i].Ports[0] < out[j].Ports[0] })
+	for i := 1; i < len(out); i++ {
+		if out[i-1].Ports[0] == out[i].Ports[0] {
+			return nil, fmt.Errorf("duplicate advanced MTProto port %d", out[i].Ports[0])
 		}
 	}
-	return out,nil
+	return out, nil
 }
 
-func mtprotoTableExists(ctx context.Context) (bool,error) {
-	out,err:=exec.CommandContext(ctx,"nft","list","tables").CombinedOutput()
-	if err!=nil {
-		return false,fmt.Errorf("inspect MTProto nftables: %w: %s",err,strings.TrimSpace(string(out)))
+func mtprotoTableExists(ctx context.Context) (bool, error) {
+	out, err := exec.CommandContext(ctx, "nft", "list", "tables").CombinedOutput()
+	if err != nil {
+		return false, fmt.Errorf("inspect MTProto nftables: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	for _,line:=range strings.Split(string(out),"\n"){
-		if strings.Join(strings.Fields(line)," ")=="table inet "+mtprotoTable {return true,nil}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Join(strings.Fields(line), " ") == "table inet "+mtprotoTable {
+			return true, nil
+		}
 	}
-	return false,nil
+	return false, nil
 }
 
 func mtprotoFirewallBatch(exists bool, workers []mtprotoWorker) string {
 	var b strings.Builder
-	if exists {fmt.Fprintf(&b,"delete table inet %s\n",mtprotoTable)}
-	if len(workers)==0{return b.String()}
-	fmt.Fprintf(&b,"add table inet %s\nadd set inet %s ports { type inet_service; }\n",mtprotoTable,mtprotoTable)
-	ports:=make([]string,0,len(workers))
-	for _,w:=range workers{ports=append(ports,strconv.Itoa(w.port))}
-	fmt.Fprintf(&b,"add element inet %s ports { %s }\n",mtprotoTable,strings.Join(ports,", "))
+	if exists {
+		fmt.Fprintf(&b, "delete table inet %s\n", mtprotoTable)
+	}
+	if len(workers) == 0 {
+		return b.String()
+	}
+	fmt.Fprintf(&b, "add table inet %s\nadd set inet %s ports { type inet_service; }\n", mtprotoTable, mtprotoTable)
+	ports := make([]string, 0, len(workers))
+	for _, w := range workers {
+		ports = append(ports, strconv.Itoa(w.port))
+	}
+	fmt.Fprintf(&b, "add element inet %s ports { %s }\n", mtprotoTable, strings.Join(ports, ", "))
 	// Local listener traffic only: never forward traffic or process unrelated
 	// egress. Synthetic packets must not loop back through the NFQUEUE.
-	fmt.Fprintf(&b,"add chain inet %s input { type filter hook input priority mangle; policy accept; }\n",mtprotoTable)
-	fmt.Fprintf(&b,"add chain inet %s output { type filter hook output priority mangle; policy accept; }\n",mtprotoTable)
-	for _,w:=range workers{
-		in,out:="",""
-		if w.profile==MTProtoProfileV3 {
-			in=" ct original packets 1-40"
-			out=" ct reply packets 1-40"
+	fmt.Fprintf(&b, "add chain inet %s input { type filter hook input priority mangle; policy accept; }\n", mtprotoTable)
+	fmt.Fprintf(&b, "add chain inet %s output { type filter hook output priority mangle; policy accept; }\n", mtprotoTable)
+	for _, w := range workers {
+		in, out := "", ""
+		if w.profile == MTProtoProfileV3 {
+			in = " ct original packets 1-40"
+			out = " ct reply packets 1-40"
 		}
-		fmt.Fprintf(&b,"add rule inet %s input meta mark & 0x40000000 == 0 tcp dport %d ct direction original%s counter queue num %d bypass\n",mtprotoTable,w.port,in,w.queue)
-		fmt.Fprintf(&b,"add rule inet %s output meta mark & 0x40000000 == 0 tcp sport %d ct direction reply%s counter queue num %d bypass\n",mtprotoTable,w.port,out,w.queue)
+		fmt.Fprintf(&b, "add rule inet %s input meta mark & 0x40000000 == 0 tcp dport %d ct direction original%s counter queue num %d bypass\n", mtprotoTable, w.port, in, w.queue)
+		fmt.Fprintf(&b, "add rule inet %s output meta mark & 0x40000000 == 0 tcp sport %d ct direction reply%s counter queue num %d bypass\n", mtprotoTable, w.port, out, w.queue)
 	}
 	return b.String()
 }
 
-func stopMTProtoWorkers(workers []mtprotoWorker){
-	for _,w:=range workers{stopInstance(w.instance)}
+func stopMTProtoWorkers(workers []mtprotoWorker) {
+	for _, w := range workers {
+		stopInstance(w.instance)
+	}
 }
 
 // The generated Lua contains only profile logic and numeric settings, no secrets.
@@ -209,55 +219,86 @@ func ensureMTProtoConntrackAccounting(path string) error {
 	return nil
 }
 
-func startMTProtoWorker(ctx context.Context,c MTProtoCandidate,port,queue int)(mtprotoWorker,error){
+func startMTProtoWorker(ctx context.Context, c MTProtoCandidate, port, queue int) (mtprotoWorker, error) {
 	var empty mtprotoWorker
-	root,err:=filepath.Abs(Directory())
-	if err!=nil{return empty,err}
-	binary:=filepath.Join(root,"bin","nfqws2")
-	check:=exec.CommandContext(ctx,binary,append([]string{"--dry-run"},c.Args...)...)
-	check.Dir=root
-	if out,err:=check.CombinedOutput();err!=nil{
-		return empty,fmt.Errorf("MTProto %d profile validation: %w: %s",port,err,strings.TrimSpace(string(out)))
+	root, err := filepath.Abs(Directory())
+	if err != nil {
+		return empty, err
 	}
-	logDir:=filepath.Join(Directory(),"logs")
-	if err:=os.MkdirAll(logDir,0o700);err!=nil{return empty,err}
-	log,err:=os.OpenFile(filepath.Join(logDir,fmt.Sprintf("mtproto-%d.log",port)),os.O_CREATE|os.O_WRONLY|os.O_APPEND,0o600)
-	if err!=nil{return empty,err}
+	binary := filepath.Join(root, "bin", "nfqws2")
+	check := exec.CommandContext(ctx, binary, append([]string{"--dry-run"}, c.Args...)...)
+	check.Dir = root
+	if out, err := check.CombinedOutput(); err != nil {
+		return empty, fmt.Errorf("MTProto %d profile validation: %w: %s", port, err, strings.TrimSpace(string(out)))
+	}
+	logDir := filepath.Join(Directory(), "logs")
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		return empty, err
+	}
+	log, err := os.OpenFile(filepath.Join(logDir, fmt.Sprintf("mtproto-%d.log", port)), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return empty, err
+	}
 	defer log.Close()
-	runCtx,cancel:=context.WithCancel(context.Background())
-	cmd:=exec.CommandContext(runCtx,binary,c.Args...)
-	cmd.Dir=root
-	cmd.Stdout,cmd.Stderr=log,log
-	if err:=cmd.Start();err!=nil{cancel();return empty,err}
-	w:=mtprotoWorker{instance:&instance{cmd:cmd,done:make(chan struct{}),cancel:cancel},port:port,queue:queue,profile:c.Profile.Profile}
-	go func(){_ = cmd.Wait();cancel();close(w.done)}()
-	select{
-	case <-w.done:return empty,fmt.Errorf("MTProto %d NFQUEUE worker exited during startup",port)
-	case <-ctx.Done():stopInstance(w.instance);return empty,ctx.Err()
-	case <-time.After(150*time.Millisecond):return w,nil
+	runCtx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(runCtx, binary, c.Args...)
+	cmd.Dir = root
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return empty, err
+	}
+	w := mtprotoWorker{instance: &instance{cmd: cmd, done: make(chan struct{}), cancel: cancel}, port: port, queue: queue, profile: c.Profile.Profile}
+	go func() { _ = cmd.Wait(); cancel(); close(w.done) }()
+	select {
+	case <-w.done:
+		return empty, fmt.Errorf("MTProto %d NFQUEUE worker exited during startup", port)
+	case <-ctx.Done():
+		stopInstance(w.instance)
+		return empty, ctx.Err()
+	case <-time.After(150 * time.Millisecond):
+		return w, nil
 	}
 }
 
 func mtprotoWorkersHealthy(ctx context.Context, workers []mtprotoWorker) bool {
-	for _,w:=range workers{select{case <-w.done:return false;default:}}
-	out,err:=exec.CommandContext(ctx,"nft","-n","list","table","inet",mtprotoTable).CombinedOutput()
-	if err!=nil{return false}
-	return verifyMTProtoRules(string(out),workers)
+	for _, w := range workers {
+		select {
+		case <-w.done:
+			return false
+		default:
+		}
+	}
+	out, err := exec.CommandContext(ctx, "nft", "-n", "list", "table", "inet", mtprotoTable).CombinedOutput()
+	if err != nil {
+		return false
+	}
+	return verifyMTProtoRules(string(out), workers)
 }
 
-func verifyMTProtoRules(rules string,workers []mtprotoWorker) bool {
-	if !strings.Contains(rules,"hook input") || !strings.Contains(rules,"hook output"){return false}
-	if len(regexp.MustCompile(`\bqueue\s`).FindAllString(rules,-1))!=2*len(workers){return false}
-	for _,w:=range workers{
-		q:=regexp.MustCompile(`\bqueue (?:num `+strconv.Itoa(w.queue)+` bypass|flags bypass to `+strconv.Itoa(w.queue)+`|to `+strconv.Itoa(w.queue)+` bypass)(?:\s|$)`)
-		if len(q.FindAllString(rules,-1))!=2{return false}
-		in,out:=false,false
-		for _,line:=range strings.Split(rules,"\n"){
-			if !q.MatchString(line){continue}
-			in=in||strings.Contains(line,"tcp dport "+strconv.Itoa(w.port)+" ")
-			out=out||strings.Contains(line,"tcp sport "+strconv.Itoa(w.port)+" ")
+func verifyMTProtoRules(rules string, workers []mtprotoWorker) bool {
+	if !strings.Contains(rules, "hook input") || !strings.Contains(rules, "hook output") {
+		return false
+	}
+	if len(regexp.MustCompile(`\bqueue\s`).FindAllString(rules, -1)) != 2*len(workers) {
+		return false
+	}
+	for _, w := range workers {
+		q := regexp.MustCompile(`\bqueue (?:num ` + strconv.Itoa(w.queue) + ` bypass|flags bypass to ` + strconv.Itoa(w.queue) + `|to ` + strconv.Itoa(w.queue) + ` bypass)(?:\s|$)`)
+		if len(q.FindAllString(rules, -1)) != 2 {
+			return false
 		}
-		if !in||!out{return false}
+		in, out := false, false
+		for _, line := range strings.Split(rules, "\n") {
+			if !q.MatchString(line) {
+				continue
+			}
+			in = in || strings.Contains(line, "tcp dport "+strconv.Itoa(w.port)+" ")
+			out = out || strings.Contains(line, "tcp sport "+strconv.Itoa(w.port)+" ")
+		}
+		if !in || !out {
+			return false
+		}
 	}
 	return true
 }
@@ -277,96 +318,146 @@ func ReconcileMTProtoProfiles(ctx context.Context, helper string, plans []MTProt
 	defer installMu.Unlock()
 	mtprotoState.Lock()
 	defer mtprotoState.Unlock()
-	if len(plans)==0 && len(mtprotoState.workers)==0 {
-		if _,err:=exec.LookPath("nft");err!=nil{return nil}
-		if os.Geteuid()!=0{return nil}
+	if len(plans) == 0 && len(mtprotoState.workers) == 0 {
+		if _, err := exec.LookPath("nft"); err != nil {
+			return nil
+		}
+		if os.Geteuid() != 0 {
+			return nil
+		}
 	}
-	exists,err:=mtprotoTableExists(ctx)
-	if err!=nil{return err}
-	if len(plans)==0 && len(mtprotoState.workers)==0 && !exists{return nil}
+	exists, err := mtprotoTableExists(ctx)
+	if err != nil {
+		return err
+	}
+	if len(plans) == 0 && len(mtprotoState.workers) == 0 && !exists {
+		return nil
+	}
 	// A stale table after panel/worker failure must not permanently suppress
 	// the legacy limiter. Recovery has its own context and keeps a healthy
 	// previous generation if there is one.
-	defer func(){
-		if resultErr==nil{return}
-		recovery,cancel:=context.WithTimeout(context.Background(),20*time.Second)
+	defer func() {
+		if resultErr == nil {
+			return
+		}
+		recovery, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if len(mtprotoState.workers)>0 && workersMatchRequestedPorts(mtprotoState.workers,plans) && mtprotoWorkersHealthy(recovery,mtprotoState.workers){return}
-		present,err:=mtprotoTableExists(recovery)
-		if err!=nil{resultErr=errors.Join(resultErr,err);return}
+		if len(mtprotoState.workers) > 0 && workersMatchRequestedPorts(mtprotoState.workers, plans) && mtprotoWorkersHealthy(recovery, mtprotoState.workers) {
+			return
+		}
+		present, err := mtprotoTableExists(recovery)
+		if err != nil {
+			resultErr = errors.Join(resultErr, err)
+			return
+		}
 		if present {
-			if err:=commitMTProtoFirewall(recovery,helper,true,nil);err!=nil{
-				resultErr=errors.Join(resultErr,fmt.Errorf("restore MEKO V3: %w",err))
+			if err := commitMTProtoFirewall(recovery, helper, true, nil); err != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("restore MEKO V3: %w", err))
 				return
 			}
 		}
 		stopMTProtoWorkers(mtprotoState.workers)
-		if mtprotoState.stage!=""{_ = os.RemoveAll(mtprotoState.stage)}
-		mtprotoState.workers=nil
-		mtprotoState.plans=nil
-		mtprotoState.stage=""
+		if mtprotoState.stage != "" {
+			_ = os.RemoveAll(mtprotoState.stage)
+		}
+		mtprotoState.workers = nil
+		mtprotoState.plans = nil
+		mtprotoState.stage = ""
 	}()
-	if len(plans)>0 && !Installed(){return errors.New("install Zapret2 using the existing component manager first")}
-	for _,p:=range plans {
-		if p.Profile==MTProtoProfileV3{
-			if err := EnsureMTProtoConntrackAccounting(); err != nil { return err }
+	if len(plans) > 0 && !Installed() {
+		return errors.New("install Zapret2 using the existing component manager first")
+	}
+	for _, p := range plans {
+		if p.Profile == MTProtoProfileV3 {
+			if err := EnsureMTProtoConntrackAccounting(); err != nil {
+				return err
+			}
 			break
 		}
 	}
-	if reflect.DeepEqual(plans,mtprotoState.plans) && len(plans)>0 && exists && mtprotoWorkersHealthy(ctx,mtprotoState.workers){return nil}
+	if reflect.DeepEqual(plans, mtprotoState.plans) && len(plans) > 0 && exists && mtprotoWorkersHealthy(ctx, mtprotoState.workers) {
+		return nil
+	}
 	var fresh []mtprotoWorker
-	stage:=""
-	committed:=false
-	defer func(){if !committed{stopMTProtoWorkers(fresh);if stage!=""{_ = os.RemoveAll(stage)}}}()
-	bank:=1-mtprotoState.bank
-	if len(plans)>0{
-		root,absErr:=filepath.Abs(Directory())
-		if absErr!=nil{return absErr}
-		stage,err=newMTProtoStage(root)
-		if err!=nil{return err}
-		for i,p:=range plans{
-			port,queue:=p.Ports[0],MTProtoQueueStart+bank*32+i
-			lua:=filepath.Join(stage,fmt.Sprintf("%d.lua",port))
-			c,err:=PrepareMTProtoProfile(p,queue,lua)
-			if err!=nil{return err}
-			if err=writeMTProtoLua(lua,c.Lua);err!=nil{return err}
-			w,err:=startMTProtoWorker(ctx,c,port,queue)
-			if err!=nil{return err}
-			fresh=append(fresh,w)
+	stage := ""
+	committed := false
+	defer func() {
+		if !committed {
+			stopMTProtoWorkers(fresh)
+			if stage != "" {
+				_ = os.RemoveAll(stage)
+			}
+		}
+	}()
+	bank := 1 - mtprotoState.bank
+	if len(plans) > 0 {
+		root, absErr := filepath.Abs(Directory())
+		if absErr != nil {
+			return absErr
+		}
+		stage, err = newMTProtoStage(root)
+		if err != nil {
+			return err
+		}
+		for i, p := range plans {
+			port, queue := p.Ports[0], MTProtoQueueStart+bank*32+i
+			lua := filepath.Join(stage, fmt.Sprintf("%d.lua", port))
+			c, err := PrepareMTProtoProfile(p, queue, lua)
+			if err != nil {
+				return err
+			}
+			if err = writeMTProtoLua(lua, c.Lua); err != nil {
+				return err
+			}
+			w, err := startMTProtoWorker(ctx, c, port, queue)
+			if err != nil {
+				return err
+			}
+			fresh = append(fresh, w)
 		}
 	}
-	if err:=commitMTProtoFirewall(ctx,helper,exists,fresh);err!=nil{return err}
+	if err := commitMTProtoFirewall(ctx, helper, exists, fresh); err != nil {
+		return err
+	}
 	// Check the committed generation before freeing the previous queue bank.
-	if len(fresh)>0 && !mtprotoWorkersHealthy(ctx,fresh){
-		recovery,cancel:=context.WithTimeout(context.Background(),20*time.Second)
+	if len(fresh) > 0 && !mtprotoWorkersHealthy(ctx, fresh) {
+		recovery, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		previous:=mtprotoState.workers
-		if !workersMatchRequestedPorts(previous,plans){previous=nil}
-		if err:=commitMTProtoFirewall(recovery,helper,true,previous);err!=nil{
-			return errors.Join(errors.New("new MTProto generation failed verification"),err)
+		previous := mtprotoState.workers
+		if !workersMatchRequestedPorts(previous, plans) {
+			previous = nil
+		}
+		if err := commitMTProtoFirewall(recovery, helper, true, previous); err != nil {
+			return errors.Join(errors.New("new MTProto generation failed verification"), err)
 		}
 		return errors.New("new MTProto generation failed verification; previous rules restored")
 	}
-	old,oldStage:=mtprotoState.workers,mtprotoState.stage
-	mtprotoState.workers,mtprotoState.plans,mtprotoState.stage,mtprotoState.bank=fresh,plans,stage,bank
-	committed=true
+	old, oldStage := mtprotoState.workers, mtprotoState.stage
+	mtprotoState.workers, mtprotoState.plans, mtprotoState.stage, mtprotoState.bank = fresh, plans, stage, bank
+	committed = true
 	stopMTProtoWorkers(old)
-	if oldStage!=""{_ = os.RemoveAll(oldStage)}
+	if oldStage != "" {
+		_ = os.RemoveAll(oldStage)
+	}
 	return nil
 }
 
-func commitMTProtoFirewall(ctx context.Context,helper string,exists bool,workers []mtprotoWorker) error {
-	ports:=make([]string,0,len(workers))
-	for _,w:=range workers{ports=append(ports,strconv.Itoa(w.port))}
-	cmd:=exec.CommandContext(ctx,"/bin/bash",helper,"switch-nft")
-	// Never inherit administrative port overrides into the transaction.
-	for _,e:=range os.Environ(){
-		if !strings.HasPrefix(e,"TELEMT_PORTS=") && !strings.HasPrefix(e,"TELEMT_MEKO_SWITCH_PORTS="){cmd.Env=append(cmd.Env,e)}
+func commitMTProtoFirewall(ctx context.Context, helper string, exists bool, workers []mtprotoWorker) error {
+	ports := make([]string, 0, len(workers))
+	for _, w := range workers {
+		ports = append(ports, strconv.Itoa(w.port))
 	}
-	cmd.Env=append(cmd.Env,"TELEMT_MEKO_SWITCH_PORTS="+strings.Join(ports,","))
-	cmd.Stdin=strings.NewReader(mtprotoFirewallBatch(exists,workers))
-	if out,err:=cmd.CombinedOutput();err!=nil{
-		return fmt.Errorf("MTProto profile switch rejected: %w: %s",err,strings.TrimSpace(string(out)))
+	cmd := exec.CommandContext(ctx, "/bin/bash", helper, "switch-nft")
+	// Never inherit administrative port overrides into the transaction.
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(e, "TELEMT_PORTS=") && !strings.HasPrefix(e, "TELEMT_MEKO_SWITCH_PORTS=") {
+			cmd.Env = append(cmd.Env, e)
+		}
+	}
+	cmd.Env = append(cmd.Env, "TELEMT_MEKO_SWITCH_PORTS="+strings.Join(ports, ","))
+	cmd.Stdin = strings.NewReader(mtprotoFirewallBatch(exists, workers))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("MTProto profile switch rejected: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -374,9 +465,15 @@ func commitMTProtoFirewall(ctx context.Context,helper string,exists bool,workers
 // A removed or downgraded port must never retain an old advanced rule just
 // because another candidate fails. Fall back to the currently desired V3 set.
 func workersMatchRequestedPorts(workers []mtprotoWorker, plans []MTProtoProfile) bool {
-	ports:=make(map[int]bool,len(plans))
-	for _,p:=range plans {ports[p.Ports[0]]=true}
-	for _,w:=range workers {if !ports[w.port]{return false}}
+	ports := make(map[int]bool, len(plans))
+	for _, p := range plans {
+		ports[p.Ports[0]] = true
+	}
+	for _, w := range workers {
+		if !ports[w.port] {
+			return false
+		}
+	}
 	return true
 }
 
@@ -385,13 +482,19 @@ func workersMatchRequestedPorts(workers []mtprotoWorker, plans []MTProtoProfile)
 func StopMTProtoProfiles(ctx context.Context, helper string) error {
 	mtprotoState.Lock()
 	defer mtprotoState.Unlock()
-	if len(mtprotoState.workers)==0{return nil}
-	present,err:=mtprotoTableExists(ctx)
-	if err==nil && present {err=commitMTProtoFirewall(ctx,helper,true,nil)}
+	if len(mtprotoState.workers) == 0 {
+		return nil
+	}
+	present, err := mtprotoTableExists(ctx)
+	if err == nil && present {
+		err = commitMTProtoFirewall(ctx, helper, true, nil)
+	}
 	stopMTProtoWorkers(mtprotoState.workers)
-	if mtprotoState.stage!=""{_ = os.RemoveAll(mtprotoState.stage)}
-	mtprotoState.workers=nil
-	mtprotoState.plans=nil
-	mtprotoState.stage=""
+	if mtprotoState.stage != "" {
+		_ = os.RemoveAll(mtprotoState.stage)
+	}
+	mtprotoState.workers = nil
+	mtprotoState.plans = nil
+	mtprotoState.stage = ""
 	return err
 }
