@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"slices"
 )
 
 // IDs are fingerprints of freshly inspected rules, never executable client input.
@@ -178,7 +179,7 @@ func listExternalFirewallRulesForBackend(ctx context.Context, b firewallBackend)
 			if err != nil {
 				return nil, err
 			}
-			if len(args) < 2 || args[0] != "-A" || args[1] == managedIPTablesChain {
+			if len(args) < 2 || args[0] != "-A" || args[1] == managedIPTablesChain || (args[1] == "XUI-ANTIDPI" && strings.HasPrefix(legacyRuleComment(args), "3x-ui-antidpi:")) {
 				continue
 			}
 			owned := false
@@ -187,7 +188,7 @@ func listExternalFirewallRulesForBackend(ctx context.Context, b firewallBackend)
 					owned = true
 				}
 			}
-			if owned {
+			if owned || slices.Equal(args, strings.Fields(legacyHookRule())) {
 				continue
 			}
 			args[0] = "-D"

@@ -215,10 +215,25 @@ func reconcileAntiDPIModeLocked(ctx context.Context, mode string, requireActive 
 }
 
 func reconcileAntiDPIPolicyLocked(ctx context.Context, mode string, requireActive bool, policy antidpi.Policy) error {
+	currentMode, err := antiDPIMode()
+	if err != nil { return err }
+	backend, err := antiDPIBackend(currentMode)
+	if err != nil { return err }
+	if backend == "unsupported" {
+		if mode == "off" { return nil }
+		return fmt.Errorf("no supported Anti-DPI backend")
+	}
+	if mode != "off" {
+		if err := (&SettingService{}).setString(antiDPIBackendKey, backend); err != nil { return err }
+	}
+	if backend == "iptables-legacy" { return reconcileAntiDPILegacy(ctx, mode, requireActive, policy) }
+	return reconcileAntiDPINFT(ctx, mode, requireActive, policy)
+}
+
+func reconcileAntiDPINFT(ctx context.Context, mode string, requireActive bool, policy antidpi.Policy) error {
 	binary, err := exec.LookPath("nft")
 	if err != nil {
-		if mode == "off" { return nil }
-		return fmt.Errorf("native nftables is required")
+		return fmt.Errorf("native nftables is required: %w", err)
 	}
 	state, err := inspectAntiDPINFT(ctx, binary)
 	if err != nil { return err }
@@ -276,10 +291,20 @@ func GetAntiDPIRuntime() AntiDPIRuntime {
 	mode, err := antiDPIMode()
 	status := AntiDPIRuntime{Mode: mode, Actual: "unknown"}
 	if err != nil { status.Error = err.Error(); return status }
+	backend, err := antiDPIBackend(mode)
+	if err != nil { status.Error = err.Error(); return status }
+	if backend == "iptables-legacy" {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		status, err = getAntiDPILegacyRuntime(ctx)
+		status.Mode = mode
+		if err != nil { status.Error = err.Error() } else { status.Error = lastAntiDPIError() }
+		return status
+	}
 	binary, err := exec.LookPath("nft")
 	if err != nil {
-		status.Backend = "unsupported"
-		if mode == "off" { status.Actual = "off" } else { status.Error = "native nftables is required" }
+		status.Backend = backend
+		if mode == "off" && backend == "unsupported" { status.Actual = "off" } else { status.Error = "native nftables is required" }
 		return status
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
