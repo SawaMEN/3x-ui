@@ -89,7 +89,12 @@ download_latest() {
   mkdir -p "$TMP_DIR"
   curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 10 --max-time 180 -o "$TMP_DIR/$asset" "$base/$asset"
   curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 10 --max-time 60 -o "$TMP_DIR/$asset.sha256" "$base/$asset.sha256"
-  ( cd "$TMP_DIR"; sha256sum -c "$asset.sha256" )
+  # The upstream checksum file must authenticate the exact archive we use,
+  # not an arbitrary pathname supplied by the checksum file.
+  local digest
+  digest="$(awk 'NR == 1 {print $1}' "$TMP_DIR/$asset.sha256")"
+  [[ "$digest" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "Invalid Telemt SHA256 digest" >&2; return 1; }
+  ( cd "$TMP_DIR"; printf '%s  %s\\n' "$digest" "$asset" | sha256sum -c - )
   [[ "$(tar -tzf "$TMP_DIR/$asset")" == "telemt" ]] || { echo "Unexpected official Telemt archive layout" >&2; return 1; }
   tar -xzf "$TMP_DIR/$asset" -C "$TMP_DIR" --no-same-owner --no-same-permissions telemt
   chmod 0755 "$TMP_DIR/telemt"

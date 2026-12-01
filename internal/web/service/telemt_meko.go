@@ -458,7 +458,7 @@ func (TelemtService) RefreshMekoFix() (applyErr error) {
 			return fmt.Errorf("telemt meko: enable service: %w", err)
 		}
 	}
-	_, err := runTelemtMekoScript("apply", cfg)
+	_, err := runTelemtMekoScript("reconcile", cfg)
 	if err != nil {
 		return err
 	}

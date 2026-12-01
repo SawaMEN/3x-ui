@@ -55,15 +55,17 @@ normalize_rate() {
         */min) number="${value%/min}" ;;
         *) number="$value" ;;
     esac
-    [[ "$number" =~ ^[0-9]+$ ]] || return 1
-    (( 10#$number >= 1 && 10#$number <= 60000 )) || return 1
+    [[ "$number" =~ ^0*([1-9][0-9]{0,4})$ ]] || return 1
+    number="${BASH_REMATCH[1]}"
+    (( 10#$number <= 60000 )) || return 1
     printf '%d/minute\n' "$((10#$number))"
 }
 
 normalize_burst() {
     local value="$1"
-    [[ "$value" =~ ^[0-9]+$ ]] || return 1
-    (( 10#$value >= 1 && 10#$value <= 1000 )) || return 1
+    [[ "$value" =~ ^0*([1-9][0-9]{0,3})$ ]] || return 1
+    value="${BASH_REMATCH[1]}"
+    (( 10#$value <= 1000 )) || return 1
     printf '%d\n' "$((10#$value))"
 }
 
@@ -95,7 +97,7 @@ read_port() {
 }
 
 valid_port() {
-    [[ "$1" =~ ^[0-9]+$ ]] && (( 10#$1 >= 1 && 10#$1 <= 65535 ))
+    [[ "$1" =~ ^0*([1-9][0-9]{0,4})$ ]] && (( 10#${BASH_REMATCH[1]} <= 65535 ))
 }
 
 # Return sorted port/rate/burst triples. The matching sidecar TOML is the
@@ -103,7 +105,7 @@ valid_port() {
 # ever selected merely because it listens on the same server.
 collect_port_policies() {
     local p f rate burst ios_rate ios_burst
-    if [[ -n "${TELEMT_PORTS:-}" ]]; then
+    if [[ -v TELEMT_PORTS ]]; then
         local -a overridden=()
         IFS=', ' read -r -a overridden <<< "$TELEMT_PORTS"
         for p in "${overridden[@]}"; do
@@ -200,16 +202,21 @@ ensure_chain() {
 }
 
 remove() {
-    if command -v nft >/dev/null 2>&1; then
-        nft delete table inet xui_telemt_meko 2>/dev/null || true
+    local failed=0
+    if command -v nft >/dev/null 2>&1 && nft list table inet xui_telemt_meko >/dev/null 2>&1; then
+        if ! nft delete table inet xui_telemt_meko; then
+            log "Could not remove owned MEKO nftables table" >&2
+            failed=1
+        fi
     fi
-    type -P iptables >/dev/null 2>&1 || return 0
+    type -P iptables >/dev/null 2>&1 || return "$failed"
     remove_jump_all filter INPUT "$FILTER_CHAIN"
     remove_jump_all mangle PREROUTING "$MARK_CHAIN"
     iptables -t filter -F "$FILTER_CHAIN" 2>/dev/null || true
     iptables -t filter -X "$FILTER_CHAIN" 2>/dev/null || true
     iptables -t mangle -F "$MARK_CHAIN" 2>/dev/null || true
     iptables -t mangle -X "$MARK_CHAIN" 2>/dev/null || true
+    if (( failed )); then return 1; fi
     log "MEKO V3 rules removed"
 }
 
@@ -257,25 +264,24 @@ apply_nft() {
 }
 
 apply() {
-    # Disabling must always work, even when old rate/burst settings are invalid.
-    mapfile -t ports < <(collect_ports)
-    # The selected inbound's switch wins over obsolete global service
-    # settings (systemd passes those as environment variables). An explicit
-    # TELEMT_PORTS override is reserved for administrative/test commands.
-    if [[ ! -v TELEMT_PORTS ]]; then
-        if (( ${#ports[@]} > 0 )); then ENABLED=1; else ENABLED=0; fi
-    fi
-    if ! enabled; then
-        remove
-        log "MEKO V3 is disabled by panel settings"
+    # An explicit administrative disable must work even with invalid limits.
+    if [[ -v TELEMT_PORTS ]] && ! enabled; then
+        remove || return 1
         return 0
     fi
-
-    normalize_limits
+    if ! normalize_limits; then
+        mapfile -t ports < <(collect_ports)
+        if (( ${#ports[@]} == 0 )); then
+            remove || return 1
+            return 0
+        fi
+        return 2
+    fi
+    # Take one snapshot of selected ports and their policies; do not make
+    # decisions from a second discovery while sidecars rewrite configs.
     load_port_policies
-
     if (( ${#ports[@]} == 0 )); then
-        remove
+        remove || return 1
         log "No active Telemt MTProto ports found; rules left clean"
         return 0
     fi
@@ -390,7 +396,7 @@ status() {
     local -a applied_ports=() verified_ports=()
     local verified_all=true i
     local -A desired_rates=() desired_bursts=() desired_ios_rates=() desired_ios_bursts=()
-    normalize_limits
+    normalize_limits || return 2
     load_port_policies
     for i in "${!ports[@]}"; do
         desired_rates["${ports[$i]}"]="${port_rates[$i]}"
@@ -477,7 +483,6 @@ status() {
         fi
     fi
 
-    mapfile -t ports < <(collect_ports)
     if [[ ! -v TELEMT_PORTS ]]; then
         if (( ${#ports[@]} > 0 )); then ENABLED=1; else ENABLED=0; fi
     fi
@@ -491,9 +496,29 @@ status() {
     printf 'burst=%s\n' "$BURST"
 }
 
+reconcile() {
+    local snapshot desired applied verified
+    # The process-wide flock covers both status and apply. A healthy ruleset
+    # must keep its current counters and per-IP rate-limit buckets.
+    if snapshot="$(status)"; then
+        desired="$(sed -n 's/^ports=//p' <<< "$snapshot")"
+        applied="$(sed -n 's/^applied_ports=//p' <<< "$snapshot")"
+        verified="$(sed -n 's/^verified_ports=//p' <<< "$snapshot")"
+        if grep -qx 'enabled=true' <<< "$snapshot" && grep -qx 'installed=true' <<< "$snapshot" &&
+           [[ -n "$desired" && "$desired" == "$applied" && "$desired" == "$verified" ]]; then
+            return 0
+        fi
+        if [[ -z "$desired" ]] && grep -qx 'backend=none' <<< "$snapshot"; then
+            return 0
+        fi
+    fi
+    apply
+}
+
 case "${1:-apply}" in
     apply) apply ;;
+    reconcile) reconcile ;;
     remove) remove ;;
     status) status ;;
-    *) echo "Usage: $0 {apply|remove|status}" >&2; exit 2 ;;
+    *) echo "Usage: $0 {apply|reconcile|remove|status}" >&2; exit 2 ;;
 esac

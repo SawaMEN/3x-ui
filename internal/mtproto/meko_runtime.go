@@ -47,7 +47,7 @@ func applyMekoRules() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/bash", mekoHelperPath, "apply")
+	cmd := exec.CommandContext(ctx, "/bin/bash", mekoHelperPath, "reconcile")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if ctx.Err() != nil {

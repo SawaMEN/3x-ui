@@ -138,7 +138,9 @@ case "$*" in
     fi
     ;;
  '-n list set inet xui_telemt_meko ports') printf 'elements = { 443,\n 8443 }\n' ;;
- 'delete table inet xui_telemt_meko') touch "$MEKO_TEST_DIR/deleted"; rm -f "$MEKO_TEST_DIR/nft-installed" ;;
+ 'delete table inet xui_telemt_meko')
+    [[ "${MEKO_TEST_FAIL_REMOVE:-0}" != "1" ]] || exit 1
+    touch "$MEKO_TEST_DIR/deleted"; rm -f "$MEKO_TEST_DIR/nft-installed" ;;
  *) exit 1 ;;
 esac
 `
@@ -186,6 +188,14 @@ esac
 	}
 	if strings.Contains(string(batch), "flush table") {
 		t.Fatal("flush table retains named sets and breaks their re-creation")
+	}
+	// Reconciliation of a healthy policy must not reset live buckets.
+	if err := os.WriteFile(filepath.Join(dir, "batch"), append(batch, []byte("# sentinel\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run("reconcile", "1")
+	if current, err := os.ReadFile(filepath.Join(dir, "batch")); err != nil || !strings.Contains(string(current), "# sentinel") {
+		t.Fatalf("healthy reconcile rebuilt the firewall: %v", err)
 	}
 	// A syntax/kernel failure while replacing an existing nft table must
 	// leave its previous configuration intact and MUST NOT fall back to
@@ -262,6 +272,12 @@ esac
 		}
 	}
 
+	failedRemove := exec.Command("bash", helper, "apply")
+	failedRemove.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "MEKO_TEST_DIR="+dir,
+		"TELEMT_PORTS=8443,443", "TELEMT_MEKO_ENABLED=0", "MEKO_TEST_FAIL_REMOVE=1")
+	if out, err := failedRemove.CombinedOutput(); err == nil {
+		t.Fatalf("failed nft removal reported success: %s", out)
+	}
 	run("apply", "0")
 	if _, err := os.Stat(filepath.Join(dir, "deleted")); err != nil {
 		t.Fatal("disable did not remove owned nft table")
