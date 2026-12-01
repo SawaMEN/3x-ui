@@ -22,6 +22,8 @@ const antiDPIModeKey = "antiDPIModeV1"
 var antiDPIErrorMu sync.Mutex
 var antiDPILastError string
 var antiDPILastWarning string
+var antiDPILastCheck time.Time
+var antiDPILastSuccess time.Time
 
 func recordAntiDPIWarning(err error) {
 	antiDPIErrorMu.Lock()
@@ -41,8 +43,13 @@ func lastAntiDPIWarning() string {
 func recordAntiDPIError(err error) {
 	antiDPIErrorMu.Lock()
 	defer antiDPIErrorMu.Unlock()
+	antiDPILastCheck = time.Now().UTC()
 	antiDPILastError = ""
-	if err != nil { antiDPILastError = err.Error() }
+	if err != nil {
+		antiDPILastError = err.Error()
+	} else {
+		antiDPILastSuccess = antiDPILastCheck
+	}
 }
 
 func lastAntiDPIError() string {
@@ -59,6 +66,11 @@ type AntiDPIRuntime struct {
 	Bytes uint64 `json:"bytes"`
 	Error string `json:"error,omitempty"`
 	Warning string `json:"warning,omitempty"`
+	IPv4 bool `json:"ipv4"`
+	IPv6 bool `json:"ipv6"`
+	LastCheck time.Time `json:"lastCheck"`
+	LastSuccess time.Time `json:"lastSuccess"`
+	Generation string `json:"generation,omitempty"`
 	hash string
 	present bool
 }
@@ -190,8 +202,9 @@ func parseAntiDPINFTState(raw string) (AntiDPIRuntime, error) {
 		}
 	}
 	networkSets := 0
-	if sets["networks4"] { networkSets++ }
-	if sets["networks6"] { networkSets++ }
+	state.IPv4, state.IPv6 = sets["networks4"], sets["networks6"]
+	if state.IPv4 { networkSets++ }
+	if state.IPv6 { networkSets++ }
 	if !tableSeen || !chainSeen || count < 1 || count > 2 || count != networkSets || (sets["allow4"] && !sets["networks4"]) || (sets["allow6"] && !sets["networks6"]) { return state, fmt.Errorf("unrecognized Anti-DPI table layout") }
 	return state, nil
 }
@@ -320,9 +333,17 @@ func ReconcileAntiDPI(ctx context.Context) (result error) {
 	return reconcileAntiDPIModeLocked(ctx, mode, false)
 }
 
-func GetAntiDPIRuntime() AntiDPIRuntime {
+func GetAntiDPIRuntime() (status AntiDPIRuntime) {
+	defer func() {
+		antiDPIErrorMu.Lock()
+		status.LastCheck, status.LastSuccess = antiDPILastCheck, antiDPILastSuccess
+		antiDPIErrorMu.Unlock()
+		if status.Actual != "unknown" {
+			status.Generation = status.hash
+		}
+	}()
 	mode, err := antiDPIMode()
-	status := AntiDPIRuntime{Mode: mode, Actual: "unknown"}
+	status = AntiDPIRuntime{Mode: mode, Actual: "unknown"}
 	if err != nil { status.Error = err.Error(); return status }
 	backend, err := antiDPIBackend(mode)
 	if err != nil { status.Error = err.Error(); return status }

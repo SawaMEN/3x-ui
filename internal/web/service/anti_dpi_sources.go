@@ -49,6 +49,8 @@ type AntiDPISourceStatus struct {
 	LastAttempt time.Time `json:"lastAttempt"`
 	Error string `json:"error,omitempty"`
 	CanRollback bool `json:"canRollback"`
+	Enabled bool `json:"enabled"`
+	NextAttempt time.Time `json:"nextAttempt"`
 }
 
 type AntiDPIStatus struct {
@@ -165,17 +167,21 @@ func GetAntiDPIStatus() (AntiDPIStatus, error) {
 	if err != nil { return status, err }
 	if antiDPISourceMu.TryLock() { antiDPISourceMu.Unlock() } else { status.Refreshing = true }
 	for _, source := range allAntiDPISources(settings) {
-		entry := AntiDPISourceStatus{Source: source}
-		cache, err := readAntiDPICache(source.ID)
+		entry := AntiDPISourceStatus{Source: source, Enabled: antiDPISourceEnabled(settings, source.ID)}
+		cache, err := antiDPISummarizeCache(antiDPICachePath(source.ID))
 		if err != nil {
 			entry.Error = err.Error()
 		} else {
-			entry.Hash, entry.LastSuccess, entry.LastAttempt, entry.Error = cache.Hash, cache.LastSuccess, cache.LastAttempt, cache.Error
-			for _, ip := range cache.Entries {
-				if strings.ContainsRune(ip, ':') { entry.IPv6++ } else { entry.IPv4++ }
+			entry.Hash, entry.LastSuccess, entry.LastAttempt, entry.Error = cache.hash, cache.lastSuccess, cache.lastAttempt, cache.message
+			entry.IPv4, entry.IPv6 = cache.ipv4, cache.ipv6
+			if entry.Enabled && settings.Auto {
+				entry.NextAttempt = cache.lastAttempt.Add(time.Duration(settings.IntervalHours) * time.Hour)
+				if cache.lastAttempt.IsZero() {
+					entry.NextAttempt = time.Now().UTC()
+				}
 			}
 		}
-		if previous, err := readAntiDPICacheAt(antiDPICachePath(source.ID)+".previous"); err == nil && previous.Hash != "" && previous.Hash != entry.Hash {
+		if previous, err := antiDPISummarizeCache(antiDPICachePath(source.ID)+".previous"); err == nil && previous.hash != "" && previous.hash != entry.Hash {
 			entry.CanRollback = true
 		}
 		status.Sources = append(status.Sources, entry)

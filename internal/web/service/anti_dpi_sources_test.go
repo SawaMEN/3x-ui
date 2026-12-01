@@ -104,3 +104,33 @@ func TestAntiDPICountrySelection(t *testing.T) {
 		if antiDPISourceEnabled(settings, source.ID) != want { t.Fatalf("unexpected source selection %s", source.ID) }
 	}
 }
+
+func TestAntiDPISummaryInvalidatesOnReplace(t *testing.T) {
+	t.Setenv("XUI_DB_FOLDER", t.TempDir())
+	path := antiDPICachePath("tspublock")
+	old := antiDPICache{Entries: []string{"192.0.2.0/24"}}
+	old.Hash = antidpi.SourceHash(old.Entries)
+	if err := writeAntiDPICache("tspublock", old); err != nil {
+		t.Fatal(err)
+	}
+	first, err := antiDPISummarizeCache(path)
+	if err != nil || first.hash != old.Hash || first.ipv4 != 1 {
+		t.Fatalf("unexpected first summary: %+v, %v", first, err)
+	}
+	next := antiDPICache{Entries: []string{"2001:db8::/32"}}
+	next.Hash = antidpi.SourceHash(next.Entries)
+	if err := writeAntiDPICache("tspublock", next); err != nil {
+		t.Fatal(err)
+	}
+	second, err := antiDPISummarizeCache(path)
+	if err != nil || second.hash != next.Hash || second.ipv4 != 0 || second.ipv6 != 1 {
+		t.Fatalf("unexpected replaced summary: %+v, %v", second, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	missing, err := antiDPISummarizeCache(path)
+	if err != nil || missing.hash != "" {
+		t.Fatalf("missing cache returned stale metadata: %+v, %v", missing, err)
+	}
+}

@@ -305,6 +305,11 @@ func getAntiDPILegacyRuntime(ctx context.Context) (AntiDPIRuntime, error) {
 			return state, fmt.Errorf("IPv4/IPv6 Anti-DPI generations differ")
 		}
 		state.present, state.hash, state.Actual = true, s.hash, s.mode
+		if i == 0 {
+			state.IPv4 = true
+		} else {
+			state.IPv6 = true
+		}
 		state.Packets += s.packets
 		state.Bytes += s.bytes
 	}

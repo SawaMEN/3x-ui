@@ -17,9 +17,11 @@ type Source = {
   lastAttempt: string;
   error?: string;
   canRollback?: boolean;
+  enabled?: boolean;
+  nextAttempt?: string;
 };
 type Mode = 'off' | 'observe' | 'filter';
-type Runtime = { mode: Mode; actual: Mode | 'unknown'; backend: string; packets: number; bytes: number; error?: string; warning?: string };
+type Runtime = { mode: Mode; actual: Mode | 'unknown'; backend: string; packets: number; bytes: number; error?: string; warning?: string; ipv4: boolean; ipv6: boolean; lastCheck: string; lastSuccess: string; generation?: string };
 type Status = { settings: Settings; sources: Source[]; refreshing: boolean; runtime: Runtime; policy: PolicyState; eligiblePorts: number[] };
 
 const api = '/panel/api/setting/anti-dpi/sources';
@@ -89,7 +91,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
   const runtime = status?.runtime;
   const modeName = (mode?: string) => mode === 'filter' ? l('Filtering', 'Фильтрация') : mode === 'observe' ? l('Monitoring', 'Наблюдение') : mode === 'off' ? l('Off', 'Отключено') : l('Unknown', 'Неизвестно');
   const disabled = busy || Boolean(status?.refreshing);
-  const date = (value: string) =>
+  const date = (value?: string) =>
     value && !value.startsWith('0001-') ? new Date(value).toLocaleString(i18n.language) : '—';
   const selected = settings && (settings.tspu || settings.gov || (settings.countries?.length ?? 0) > 0);
   const total = status?.sources.reduce((sum, source) => sum + source.ipv4 + source.ipv6, 0);
@@ -138,6 +140,10 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
               </div>
               {runtime?.error && <Alert type="warning" title={runtime.error} />}
               {runtime?.warning && <Alert type="warning" title={runtime.warning} />}
+              {runtime && <div className="anti-dpi-row">
+                <Typography.Text type="secondary">{l('Active families', 'Активные семейства')}: {runtime.actual === 'unknown' ? '—' : [runtime.ipv4 && 'IPv4', runtime.ipv6 && 'IPv6'].filter(Boolean).join(' / ') || '—'}</Typography.Text>
+                <Typography.Text type="secondary">{l('Last successful reconciliation', 'Последняя успешная сверка')}: {date(runtime.lastSuccess)}</Typography.Text>
+              </div> }
               {runtime && runtime.mode !== runtime.actual && <Alert type="warning" title={l('Requested mode differs from active rules. Check sources and server support.', 'Выбранный режим не совпадает с действующими правилами. Проверьте списки и поддержку сервера.')} />}
               <Typography.Text type="secondary">{l('Counters reset when rules are replaced. This feature does not cover UDP or all forms of filtering.', 'Счётчики сбрасываются при замене правил. Функция не охватывает UDP и все виды фильтрации.')}</Typography.Text>
             </Space>
@@ -171,6 +177,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
                       <Tag color={source.error ? 'warning' : source.hash ? 'success' : 'default'}>{source.error ? l('Error', 'Ошибка') : source.hash ? l('Ready', 'Готово') : l('Not loaded', 'Нет данных')}</Tag>
                     </div>
                     {source.error && <Alert type="warning" title={source.error} />}
+                    {source.enabled && settings.auto && <Typography.Text type="secondary">{l('Next scheduled attempt', 'Следующая попытка обновления')}: {date(source.nextAttempt)}</Typography.Text>}
                     <div className="anti-dpi-row">
                       <Typography.Link href={source.url} target="_blank" rel="noreferrer">{l('Source', 'Источник')}</Typography.Link>
                       {source.canRollback && <Button size="small" disabled={disabled} onClick={() => Modal.confirm({
