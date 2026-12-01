@@ -1,0 +1,76 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"testing"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/antidpi"
+)
+
+func TestAntiDPISourceConditionalUpdate(t *testing.T) {
+	old := antiDPICache{Entries: []string{"192.0.2.0/24", "2001:db8::/32"}, ETag: `"old"`}
+	old.Hash = antidpi.SourceHash(old.Entries)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != old.ETag {
+			t.Error("missing conditional request header")
+		}
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	defer server.Close()
+	got, err := downloadAntiDPISource(context.Background(), antidpi.Source{ID: "tspublock", URL: server.URL}, old)
+	if err != nil || !reflect.DeepEqual(got, old) {
+		t.Fatalf("304 failed to preserve cache: %v, %v", got, err)
+	}
+}
+
+func TestAntiDPISourceRejectsBeforePublish(t *testing.T) {
+	old := antiDPICache{Entries: []string{"192.0.2.0/24", "2001:db8::/32"}}
+	old.Hash = antidpi.SourceHash(old.Entries)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintln(w, "192.0.2.0/24")
+	}))
+	defer server.Close()
+	got, err := downloadAntiDPISource(context.Background(), antidpi.Source{ID: "tspublock", URL: server.URL}, old)
+	if err == nil || !reflect.DeepEqual(got, old) {
+		t.Fatalf("rejected update did not preserve old cache: %v, %v", got, err)
+	}
+}
+
+func TestAntiDPICacheRoundTrip(t *testing.T) {
+	t.Setenv("XUI_DB_FOLDER", t.TempDir())
+	cache := antiDPICache{Entries: []string{"192.0.2.0/24"}}
+	cache.Hash = antidpi.SourceHash(cache.Entries)
+	if err := writeAntiDPICache("tspublock", cache); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readAntiDPICache("tspublock")
+	if err != nil || !reflect.DeepEqual(got, cache) {
+		t.Fatalf("read cache: %v, %v", got, err)
+	}
+	if err := os.WriteFile(antiDPICachePath("tspublock"), []byte(`{"entries":["192.0.2.0/24"],"hash":"incorrect"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readAntiDPICache("tspublock"); err == nil {
+		t.Fatal("accepted corrupt cache")
+	}
+}
+
+func TestAntiDPISourceSettingsValidation(t *testing.T) {
+	for _, cfg := range []AntiDPISourceSettings{
+		{IntervalHours: 0},
+		{IntervalHours: 169},
+		{IntervalHours: 6, Auto: true},
+	} {
+		if validateAntiDPISettings(cfg) == nil {
+			t.Fatalf("accepted invalid settings: %+v", cfg)
+		}
+	}
+	if err := validateAntiDPISettings(AntiDPISourceSettings{IntervalHours: 6, Auto: true, TSPU: true}); err != nil {
+		t.Fatal(err)
+	}
+}

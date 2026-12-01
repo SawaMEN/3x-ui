@@ -38,7 +38,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
       if (pending) return;
       pending = true;
       try {
-        const response = await HttpUtil.get<Status>(api, { silent: true, signal: controller.signal });
+        const response = await HttpUtil.get<Status>(api, undefined, { silent: true, signal: controller.signal });
         if (!response?.success || !response.obj) throw new Error(response?.msg || 'Status unavailable');
         if (!cancelled) setStatus(response.obj);
       } catch (err) {
@@ -104,7 +104,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
       </Card>
       {!status && !error && <Spin />}
       {!status && error && <Button onClick={() => setRevision((value) => value + 1)}>{l('Retry', 'Повторить')}</Button>}
-      {settings && (
+      {status && settings && (
         <>
           <Card size="small" title={l('IP sources', 'Источники IP')} extra={
             <Button icon={<ReloadOutlined />} loading={disabled} disabled={!selected} onClick={() => void mutate('/refresh')}>

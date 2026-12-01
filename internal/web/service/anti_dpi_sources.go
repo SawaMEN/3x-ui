@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"strings"
 	"time"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/antidpi"
@@ -97,7 +98,8 @@ func readAntiDPICache(id string) (antiDPICache, error) {
 	if err != nil { return cache, err }
 	if len(data) > antidpi.MaxSourceBytes { return cache, fmt.Errorf("cache exceeds size limit") }
 	if err := json.Unmarshal(data, &cache); err != nil { return cache, err }
-	if len(cache.Entries) > 0 && cache.Hash != antidpi.SourceHash(cache.Entries) {
+	if len(cache.Entries) > antidpi.MaxSourceEntries { return cache, fmt.Errorf("cache exceeds entry limit") }
+	if (len(cache.Entries) == 0 && cache.Hash != "") || (len(cache.Entries) > 0 && cache.Hash != antidpi.SourceHash(cache.Entries)) {
 		return cache, fmt.Errorf("cache checksum mismatch")
 	}
 	return cache, nil
@@ -113,6 +115,9 @@ func writeAntiDPICache(id string, cache antiDPICache) error {
 	if err != nil { return err }
 	defer os.Remove(f.Name())
 	if err := json.NewEncoder(f).Encode(cache); err != nil { _ = f.Close(); return err }
+	info, err := f.Stat()
+	if err != nil { _ = f.Close(); return err }
+	if info.Size() > antidpi.MaxSourceBytes { _ = f.Close(); return fmt.Errorf("cache exceeds size limit") }
 	if err := f.Sync(); err != nil { _ = f.Close(); return err }
 	if err := f.Close(); err != nil { return err }
 	return os.Rename(f.Name(), path)
@@ -131,7 +136,7 @@ func GetAntiDPIStatus() (AntiDPIStatus, error) {
 		} else {
 			entry.Hash, entry.LastSuccess, entry.LastAttempt, entry.Error = cache.Hash, cache.LastSuccess, cache.LastAttempt, cache.Error
 			for _, ip := range cache.Entries {
-				if bytes.ContainsRune([]byte(ip), ':') { entry.IPv6++ } else { entry.IPv4++ }
+				if strings.ContainsRune(ip, ':') { entry.IPv6++ } else { entry.IPv4++ }
 			}
 		}
 		status.Sources = append(status.Sources, entry)
