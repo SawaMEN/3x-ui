@@ -1,8 +1,8 @@
 package zapret2
 
 // MTProto server-side profiles are separate from the outbound SOCKS profiles.
-// This preparation layer does not change host firewall rules or start workers.
-// It is used by the upstream smoke test before lifecycle integration.
+// Candidate preparation is pure; the existing MEKO runtime commits the
+// validated profiles and their firewall rules separately.
 import (
 	_ "embed"
 	"fmt"

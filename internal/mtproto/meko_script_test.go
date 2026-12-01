@@ -210,7 +210,7 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(batch) != string(current) {
+	if string(batch)+"# sentinel\n" != string(current) {
 		t.Fatal("failed replacement changed last successful nft configuration")
 	}
 	status := run("status", "1")

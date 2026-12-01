@@ -103,10 +103,13 @@ func applyMekoRules() {
 	defer mekoSync.run.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
 	if err := ReconcileMekoProfiles(ctx); err != nil {
 		logger.Warningf("mtproto: advanced profile reconcile failed: %v", err)
 	}
+	cancel()
+	// Give legacy recovery its own time budget even when worker startup timed out.
+	ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/bash", mekoHelperPath, "reconcile")
 	out, err := cmd.CombinedOutput()
 	if err != nil {

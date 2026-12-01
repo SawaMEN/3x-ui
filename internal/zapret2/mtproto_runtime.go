@@ -150,9 +150,17 @@ func mtprotoWorkersHealthy(ctx context.Context, workers []mtprotoWorker) bool {
 	out,err:=exec.CommandContext(ctx,"nft","-n","list","table","inet",mtprotoTable).CombinedOutput()
 	if err!=nil{return false}
 	rules:=string(out)
+	if !strings.Contains(rules,"hook input") || !strings.Contains(rules,"hook output"){return false}
 	for _,w:=range workers{
 		q:=regexp.MustCompile("queue (num "+strconv.Itoa(w.queue)+" bypass|flags bypass to "+strconv.Itoa(w.queue)+")")
 		if len(q.FindAllString(rules,-1))!=2{return false}
+		in,out:=false,false
+		for _,line:=range strings.Split(rules,"\n"){
+			if !q.MatchString(line){continue}
+			in=in||strings.Contains(line,"tcp dport "+strconv.Itoa(w.port)+" ")
+			out=out||strings.Contains(line,"tcp sport "+strconv.Itoa(w.port)+" ")
+		}
+		if !in||!out{return false}
 	}
 	return true
 }
@@ -160,7 +168,7 @@ func mtprotoWorkersHealthy(ctx context.Context, workers []mtprotoWorker) bool {
 // ReconcileMTProtoProfiles stages a fresh generation on an alternate queue
 // bank, then delegates the single firewall transaction to the existing MEKO
 // helper. Old workers stay alive until the kernel accepts the entire switch.
-func ReconcileMTProtoProfiles(ctx context.Context,helper string,plans []MTProtoProfile) error {
+func ReconcileMTProtoProfiles(ctx context.Context,helper string,plans []MTProtoProfile) (resultErr error) {
 	plans,err:=normalizeMTProtoPlans(plans)
 	if err!=nil{return err}
 	installMu.Lock()
@@ -174,6 +182,28 @@ func ReconcileMTProtoProfiles(ctx context.Context,helper string,plans []MTProtoP
 	exists,err:=mtprotoTableExists(ctx)
 	if err!=nil{return err}
 	if len(plans)==0 && len(mtprotoState.workers)==0 && !exists{return nil}
+	// A stale table after panel/worker failure must not permanently suppress
+	// the legacy limiter. Recovery has its own context and keeps a healthy
+	// previous generation if there is one.
+	defer func(){
+		if resultErr==nil{return}
+		recovery,cancel:=context.WithTimeout(context.Background(),20*time.Second)
+		defer cancel()
+		if len(mtprotoState.workers)>0 && mtprotoWorkersHealthy(recovery,mtprotoState.workers){return}
+		present,err:=mtprotoTableExists(recovery)
+		if err!=nil{resultErr=errors.Join(resultErr,err);return}
+		if present {
+			if err:=commitMTProtoFirewall(recovery,helper,true,nil);err!=nil{
+				resultErr=errors.Join(resultErr,fmt.Errorf("restore MEKO V3: %w",err))
+				return
+			}
+		}
+		stopMTProtoWorkers(mtprotoState.workers)
+		if mtprotoState.stage!=""{_ = os.RemoveAll(mtprotoState.stage)}
+		mtprotoState.workers=nil
+		mtprotoState.plans=nil
+		mtprotoState.stage=""
+	}()
 	if reflect.DeepEqual(plans,mtprotoState.plans) && len(plans)>0 && exists && mtprotoWorkersHealthy(ctx,mtprotoState.workers){return nil}
 	if len(plans)>0 && !Installed(){return errors.New("install Zapret2 using the existing component manager first")}
 	for _,p:=range plans {
@@ -203,22 +233,36 @@ func ReconcileMTProtoProfiles(ctx context.Context,helper string,plans []MTProtoP
 			fresh=append(fresh,w)
 		}
 	}
-	ports:=make([]string,0,len(fresh))
-	for _,w:=range fresh{ports=append(ports,strconv.Itoa(w.port))}
-	cmd:=exec.CommandContext(ctx,"/bin/bash",helper,"switch-nft")
-	// Never inherit administrative port overrides into the transaction.
-	for _,e:=range os.Environ(){
-		if !strings.HasPrefix(e,"TELEMT_PORTS=") && !strings.HasPrefix(e,"TELEMT_MEKO_SWITCH_PORTS="){cmd.Env=append(cmd.Env,e)}
-	}
-	cmd.Env=append(cmd.Env,"TELEMT_MEKO_SWITCH_PORTS="+strings.Join(ports,","))
-	cmd.Stdin=strings.NewReader(mtprotoFirewallBatch(exists,fresh))
-	if out,err:=cmd.CombinedOutput();err!=nil{
-		return fmt.Errorf("MTProto profile switch rejected; previous generation retained: %w: %s",err,strings.TrimSpace(string(out)))
+	if err:=commitMTProtoFirewall(ctx,helper,exists,fresh);err!=nil{return err}
+	// Check the committed generation before freeing the previous queue bank.
+	if len(fresh)>0 && !mtprotoWorkersHealthy(ctx,fresh){
+		recovery,cancel:=context.WithTimeout(context.Background(),20*time.Second)
+		defer cancel()
+		if err:=commitMTProtoFirewall(recovery,helper,true,mtprotoState.workers);err!=nil{
+			return errors.Join(errors.New("new MTProto generation failed verification"),err)
+		}
+		return errors.New("new MTProto generation failed verification; previous rules restored")
 	}
 	old,oldStage:=mtprotoState.workers,mtprotoState.stage
 	mtprotoState.workers,mtprotoState.plans,mtprotoState.stage,mtprotoState.bank=fresh,plans,stage,bank
 	committed=true
 	stopMTProtoWorkers(old)
 	if oldStage!=""{_ = os.RemoveAll(oldStage)}
+	return nil
+}
+
+func commitMTProtoFirewall(ctx context.Context,helper string,exists bool,workers []mtprotoWorker) error {
+	ports:=make([]string,0,len(workers))
+	for _,w:=range workers{ports=append(ports,strconv.Itoa(w.port))}
+	cmd:=exec.CommandContext(ctx,"/bin/bash",helper,"switch-nft")
+	// Never inherit administrative port overrides into the transaction.
+	for _,e:=range os.Environ(){
+		if !strings.HasPrefix(e,"TELEMT_PORTS=") && !strings.HasPrefix(e,"TELEMT_MEKO_SWITCH_PORTS="){cmd.Env=append(cmd.Env,e)}
+	}
+	cmd.Env=append(cmd.Env,"TELEMT_MEKO_SWITCH_PORTS="+strings.Join(ports,","))
+	cmd.Stdin=strings.NewReader(mtprotoFirewallBatch(exists,workers))
+	if out,err:=cmd.CombinedOutput();err!=nil{
+		return fmt.Errorf("MTProto profile switch rejected: %w: %s",err,strings.TrimSpace(string(out)))
+	}
 	return nil
 }

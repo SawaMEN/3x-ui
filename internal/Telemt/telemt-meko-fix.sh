@@ -305,15 +305,19 @@ switch_nft() {
     load_port_policies
     local batch
     batch="$(mktemp)" || return 1
+    trap 'rm -f "$batch"' EXIT
     if ! { emit_nft && cat; } > "$batch"; then
         rm -f "$batch"
+        trap - EXIT
         return 1
     fi
     if ! nft -c -f "$batch" || ! nft -f "$batch"; then
         rm -f "$batch"
+        trap - EXIT
         return 1
     fi
     rm -f "$batch"
+    trap - EXIT
 }
 
 apply() {
