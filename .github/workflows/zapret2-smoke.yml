@@ -7,6 +7,10 @@ on:
       - 'internal/mtproto/**'
       - 'internal/Telemt/telemt-meko-fix.sh'
       - 'internal/web/service/zapret2_virtual*.go'
+      - 'internal/web/service/telemt_meko.go'
+      - 'frontend/src/pages/inbounds/form/protocols/MtprotoMekoStatus.tsx'
+      - 'frontend/src/pages/inbounds/form/protocols/mtproto.tsx'
+      - 'frontend/src/test/mtproto-meko-status.test.tsx'
       - '.github/workflows/zapret2-smoke.yml'
   push:
     branches:
@@ -17,6 +21,10 @@ on:
       - 'internal/mtproto/**'
       - 'internal/Telemt/telemt-meko-fix.sh'
       - 'internal/web/service/zapret2_virtual*.go'
+      - 'internal/web/service/telemt_meko.go'
+      - 'frontend/src/pages/inbounds/form/protocols/MtprotoMekoStatus.tsx'
+      - 'frontend/src/pages/inbounds/form/protocols/mtproto.tsx'
+      - 'frontend/src/test/mtproto-meko-status.test.tsx'
       - '.github/workflows/zapret2-smoke.yml'
   workflow_dispatch:
 
@@ -89,3 +97,19 @@ jobs:
           go test -c -o "$RUNNER_TEMP/mtproto-nft.test" ./internal/zapret2
           host_netns=$(readlink /proc/self/ns/net)
           sudo unshare --net -- env XUI_MTPROTO_KERNEL_TEST=1 XUI_MTPROTO_HOST_NETNS="$host_netns" "$RUNNER_TEMP/mtproto-nft.test" -test.v -test.run '^TestMTProtoKernelRules$' -test.timeout=1m
+  meko-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Test MEKO dependency warnings and status transitions
+        run: npm test -- --project components src/test/mtproto-meko-status.test.tsx

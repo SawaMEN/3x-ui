@@ -24463,6 +24463,37 @@
         }
       }
     },
+    "/panel/api/telemt/diagnostics/dcs": {
+      "get": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Read Telemt MTProto upstream and data-center diagnostics.",
+        "operationId": "get_panel_api_telemt_diagnostics_dcs",
+        "description": "Authenticated, bounded snapshot of local managed MTProto instances, upstream readiness and native DC statistics. Unknown metrics remain null. No control credentials or client secrets are returned.",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/telemt/webproxy/diagnostics": {
       "get": {
         "tags": [

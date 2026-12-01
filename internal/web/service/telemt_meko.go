@@ -244,6 +244,7 @@ func (TelemtService) GetMekoConfig() TelemtMekoConfig {
 }
 
 func mergeMekoProfileStatus(cfg *TelemtMekoConfig) {
+	cfg.Provision = zapret2.MTProtoProvisionStatus()
 	desired, err := mtproto.DesiredMekoProfiles()
 	if err != nil {
 		if cfg.StatusError == "" {
@@ -252,7 +253,6 @@ func mergeMekoProfileStatus(cfg *TelemtMekoConfig) {
 		return
 	}
 	cfg.DesiredProfiles = desired
-	cfg.Provision = zapret2.MTProtoProvisionStatus()
 	cfg.ActiveProfiles = make(map[int]string)
 	cfg.PortBackends = make(map[int]string)
 	verified := make(map[int]bool)

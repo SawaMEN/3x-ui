@@ -97,7 +97,7 @@ export default function MtprotoMekoStatus() {
     !!port &&
     status?.appliedPorts?.includes(port) &&
     status?.verifiedPorts?.includes(port);
-  const message = !active ? status?.statusError : undefined;
+  const message = wanted && !active ? status?.statusError : undefined;
   const backend = port ? status?.portBackends?.[port] || status?.backend : status?.backend;
   const actualProfile = port ? status?.activeProfiles?.[port] : undefined;
   const provision = status?.provision;
