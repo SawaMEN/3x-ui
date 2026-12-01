@@ -8,6 +8,7 @@ on:
       - '.github/workflows/zapret2-smoke.yml'
   push:
     branches:
+      - main
       - feature/zapret2-virtual-outbound
     paths:
       - 'internal/zapret2/**'
