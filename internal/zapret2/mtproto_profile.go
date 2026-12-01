@@ -12,6 +12,9 @@ import (
 	"strings"
 )
 
+//go:embed mtproto_profiles/common.lua
+var mtprotoCommonLua string
+
 //go:embed mtproto_profiles/v2.lua
 var mtprotoV2Lua string
 
@@ -133,5 +136,5 @@ func PrepareMTProtoProfile(p MTProtoProfile, queue int, luaPath string) (MTProto
 		return MTProtoCandidate{}, fmt.Errorf("unknown MTProto profile %q", p.Profile)
 	}
 	args = append(args, "--new")
-	return MTProtoCandidate{Profile:p, Lua:lua, Args:args}, nil
+	return MTProtoCandidate{Profile:p, Lua:mtprotoCommonLua + "\n" + lua, Args:args}, nil
 }

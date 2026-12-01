@@ -22,6 +22,9 @@ func TestPrepareMTProtoProfile(t *testing.T) {
 			!strings.Contains(c.Lua, "Copyright (c) 2026 LiafanX") {
 			t.Fatalf("unexpected candidate: %v", c.Args)
 		}
+		if strings.Count(c.Lua, "local function is_ios_syn(") != 1 {
+			t.Fatal("common TCP classifier must be included exactly once")
+		}
 		for _, marker := range []string{"@WINDOW@", "@IOS_MSS@", "@HOLD@", "@TOTAL@", "@CHOP@", "${", "$("} {
 			if strings.Contains(c.Lua, marker) {
 				t.Fatalf("unexpanded Lua marker %s", marker)

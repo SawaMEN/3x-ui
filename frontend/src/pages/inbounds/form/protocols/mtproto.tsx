@@ -277,9 +277,9 @@ export default function MtprotoFields({
               >
                 <Select options={[
                   { value: 'auto', label: ru ? 'Авто — рекомендуемый' : 'Auto — recommended' },
-                  { value: 'meko-v3', label: 'MEKO V3' },
-                  { value: 'zapret2-v2', label: 'Zapret2 v2 (MEKO V4.2 / MTProxyL)' },
-                  { value: 'zapret2-v3', label: 'Zapret2 v3 (MTProxyL)' },
+                  { value: 'meko-v3', label: ru ? 'Классический SYN-лимитер (MEKO V3)' : 'Classic SYN limiter (MEKO V3)' },
+                  { value: 'zapret2-v2', label: ru ? 'Zapret2 · контроль TCP-окна (v2)' : 'Zapret2 · TCP window control (v2)' },
+                  { value: 'zapret2-v3', label: ru ? 'Zapret2 · PAWS (v3)' : 'Zapret2 · PAWS (v3)' },
                 ]} />
               </FormField>
               <MtprotoMekoStatus />

@@ -40,13 +40,7 @@ local function ack_window(shift)
     return math.max(math.floor(win / unit + 0.5), math.floor(len / unit) + 1)
 end
 
-local function is_ios_syn(tcp)
-    if tcp.th_win ~= 65535 or not tcp.options then return false end
-    local o, n = tcp.options, #tcp.options
-    if n == 8 and o[8].kind == 0 then n = 7 end
-    return n == 7 and o[1].kind == 2 and o[2].kind == 1 and o[3].kind == 3 and
-        o[4].kind == 1 and o[5].kind == 1 and o[6].kind == 8 and o[7].kind == 4
-end
+-- Shared is_ios_syn is prepended by PrepareMTProtoProfile.
 
 local function ios_client_data(ctx, state, tcp, payload)
     local offset = (tcp.th_seq - state.ack0) % sequence_space

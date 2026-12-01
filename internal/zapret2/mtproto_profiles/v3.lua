@@ -51,13 +51,7 @@ local function u32bin(v)
 		math.floor(v / 65536) % 256, math.floor(v / 256) % 256, v % 256)
 end
 
-local function is_ios_syn(tcp)
-	if tcp.th_win ~= 65535 or not tcp.options then return false end
-	local o, n = tcp.options, #tcp.options
-	if n == 8 and o[8].kind == 0 then n = 7 end
-	return n == 7 and o[1].kind == 2 and o[2].kind == 1 and o[3].kind == 3 and
-		o[4].kind == 1 and o[5].kind == 1 and o[6].kind == 8 and o[7].kind == 4
-end
+-- Shared is_ios_syn is prepended by PrepareMTProtoProfile.
 
 local function ts_shift(dis, delta)
 	local tcp = dis.tcp
