@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"fmt"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/domainfront"
 )
 
 // Reuse the existing validated renderer for built-in templates and custom HTML.
@@ -17,7 +19,13 @@ func managedCoverSiteOptions(catalog, template, html string) (*TelemtWebSiteOpti
 		return nil, nil // legacy automatic page
 	}
 	var site *TelemtWebSiteOptions
-	if catalog == "custom" && template == "html" {
+	if catalog == "radio" && template == "live" {
+		page, err := domainfront.RenderRadioSite(html)
+		if err != nil {
+			return nil, err
+		}
+		site = &TelemtWebSiteOptions{Mode: "html", HTML: page}
+	} else if catalog == "custom" && template == "html" {
 		site = &TelemtWebSiteOptions{Mode: "html", HTML: html}
 	} else {
 		if html != "" {

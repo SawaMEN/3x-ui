@@ -17,6 +17,7 @@ import type { NodeRecord } from '@/schemas/node';
 import { HttpUtil } from '@/utils';
 import MainNodeDNS01Setup, { useMainNodeDNS01Readiness } from '@/components/MainNodeDNS01Setup';
 import { TelemtWebCatalogs } from '@/schemas/telemt-web-catalog';
+import RadioSiteFields, { defaultRadioSite, radioSiteError } from '@/components/RadioSiteFields';
 import CoverSiteHTMLEditor, {
   coverSiteHTMLValidation,
   starterCoverSiteHTML,
@@ -57,7 +58,7 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
   });
   const [domain, setDomain] = useState('');
   const [email, setEmail] = useState('');
-  const [siteCatalog, setSiteCatalog] = useState<'builtin' | 'mtproxyl' | 'custom'>('builtin');
+  const [siteCatalog, setSiteCatalog] = useState<'builtin' | 'mtproxyl' | 'custom' | 'radio'>('builtin');
   const [siteTemplate, setSiteTemplate] = useState('notes');
   const [editedHTML, setEditedHTML] = useState<string | null>(null);
   const [issueOnMain, setIssueOnMain] = useState(false);
@@ -122,13 +123,16 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
   );
   const nodeSites = existingSites.filter((site) => site.nodeId === nodeId);
   const isCustom = siteCatalog === 'custom';
+  const isRadio = siteCatalog === 'radio';
+  const editable = isCustom || isRadio;
+  const sameEditable = editable && selectedExisting?.siteCatalog === siteCatalog;
   const {
     data: savedContent,
     isFetching: loadingContent,
     error: contentError,
   } = useQuery({
     queryKey: ['manager', 'cover-site-content', nodeId, selectedExisting?.domain],
-    enabled: open && selectedExisting?.siteCatalog === 'custom',
+    enabled: open && (selectedExisting?.siteCatalog === 'custom' || selectedExisting?.siteCatalog === 'radio'),
     staleTime: Infinity,
     retry: false,
     queryFn: async (): Promise<{ domain: string; nodeId: number; html: string }> => {
@@ -147,10 +151,8 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
   });
   const siteHTML =
     editedHTML ??
-    (selectedExisting?.siteCatalog === 'custom'
-      ? (savedContent?.html ?? '')
-      : starterCoverSiteHTML);
-  const htmlError = isCustom ? coverSiteHTMLValidation(siteHTML) : null;
+    (sameEditable ? (savedContent?.html ?? '') : isRadio ? defaultRadioSite : starterCoverSiteHTML);
+  const htmlError = isRadio ? radioSiteError(siteHTML, ru) : isCustom ? coverSiteHTMLValidation(siteHTML) : null;
   const setSiteHTML = setEditedHTML;
 
   const chooseExisting = (value?: string) => {
@@ -160,7 +162,10 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
       setDomain('');
       return;
     }
-    if (selected.siteCatalog === 'custom' && selected.siteTemplate === 'html') {
+    if (selected.siteCatalog === 'radio' && selected.siteTemplate === 'live') {
+      setSiteCatalog('radio');
+      setSiteTemplate('live');
+    } else if (selected.siteCatalog === 'custom' && selected.siteTemplate === 'html') {
       setSiteCatalog('custom');
       setSiteTemplate('html');
     } else {
@@ -182,7 +187,7 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
   );
   const submit = async (dnsJustConfigured = false) => {
     if (saving || mainCertificate || !domain.trim() || htmlError) return;
-    if (isCustom && selectedExisting?.siteCatalog === 'custom' && (loadingContent || contentError))
+    if (sameEditable && (loadingContent || contentError))
       return;
     if (nodeId > 0 && issueOnMain && !dns01.ready && !dnsJustConfigured) return;
     if (!selectedExisting && (!email.trim() || !acceptTerms)) return;
@@ -197,7 +202,7 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
             domain: selectedExisting.domain,
             siteCatalog,
             siteTemplate,
-            siteHtml: isCustom ? siteHTML : '',
+            siteHtml: editable ? siteHTML : '',
           },
           { headers: { 'Content-Type': 'application/json' }, silent: true },
         );
@@ -225,7 +230,7 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
           acceptTerms,
           siteCatalog,
           siteTemplate,
-          siteHtml: isCustom ? siteHTML : '',
+          siteHtml: editable ? siteHTML : '',
           issueOnMain: nodeId > 0 && issueOnMain,
         },
         { headers: { 'Content-Type': 'application/json' }, silent: true },
@@ -301,9 +306,7 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
           !mainCertificate &&
           (!domain.trim() ||
             Boolean(htmlError) ||
-            (isCustom &&
-              selectedExisting?.siteCatalog === 'custom' &&
-              (loadingContent || Boolean(contentError))) ||
+            (sameEditable && (loadingContent || Boolean(contentError))) ||
             (!selectedExisting &&
               (!email.trim() || !acceptTerms || (nodeId > 0 && issueOnMain && !dns01.ready)))),
       }}
@@ -376,9 +379,13 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
           <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
             <Segmented
               block
-              value={isCustom ? 'custom' : 'templates'}
+              value={isRadio ? 'radio' : isCustom ? 'custom' : 'templates'}
               onChange={(value) => {
-                if (value === 'custom') {
+                setEditedHTML(null);
+                if (value === 'radio') {
+                  setSiteCatalog('radio');
+                  setSiteTemplate('live');
+                } else if (value === 'custom') {
                   setSiteCatalog('custom');
                   setSiteTemplate('html');
                 } else {
@@ -388,17 +395,18 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
               }}
               options={[
                 { value: 'templates', label: t('Готовая страница', 'Ready-made template') },
+                { value: 'radio', label: t('Онлайн-радио', 'Online radio') },
                 { value: 'custom', label: t('Свой HTML', 'Custom HTML') },
               ]}
             />
-            {isCustom ? (
+            {editable ? (
               <>
-                {selectedExisting?.siteCatalog === 'custom' && loadingContent && (
+                {sameEditable && loadingContent && (
                   <Typography.Text type="secondary">
                     {t('Загружаем сохранённую страницу…', 'Loading saved website…')}
                   </Typography.Text>
                 )}
-                {selectedExisting?.siteCatalog === 'custom' && contentError && (
+                {sameEditable && contentError && (
                   <Alert
                     type="error"
                     showIcon
@@ -408,11 +416,11 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
                     )}
                   />
                 )}
-                <CoverSiteHTMLEditor
-                  value={siteHTML}
-                  onChange={setSiteHTML}
-                  disabled={selectedExisting?.siteCatalog === 'custom' && loadingContent}
-                />
+                {isRadio ? (
+                  <RadioSiteFields value={siteHTML} onChange={setSiteHTML} disabled={sameEditable && (loadingContent || Boolean(contentError))} />
+                ) : (
+                  <CoverSiteHTMLEditor value={siteHTML} onChange={setSiteHTML} disabled={sameEditable && (loadingContent || Boolean(contentError))} />
+                )}
               </>
             ) : (
               <>

@@ -254,13 +254,20 @@ func (c *DomainFrontConfig) ValidateWithCertificates(files map[string]Certificat
 			if (d.SiteCatalog == "") != (d.SiteTemplate == "") {
 				return fmt.Errorf("%s: cover site catalog and template must be selected together", d.Name)
 			}
-			if d.SiteCatalog == "custom" {
+			if d.SiteCatalog == "radio" {
+				if d.SiteTemplate != "live" {
+					return fmt.Errorf("%s: unknown radio template", d.Name)
+				}
+				if _, err := ParseRadioSite(d.SiteHTML); err != nil {
+					return fmt.Errorf("%s: %w", d.Name, err)
+				}
+			} else if d.SiteCatalog == "custom" {
 				if d.SiteTemplate != "html" || len(d.SiteHTML) == 0 || len(d.SiteHTML) > CoverSiteHTMLMaxBytes ||
 					strings.ContainsRune(d.SiteHTML, '\x00') || !coverSiteHTMLDocument.MatchString(d.SiteHTML) {
 					return fmt.Errorf("%s: custom site requires a complete HTML document (up to 1 MiB)", d.Name)
 				}
 			} else if d.SiteHTML != "" {
-				return fmt.Errorf("%s: HTML is only allowed with the custom site template", d.Name)
+				return fmt.Errorf("%s: site content is only allowed with custom or radio templates", d.Name)
 			}
 		} else if d.SiteCatalog != "" || d.SiteTemplate != "" || d.SiteHTML != "" {
 			return fmt.Errorf("%s: certificate-only domains cannot select a cover site template", d.Name)

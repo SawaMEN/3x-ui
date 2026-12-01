@@ -28,8 +28,9 @@ func LocalManagedCoverSiteContent(host string) (ManagedCoverSiteContent, error) 
 	}
 	for _, site := range cfg.Domains {
 		if site.Name == domain && site.Enabled && site.Mode == "sni_only" {
-			if site.SiteCatalog != "custom" || site.SiteTemplate != "html" {
-				return empty, errors.New("selected cover site does not have custom HTML")
+			if !(site.SiteCatalog == "custom" && site.SiteTemplate == "html") &&
+				!(site.SiteCatalog == "radio" && site.SiteTemplate == "live") {
+				return empty, errors.New("selected cover site does not have editable content")
 			}
 			return ManagedCoverSiteContent{HTML: site.SiteHTML}, nil
 		}

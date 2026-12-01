@@ -5,6 +5,7 @@ import type { DomainConfigForm, DomainForm } from '@/schemas/domain-front';
 import { DomainFormSchema } from '@/schemas/domain-front';
 import { antdRule } from '@/utils/antdRule';
 import { TelemtWebCatalogs } from '@/schemas/telemt-web-catalog';
+import RadioSiteFields, { defaultRadioSite, radioSiteError } from '@/components/RadioSiteFields';
 import CoverSiteHTMLEditor, {
   coverSiteHTMLValidation,
   starterCoverSiteHTML,
@@ -255,25 +256,35 @@ export default function DomainEditor({
                                     label: i18n.language.startsWith('ru') ? entry.ru : entry.en,
                                   })),
                                   {
+                                    value: 'radio',
+                                    label: i18n.language.startsWith('ru') ? 'Онлайн-радио' : 'Online radio',
+                                  },
+                                  {
                                     value: 'custom',
                                     label: i18n.language.startsWith('ru')
                                       ? 'Свой HTML'
                                       : 'Custom HTML',
                                   },
                                 ]}
-                                onChange={(value: '' | 'builtin' | 'mtproxyl' | 'custom') => {
+                                onChange={(value: '' | 'builtin' | 'mtproxyl' | 'custom' | 'radio') => {
                                   form.setFieldValue(
                                     'siteTemplate',
                                     value === ''
                                       ? ''
-                                      : value === 'custom'
+                                      : value === 'radio'
+                                        ? 'live'
+                                        : value === 'custom'
                                         ? 'html'
                                         : value === 'builtin'
                                           ? 'notes'
                                           : 'stub',
                                   );
-                                  if (value === 'custom' && !form.getFieldValue('siteHtml')) {
+                                  if (value === 'radio') {
+                                    form.setFieldValue('siteHtml', defaultRadioSite);
+                                  } else if (value === 'custom') {
                                     form.setFieldValue('siteHtml', starterCoverSiteHTML);
+                                  } else {
+                                    form.setFieldValue('siteHtml', '');
                                   }
                                 }}
                               />
@@ -289,7 +300,9 @@ export default function DomainEditor({
                                 }
                                 rules={[{ required: true }]}
                               >
-                                {siteCatalog === 'custom' ? (
+                                {siteCatalog === 'radio' ? (
+                                  <Select disabled options={[{ value: 'live', label: i18n.language.startsWith('ru') ? 'Прямой эфир' : 'Live radio' }]} />
+                                ) : siteCatalog === 'custom' ? (
                                   <Select
                                     disabled
                                     options={[
@@ -314,6 +327,14 @@ export default function DomainEditor({
                                     }))}
                                   />
                                 )}
+                              </Form.Item>
+                            )}
+                            {siteCatalog === 'radio' && (
+                              <Form.Item name="siteHtml" preserve rules={[{ validator: (_, value: string) => {
+                                const error = radioSiteError(value || '', i18n.language.startsWith('ru'));
+                                return error ? Promise.reject(new Error(error)) : Promise.resolve();
+                              } }]}>
+                                <RadioSiteFields />
                               </Form.Item>
                             )}
                             {siteCatalog === 'custom' && (

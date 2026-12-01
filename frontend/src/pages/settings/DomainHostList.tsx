@@ -49,7 +49,7 @@ export default function DomainHostList({
   disabled: boolean;
   expanded: string[];
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const l = (k: string) => t('pages.settings.domains.' + k);
   const panelAddress = panelListenerAddress(panelSettings, window.location.hostname);
   const [requestedPage, setPage] = useState(1);
@@ -164,7 +164,9 @@ export default function DomainHostList({
                             count: domain.inboundIds.length,
                           })
                         : domain.mode === 'sni_only'
-                          ? domain.siteCatalog === 'custom'
+                          ? domain.siteCatalog === 'radio'
+                            ? (i18n.language.startsWith('ru') ? 'Онлайн-радио' : 'Online radio')
+                            : domain.siteCatalog === 'custom'
                             ? l('redesign.customSite')
                             : domain.siteTemplate || l('redesign.coverSite')
                           : domain.mode === 'cert_only'

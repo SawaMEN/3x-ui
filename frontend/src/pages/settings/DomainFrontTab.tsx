@@ -598,7 +598,9 @@ export default function DomainFrontTab({
         ? (value.siteTemplate ?? form.getFieldValue('siteTemplate') ?? '')
         : '',
       siteHtml:
-        siteCatalog === 'custom' ? (value.siteHtml ?? form.getFieldValue('siteHtml') ?? '') : '',
+        siteCatalog === 'custom' || siteCatalog === 'radio'
+          ? (value.siteHtml ?? form.getFieldValue('siteHtml') ?? '')
+          : '',
       certFile:
         value.tls === 'manual' && value.mode !== 'shared_sni' && value.mode !== 'cert_only'
           ? value.certFile
