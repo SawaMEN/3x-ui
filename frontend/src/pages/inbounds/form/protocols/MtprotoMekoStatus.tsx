@@ -16,6 +16,7 @@ type MekoStatus = {
   verifiedPorts: number[];
   desiredProfiles?: Record<number, string>;
   activeProfiles?: Record<number, string>;
+  provision?: { state: string; error?: string; retryAt?: string };
 };
 
 export default function MtprotoMekoStatus() {
@@ -73,7 +74,8 @@ export default function MtprotoMekoStatus() {
     // Defer the initial network request to avoid synchronous state updates
     // while React is committing the inbound form.
     const timer = window.setTimeout(() => void refresh(), 0);
-    return () => window.clearTimeout(timer);
+    const interval = window.setInterval(() => { if (!document.hidden) void refresh(); }, 15000);
+    return () => { window.clearTimeout(timer); window.clearInterval(interval); };
   }, [refresh]);
 
   const wanted = !!port && status?.ports?.includes(port);
@@ -83,17 +85,32 @@ export default function MtprotoMekoStatus() {
     status?.verifiedPorts?.includes(port) &&
     status?.applied;
   const message = error || status?.statusError;
+  const actualProfile = port ? status?.activeProfiles?.[port] : undefined;
+  const provision = status?.provision;
   let type: 'success' | 'warning' | 'error' | 'info' = 'info';
   let description = russian
     ? 'После сохранения прокси проверьте применение правил к выбранному TCP-порту.'
     : 'Save the inbound, then verify the firewall rules for this TCP port.';
-  if (message) {
-    type = 'error';
-    description = message;
-  } else if (wanted && port && status?.desiredProfiles?.[port] && status.desiredProfiles[port] !== selectedProfile) {
+  if (wanted && port && status?.desiredProfiles?.[port] && status.desiredProfiles[port] !== selectedProfile) {
     type = 'info';
     description = russian ? 'Сохраните новый профиль для применения.' : 'Save the new profile to apply it.';
-  } else if (wanted && port && status?.activeProfiles?.[port] && status.activeProfiles[port] !== selectedProfile) {
+  } else if (wanted && selectedProfile !== 'meko-v3' && provision?.state === 'installing') {
+    type = 'info';
+    description = russian
+      ? 'Устанавливается официальный Zapret2. До завершения сохраняется прежний режим.'
+      : 'Installing official Zapret2. The previous mode stays active until completion.';
+  } else if (wanted && selectedProfile !== 'meko-v3' && (provision?.state === 'retry' || provision?.state === 'unsupported')) {
+    type = 'warning';
+    description = (russian ? 'Zapret2 пока недоступен. ' : 'Zapret2 is not ready. ') + (provision.error || '');
+  } else if (message) {
+    type = 'error';
+    description = message;
+  } else if (wanted && selectedProfile === 'auto' && actualProfile === 'meko-v3' && active) {
+    type = 'warning';
+    description = russian
+      ? 'Авто: активен резервный MEKO V3. Панель повторит проверку зависимостей.'
+      : 'Auto: MEKO V3 fallback active. The panel will recheck prerequisites.';
+  } else if (wanted && port && actualProfile && selectedProfile !== 'auto' && actualProfile !== selectedProfile) {
     type = 'warning';
     description = russian
       ? `Активен прежний профиль: ${status.activeProfiles[port]}. Новый профиль не подтверждён.`
@@ -108,8 +125,8 @@ export default function MtprotoMekoStatus() {
           ? `MEKO применён к TCP-порту ${port} только для IPv4 (iptables). Для IPv6 нужен nftables.`
           : `MEKO applies to TCP port ${port} on IPv4 only (iptables). Install nftables for IPv6.`
         : russian
-          ? `Профиль ${selectedProfile} применён к TCP-порту ${port}. Firewall: ${status.backend || 'неизвестно'}.`
-          : `Profile ${selectedProfile} applied to TCP port ${port}. Firewall: ${status.backend || 'unknown'}.`;
+          ? `Профиль ${actualProfile || selectedProfile} применён к TCP-порту ${port}. Firewall: ${status.backend || 'неизвестно'}.`
+          : `Profile ${actualProfile || selectedProfile} applied to TCP port ${port}. Firewall: ${status.backend || 'unknown'}.`;
   } else if (wanted) {
     type = 'warning';
     const incomplete =

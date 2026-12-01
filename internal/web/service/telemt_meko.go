@@ -42,6 +42,7 @@ type TelemtMekoConfig struct {
 	Mark          string `json:"mark"`
 	DesiredProfiles map[int]string `json:"desiredProfiles,omitempty"`
 	ActiveProfiles map[int]string `json:"activeProfiles,omitempty"`
+	Provision zapret2.ProvisionStatus `json:"provision"`
 }
 
 func defaultTelemtMekoConfig() TelemtMekoConfig {
@@ -246,15 +247,16 @@ func mergeMekoProfileStatus(cfg *TelemtMekoConfig) {
 		return
 	}
 	cfg.DesiredProfiles=desired
+	cfg.Provision=zapret2.MTProtoProvisionStatus()
 	cfg.ActiveProfiles=make(map[int]string)
 	verified:=make(map[int]bool)
 	for _,p:=range cfg.AppliedPorts{cfg.ActiveProfiles[p]="meko-v3"}
-	for _,p:=range cfg.VerifiedPorts{verified[p]=desired[p]=="meko-v3"}
+	for _,p:=range cfg.VerifiedPorts{verified[p]=desired[p]=="meko-v3" || desired[p]=="auto"}
 	ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second)
 	defer cancel()
 	for port,profile:=range zapret2.MTProtoVerifiedProfiles(ctx){
 		cfg.ActiveProfiles[port]=profile
-		verified[port]=desired[port]==profile
+		verified[port]=desired[port]==profile || (desired[port]=="auto" && profile==zapret2.MTProtoProfileV2)
 		cfg.Backend="nftables"
 		cfg.Applied=true
 	}

@@ -2,6 +2,7 @@ package mtproto
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -42,7 +43,7 @@ func scheduleMekoSync() {
 
 func normalizeMekoProfile(value string) string {
 	switch value {
-	case zapret2.MTProtoProfileV2, zapret2.MTProtoProfileV3:
+	case "auto", zapret2.MTProtoProfileV2, zapret2.MTProtoProfileV3:
 		return value
 	default:
 		return "meko-v3"
@@ -82,14 +83,97 @@ func readMekoProfiles(dir string) (map[int]string, error) {
 
 // ReconcileMekoProfiles runs before the existing V3 reconcile. Failed
 // advanced starts leave the committed V3/advanced kernel generation intact.
-func ReconcileMekoProfiles(ctx context.Context) error {
-	desired,err:=DesiredMekoProfiles()
-	if err!=nil{return err}
-	plans:=make([]zapret2.MTProtoProfile,0,len(desired))
-	for port,profile:=range desired{
-		if profile!="meko-v3"{plans=append(plans,zapret2.MTProtoProfile{Profile:profile,Ports:[]int{port}})}
+// Auto is a local compatibility policy, not a measurement of reachability
+// from a client's network. Use v2 without changing global conntrack settings.
+func resolveMekoProfile(profile string, ready bool) string {
+	if profile == "auto" {
+		if ready {
+			return zapret2.MTProtoProfileV2
+		}
+		return "meko-v3"
 	}
-	return zapret2.ReconcileMTProtoProfiles(ctx,mekoHelperPath,plans)
+	return profile
+}
+
+var profileRetry struct {
+	sync.Mutex
+	key string
+	next time.Time
+	err error
+}
+
+func ReconcileMekoProfiles(ctx context.Context) error {
+	profileRetry.Lock()
+	defer profileRetry.Unlock()
+	desired, err := DesiredMekoProfiles()
+	if err != nil {
+		return err
+	}
+	needsAdvanced := false
+	for _, p := range desired {
+		if p != "meko-v3" {
+			needsAdvanced = true
+			break
+		}
+	}
+	ready := false
+	var dependencyErr error
+	if needsAdvanced {
+		status := zapret2.RequestMTProtoProvision()
+		if hostErr := zapret2.HostReadiness(); hostErr != nil {
+			dependencyErr = hostErr
+		} else if status.State == "installed" {
+			ready = true
+		} else if status.Error != "" {
+			dependencyErr = errors.New(status.Error)
+		} else {
+			dependencyErr = fmt.Errorf("Zapret2 component: %s", status.State)
+		}
+		// During a component download retain the existing kernel state.
+		// The caller still reconciles the legacy firewall independently.
+		if status.State == "installing" {
+			return nil
+		}
+	}
+	plans := make([]zapret2.MTProtoProfile, 0, len(desired))
+	var unavailable []error
+	for port, requested := range desired {
+		profile := resolveMekoProfile(requested, ready)
+		if profile == "meko-v3" {
+			continue
+		}
+		if !ready {
+			unavailable = append(unavailable, fmt.Errorf("MTProto port %d: %w", port, dependencyErr))
+			continue
+		}
+		if profile == zapret2.MTProtoProfileV3 {
+			raw, readErr := os.ReadFile("/proc/sys/net/netfilter/nf_conntrack_acct")
+			if readErr != nil || strings.TrimSpace(string(raw)) != "1" {
+				unavailable = append(unavailable, fmt.Errorf("MTProto port %d: Zapret2 v3 requires nf_conntrack_acct=1", port))
+				continue
+			}
+		}
+		plans = append(plans, zapret2.MTProtoProfile{Profile: profile, Ports: []int{port}})
+	}
+	// A changed inbound or newly installed component bypasses cooldown.
+	keyData, _ := json.Marshal(struct {
+		Desired map[int]string
+		Ready bool
+		Unavailable int
+	}{desired, ready, len(unavailable)})
+	key := string(keyData)
+	if profileRetry.key == key && profileRetry.err != nil && time.Now().Before(profileRetry.next) {
+		return errors.Join(profileRetry.err, errors.Join(unavailable...))
+	}
+	err = zapret2.ReconcileMTProtoProfiles(ctx, mekoHelperPath, plans)
+	profileRetry.key = key
+	profileRetry.err = err
+	if err != nil {
+		profileRetry.next = time.Now().Add(time.Minute)
+	} else {
+		profileRetry.next = time.Time{}
+	}
+	return errors.Join(err, errors.Join(unavailable...))
 }
 
 func applyMekoRules() {

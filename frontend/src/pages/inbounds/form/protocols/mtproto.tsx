@@ -272,17 +272,18 @@ export default function MtprotoFields({
                 label={ru ? 'Профиль защиты' : 'Protection profile'}
                 transform={{ input: (value) => value ?? 'meko-v3' }}
                 extra={ru
-                  ? 'Старые подключения сохраняют V3. Zapret2 требует установленного компонента и nftables.'
-                  : 'Existing inbounds retain V3. Zapret2 requires the installed component and nftables.'}
+                  ? 'Авто проверяет зависимости, устанавливает Zapret2 и использует v2 или резервный V3. Старые подключения сохраняют V3.'
+                  : 'Auto checks prerequisites, installs Zapret2 and uses v2 or the V3 fallback. Existing inbounds retain V3.'}
               >
                 <Select options={[
+                  { value: 'auto', label: ru ? 'Авто — рекомендуемый' : 'Auto — recommended' },
                   { value: 'meko-v3', label: 'MEKO V3' },
                   { value: 'zapret2-v2', label: 'Zapret2 v2 (MEKO V4.2 / MTProxyL)' },
                   { value: 'zapret2-v3', label: 'Zapret2 v3 (MTProxyL)' },
                 ]} />
               </FormField>
               <MtprotoMekoStatus />
-              {mekoProfile === 'meko-v3' && <Collapse
+              {(mekoProfile === 'meko-v3' || mekoProfile === 'auto') && <Collapse
                 items={[
                   {
                     key: 'meko-limits',
