@@ -49,6 +49,9 @@ func changeAntiDPIPolicy(ctx context.Context, requested *antidpi.Policy) error {
 	next, err := antidpi.NormalizePolicy(*requested)
 	if err != nil { return err }
 	if reflect.DeepEqual(next, state.Current) { return nil }
+	settings, err := readAntiDPISourceSettings()
+	if err != nil { return err }
+	if settings.GeoNew && len(next.Ports) == 0 { return fmt.Errorf("disable GeoIP new connections before clearing explicit inbound ports") }
 	mode, err := antiDPIMode()
 	if err != nil { return err }
 	if mode != "off" {

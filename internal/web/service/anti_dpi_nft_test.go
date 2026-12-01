@@ -29,3 +29,21 @@ func TestAntiDPINFTState(t *testing.T) {
 		if _, err := parseAntiDPINFTState(bad); err == nil { t.Fatal("accepted foreign or inconsistent state") }
 	}
 }
+
+func TestAntiDPINFTGeoCounters(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	raw := `{"nftables":[{"table":{"family":"inet","name":"xui_antidpi"}},{"set":{"family":"inet","table":"xui_antidpi","name":"networks4","type":"ipv4_addr"}},{"set":{"family":"inet","table":"xui_antidpi","name":"geo4","type":"ipv4_addr"}},{"chain":{"family":"inet","table":"xui_antidpi","name":"input","hook":"input","prio":90,"policy":"accept"}},{"rule":{"family":"inet","table":"xui_antidpi","chain":"input","comment":"3x-ui-antidpi:`+hash+`:filter","expr":[{"counter":{"packets":7,"bytes":280}},{"drop":null}]}},{"rule":{"family":"inet","table":"xui_antidpi","chain":"input","comment":"3x-ui-antidpi:`+hash+`:filter:geo","expr":[{"counter":{"packets":3,"bytes":180}},{"drop":null}]}}]}`
+	state, err := parseAntiDPINFTState(raw)
+	if err != nil || state.Packets != 7 || state.Bytes != 280 || !state.GeoActive || state.GeoPackets != 3 || state.GeoBytes != 180 {
+		t.Fatalf("state=%+v error=%v", state, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(raw, "geo4", "foreign", 1),
+		strings.Replace(raw, ":filter:geo", ":observe:geo", 1),
+		strings.Replace(raw, ":filter:geo", ":filter", 1),
+	} {
+		if _, err := parseAntiDPINFTState(bad); err == nil {
+			t.Fatal("accepted inconsistent GeoIP generation")
+		}
+	}
+}

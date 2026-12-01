@@ -134,3 +134,17 @@ func TestAntiDPISummaryInvalidatesOnReplace(t *testing.T) {
 		t.Fatalf("missing cache returned stale metadata: %+v, %v", missing, err)
 	}
 }
+
+func TestAntiDPIGeoNewSettings(t *testing.T) {
+	for _, cfg := range []AntiDPISourceSettings{
+		{IntervalHours: 6, GeoNew: true},
+		{IntervalHours: 6, GeoNew: true, Countries: []string{"ru"}, GeoAction: "allow"},
+	} {
+		if err := validateAntiDPISettings(cfg); err == nil {
+			t.Fatalf("accepted unsafe GeoIP configuration: %+v", cfg)
+		}
+	}
+	if err := validateAntiDPISettings(AntiDPISourceSettings{IntervalHours: 6, GeoNew: true, Countries: []string{"ru"}, GeoAction: "deny"}); err != nil {
+		t.Fatal(err)
+	}
+}

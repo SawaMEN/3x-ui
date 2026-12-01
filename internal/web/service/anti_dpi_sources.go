@@ -98,6 +98,9 @@ func normalizeAntiDPISettings(settings AntiDPISourceSettings) (AntiDPISourceSett
 func SaveAntiDPISourceSettings(settings AntiDPISourceSettings) error {
 	settings, err := normalizeAntiDPISettings(settings)
 	if err != nil { return err }
+	// Serialize port-policy validation with policy changes and runtime updates.
+	firewallMu.Lock()
+	defer firewallMu.Unlock()
 	if settings.GeoNew {
 		policy, err := readAntiDPIPolicy()
 		if err != nil { return err }

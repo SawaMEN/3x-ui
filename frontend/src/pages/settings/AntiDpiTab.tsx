@@ -219,7 +219,8 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
                 setGeoError(l('Select explicit inbound ports in Scope and exceptions first.', 'Сначала выберите конкретные порты в разделе области действия и исключений.'));
                 return;
               }
-              const next = { ...settings, countries, geoAction, geoNew: geoNew && countries.length > 0 && geoAction === 'deny', auto: countries.length > 0 || (settings.auto && (settings.tspu || settings.gov)) };
+              const newCountries = countries.some((code) => !(settings.countries ?? []).includes(code));
+              const next = { ...settings, countries, geoAction, geoNew: geoNew && countries.length > 0 && geoAction === 'deny', auto: newCountries || (settings.auto && (countries.length > 0 || settings.tspu || settings.gov)) };
               if (await mutate('/settings', next)) setGeoOpen(false);
             }}>
             <Space orientation="vertical" style={{ width: '100%' }}>
@@ -232,7 +233,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
                 <Switch checked={geoNew} disabled={busy || geoAction !== 'deny'} onChange={setGeoNew} />
               </div>
               {geoNew && <Alert type="warning" title={l('In filtering mode, new TCP connections from selected countries will be dropped only on explicitly selected inbounds. Existing connections are not affected by this rule.', 'В режиме фильтрации новые TCP-соединения из выбранных стран будут отклоняться только на явно выбранных портах. Это правило не разрывает существующие соединения.')} />}
-              <Alert type="info" title={l('Up to 4 countries. New country lists are downloaded automatically. Until all required lists are ready, protection may be inactive.', 'До 4 стран. Новые списки загружаются автоматически. Пока обязательные списки не готовы, защита может быть неактивна.')} />
+              <Alert type="info" title={l('Up to 4 countries. Newly added country lists enable automatic updates. Until all required lists are ready, protection may be inactive.', 'До 4 стран. Добавление новых стран включает автообновление. Пока обязательные списки не готовы, защита может быть неактивна.')} />
             </Space>
           </Modal>
           <Card size="small" title={l('Automation', 'Автоматизация')}>
