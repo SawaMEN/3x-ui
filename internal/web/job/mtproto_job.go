@@ -61,10 +61,10 @@ func (j *MtprotoJob) Run() {
 	}
 
 	if err := (service.TelemtService{}).RefreshMekoFix(); err != nil {
-		logger.Warning("mtproto job: reconcile MEKO V3 rules failed:", err)
+		logger.Warning("mtproto job: reconcile MEKO profiles failed:", err)
 	}
 
-	_, onlineEmails, collectErr := mgr.CollectTrafficPersisted()
+	_, onlineEmails, collectErr := mgr.CollectTrafficPersistedContext(ctx)
 	if collectErr != nil {
 		logger.Warning("mtproto job: traffic poll incomplete:", collectErr)
 	}

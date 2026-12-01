@@ -490,6 +490,10 @@ func (m *Manager) ensureLocked(inst Instance) error {
 				return err
 			}
 			if reloadTelemt(cur.apiPort, cur.apiToken) {
+				// Invalidate every scrape started before this configuration was
+				// activated, even if the final pre-reload checkpoint failed.
+				cur.trafficEpoch++
+				retainClientBaselines(cur, inst.Secrets)
 				cur.tag = inst.Tag
 				cur.routed = inst.RouteThroughXray
 				cur.secretsFP = secFP
@@ -691,7 +695,7 @@ func (m *Manager) ResetQuota(email string) {
 	m.mu.Lock()
 	ts := make([]target, 0, len(m.procs))
 	for _, cur := range m.procs {
-		if cur.proc != nil && cur.proc.IsRunning() {
+		if cur.proc != nil && cur.proc.IsRunning() && cur.userEmails[nativeUsername(email)] == email {
 			ts = append(ts, target{port: cur.apiPort, token: cur.apiToken})
 		}
 	}
@@ -707,7 +711,7 @@ func resetQuota(port int, token, email string) {
 		return
 	}
 	authorize(req, token)
-	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	resp, err := telemtControlClient.Do(req)
 	if err == nil {
 		_ = resp.Body.Close()
 	}
@@ -1028,7 +1032,7 @@ func reloadTelemt(port int, token string) bool {
 	// sidecar while its accepted native reload is still in progress.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 4 * time.Second}
+	client := telemtControlClient
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/system/reload", nil)
@@ -1100,12 +1104,26 @@ func scrapeStats(port int, token string) (map[string]statsUser, bool) {
 }
 
 func scrapeStatsChecked(port int, token string) (map[string]statsUser, error) {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/v1/stats/users", port), nil)
+	return scrapeStatsContext(context.Background(), port, token)
+}
+
+// A shared loopback-only transport reuses connections and never forwards
+// control credentials through HTTP_PROXY or to a redirect target.
+var telemtControlClient = &http.Client{
+	Timeout: 4*time.Second,
+	Transport: &http.Transport{MaxIdleConns: 32, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30*time.Second},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func scrapeStatsContext(parent context.Context, port int, token string) (map[string]statsUser, error) {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/v1/stats/users", port), nil)
 	if err != nil {
 		return nil, errors.New("Telemt user metrics unavailable")
 	}
 	authorize(req, token)
-	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	resp, err := telemtControlClient.Do(req)
 	if err != nil {
 		return nil, errors.New("Telemt user metrics unavailable")
 	}
@@ -1118,11 +1136,12 @@ func scrapeStatsChecked(port int, token string) (map[string]statsUser, error) {
 		Data []struct {
 			Username           string `json:"username"`
 			CurrentConnections int64  `json:"current_connections"`
-			TotalOctets        int64  `json:"total_octets"`
+			TotalOctets        *int64 `json:"total_octets"`
 		} `json:"data"`
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-	if err != nil || len(data) > 1<<20 {
+	const maxStatsBytes = 8 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxStatsBytes+1))
+	if err != nil || len(data) > maxStatsBytes {
 		return nil, errors.New("invalid Telemt user metrics response")
 	}
 	if err := json.Unmarshal(data, &env); err != nil {
@@ -1133,10 +1152,13 @@ func scrapeStatsChecked(port int, token string) (map[string]statsUser, error) {
 	}
 	out := make(map[string]statsUser, len(env.Data))
 	for _, u := range env.Data {
-		if u.TotalOctets < 0 {
+		if u.Username == "" || u.TotalOctets == nil || *u.TotalOctets < 0 || u.CurrentConnections < 0 {
 			return nil, errors.New("invalid Telemt user metrics counter")
 		}
-		out[u.Username] = statsUser{CurrentConnections: u.CurrentConnections, TotalOctets: u.TotalOctets}
+		if _, exists := out[u.Username]; exists {
+			return nil, errors.New("duplicate Telemt user metrics")
+		}
+		out[u.Username] = statsUser{CurrentConnections: u.CurrentConnections, TotalOctets: *u.TotalOctets}
 	}
 	return out, nil
 }

@@ -1,6 +1,7 @@
 package mtproto
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -54,33 +55,69 @@ func (m *Manager) CollectTrafficConsistent() ([]Traffic, []string) {
 }
 
 func (m *Manager) CollectTrafficConsistentChecked() ([]Traffic, []string, error) {
-	return m.collectTrafficChecked(false)
+	return m.collectTrafficChecked(context.Background(), false)
 }
 
 // CollectTrafficPersisted accepts the pinned-owner batch before committing baselines.
 func (m *Manager) CollectTrafficPersisted() ([]Traffic, []string, error) {
-	return m.collectTrafficChecked(true)
+	return m.CollectTrafficPersistedContext(context.Background())
 }
 
-func (m *Manager) collectTrafficChecked(persist bool) ([]Traffic, []string, error) {
+// CollectTrafficPersistedContext stops outstanding local API reads when the
+// panel scheduler is shutting down.
+func (m *Manager) CollectTrafficPersistedContext(ctx context.Context) ([]Traffic, []string, error) {
+	return m.collectTrafficChecked(ctx, true)
+}
+
+const trafficPollParallelism = 4
+
+type trafficSnapshot struct {
+	id int
+	apiPort int
+	apiToken string
+	owner *managed
+	epoch uint64
+	last map[string]clientCounters
+	userEmails map[string]string
+}
+
+type trafficPollResult struct {
+	users map[string]statsUser
+	err error
+}
+
+// Read at most four sidecars at once. The WAL and baseline commits remain
+// serialized by the collector and manager locks.
+func pollTrafficBatch(ctx context.Context, snapshots []trafficSnapshot, scrape func(context.Context, int, string) (map[string]statsUser,error)) []trafficPollResult {
+	results := make([]trafficPollResult, len(snapshots))
+	var wg sync.WaitGroup
+	for offset := 0; offset < len(snapshots); offset += trafficPollParallelism {
+		end := min(offset + trafficPollParallelism, len(snapshots))
+		for i := offset; i < end; i++ {
+			wg.Go(func() {
+				if err := ctx.Err(); err != nil {
+					results[i].err = err
+					return
+				}
+				s := snapshots[i]
+				results[i].users, results[i].err = scrape(ctx, s.apiPort, s.apiToken)
+			})
+		}
+		wg.Wait()
+	}
+	return results
+}
+
+func (m *Manager) collectTrafficChecked(ctx context.Context, persist bool) ([]Traffic, []string, error) {
 	var collectErr error
 	// The scheduler already serializes its own calls, but keeping this guard in
 	// the manager makes the baseline contract safe for any other caller too.
 	consistentTrafficCollectMu.Lock()
 	defer consistentTrafficCollectMu.Unlock()
 
-	type snap struct {
-		id         int
-		apiPort    int
-		apiToken   string
-		owner      *managed
-		epoch      uint64
-		last       map[string]clientCounters
-		userEmails map[string]string
-	}
 
 	m.mu.Lock()
-	snaps := make([]snap, 0, len(m.procs))
+	snaps := make([]trafficSnapshot, 0, len(m.procs))
 	for id, cur := range m.procs {
 		if cur.proc == nil || !cur.proc.IsRunning() {
 			collectErr = errors.Join(collectErr, fmt.Errorf("mtproto inbound %d: process is not running", id))
@@ -88,7 +125,7 @@ func (m *Manager) collectTrafficChecked(persist bool) ([]Traffic, []string, erro
 		}
 		lastCopy := make(map[string]clientCounters, len(cur.last))
 		maps.Copy(lastCopy, cur.last)
-		snaps = append(snaps, snap{
+		snaps = append(snaps, trafficSnapshot{
 			id:         id,
 			apiPort:    cur.apiPort,
 			apiToken:   cur.apiToken,
@@ -102,11 +139,19 @@ func (m *Manager) collectTrafficChecked(persist bool) ([]Traffic, []string, erro
 
 	var out []Traffic
 	var online []string
-	for _, s := range snaps {
-		users, err := scrapeStatsChecked(s.apiPort, s.apiToken)
+	results := pollTrafficBatch(ctx, snaps, scrapeStatsContext)
+	for i, s := range snaps {
+		users, err := results[i].users, results[i].err
 		if err != nil {
 			collectErr = errors.Join(collectErr, fmt.Errorf("mtproto inbound %d: %w", s.id, err))
 			continue
+		}
+		// A runtime can briefly expose deleted users after a reload. Only the
+		// pinned client set may contribute activity or counters to this owner.
+		if s.userEmails != nil {
+			for name := range users {
+				if _, ok := s.userEmails[name]; !ok { delete(users, name) }
+			}
 		}
 		next, deltas, instanceOnline := mergeCounterSnapshots(s.last, users)
 
@@ -114,7 +159,7 @@ func (m *Manager) collectTrafficChecked(persist bool) ([]Traffic, []string, erro
 		// seed a newly started process with counters from the old process.
 		m.mu.Lock()
 		cur, stillSameProcess := m.procs[s.id]
-		if !stillSameProcess || cur != s.owner || cur.trafficEpoch != s.epoch {
+		if !stillSameProcess || cur != s.owner || cur.trafficEpoch != s.epoch || cur.proc == nil || !cur.proc.IsRunning() {
 			m.mu.Unlock()
 			collectErr = errors.Join(collectErr, fmt.Errorf("mtproto inbound %d: process changed during metrics poll", s.id))
 			continue
