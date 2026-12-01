@@ -4,18 +4,36 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/antidpi"
 )
 
 const antiDPIModeKey = "antiDPIModeV1"
+
+var antiDPIErrorMu sync.Mutex
+var antiDPILastError string
+
+func recordAntiDPIError(err error) {
+	antiDPIErrorMu.Lock()
+	defer antiDPIErrorMu.Unlock()
+	antiDPILastError = ""
+	if err != nil { antiDPILastError = err.Error() }
+}
+
+func lastAntiDPIError() string {
+	antiDPIErrorMu.Lock()
+	defer antiDPIErrorMu.Unlock()
+	return antiDPILastError
+}
 
 type AntiDPIRuntime struct {
 	Mode string `json:"mode"`
@@ -85,11 +103,33 @@ func parseAntiDPINFTState(raw string) (AntiDPIRuntime, error) {
 	var doc struct { Nftables []map[string]json.RawMessage `json:"nftables"` }
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil { return state, err }
 	count := 0
-	chainSeen := false
+	chainSeen, tableSeen := false, false
+	sets := map[string]bool{}
 	for _, item := range doc.Nftables {
+		for kind := range item {
+			switch kind {
+			case "metainfo", "table", "chain", "set", "rule":
+			default: return state, fmt.Errorf("unexpected object in Anti-DPI table")
+			}
+		}
+		if raw, ok := item["table"]; ok {
+			var table struct { Family, Name string }
+			if err := json.Unmarshal(raw, &table); err != nil || tableSeen || table.Family != "inet" || table.Name != antidpi.NFTTable {
+				return state, fmt.Errorf("unexpected Anti-DPI table")
+			}
+			tableSeen = true
+		}
+		if raw, ok := item["set"]; ok {
+			var set struct { Family, Table, Name, Type string }
+			if err := json.Unmarshal(raw, &set); err != nil || set.Family != "inet" || set.Table != antidpi.NFTTable || sets[set.Name] ||
+				!((set.Name == "networks4" && set.Type == "ipv4_addr") || (set.Name == "networks6" && set.Type == "ipv6_addr")) {
+				return state, fmt.Errorf("unexpected Anti-DPI set")
+			}
+			sets[set.Name] = true
+		}
 		if raw, ok := item["chain"]; ok {
 			var chain struct { Family, Table, Name, Hook, Policy string; Prio int }
-			if err := json.Unmarshal(raw, &chain); err != nil || chain.Family != "inet" || chain.Table != antidpi.NFTTable || chain.Name != antidpi.NFTChain || chain.Hook != "input" || chain.Policy != "accept" || chain.Prio != 90 {
+			if err := json.Unmarshal(raw, &chain); err != nil || chainSeen || chain.Family != "inet" || chain.Table != antidpi.NFTTable || chain.Name != antidpi.NFTChain || chain.Hook != "input" || chain.Policy != "accept" || chain.Prio != 90 {
 				return state, fmt.Errorf("unexpected Anti-DPI chain")
 			}
 			chainSeen = true
@@ -119,7 +159,7 @@ func parseAntiDPINFTState(raw string) (AntiDPIRuntime, error) {
 			count++
 		}
 	}
-	if !chainSeen || count < 1 || count > 2 { return state, fmt.Errorf("unrecognized Anti-DPI table layout") }
+	if !tableSeen || !chainSeen || count < 1 || count > 2 || count != len(sets) { return state, fmt.Errorf("unrecognized Anti-DPI table layout") }
 	return state, nil
 }
 
@@ -128,7 +168,7 @@ func inspectAntiDPINFT(ctx context.Context, binary string) (AntiDPIRuntime, erro
 	tables, err := runFirewallCommand(ctx, binary, "list", "tables")
 	if err != nil { state.Actual = "unknown"; return state, err }
 	if !gatewayTablePresent(tables, "inet", antidpi.NFTTable) { return state, nil }
-	raw, err := runFirewallCommand(ctx, binary, "-j", "list", "chain", "inet", antidpi.NFTTable, antidpi.NFTChain)
+	raw, err := runFirewallCommand(ctx, binary, "-j", "-t", "list", "table", "inet", antidpi.NFTTable)
 	if err != nil { state.Actual = "unknown"; state.present = true; return state, err }
 	return parseAntiDPINFTState(raw)
 }
@@ -151,7 +191,7 @@ func applyAntiDPINFT(ctx context.Context, binary, script string) error {
 }
 
 // Caller holds firewallMu. Changing mode does not rewrite other tables.
-func reconcileAntiDPIModeLocked(ctx context.Context, mode string) error {
+func reconcileAntiDPIModeLocked(ctx context.Context, mode string, requireActive bool) error {
 	binary, err := exec.LookPath("nft")
 	if err != nil {
 		if mode == "off" { return nil }
@@ -165,25 +205,34 @@ func reconcileAntiDPIModeLocked(ctx context.Context, mode string) error {
 	}
 	if mode == "off" { return remove() }
 	plan, err := antiDPIPlan(mode)
-	if err != nil { return err }
-	if len(plan.Ports) == 0 || len(plan.Networks) == 0 { return remove() }
+	if err != nil {
+		if requireActive { return err }
+		// The cached data normally survives download errors. If the plan itself
+		// is invalid, do not retain rules targeting potentially repurposed ports.
+		return errors.Join(err, remove())
+	}
+	if len(plan.Ports) == 0 || len(plan.Networks) == 0 {
+		if requireActive { return fmt.Errorf("no eligible TCP inbounds or validated networks") }
+		return remove()
+	}
 	script, hash, err := antidpi.NFTScript(plan, state.present)
 	if err != nil { return err }
 	if state.hash == hash && state.Actual == mode { return nil }
 	return applyAntiDPINFT(ctx, binary, script)
 }
 
-func SetAntiDPIMode(ctx context.Context, mode string) error {
+func SetAntiDPIMode(ctx context.Context, mode string) (result error) {
+	defer func() { recordAntiDPIError(result) }()
 	if mode != "off" && mode != "observe" && mode != "filter" { return fmt.Errorf("invalid Anti-DPI mode") }
 	firewallMu.Lock()
 	defer firewallMu.Unlock()
 	old, err := antiDPIMode()
 	if err != nil { return err }
-	if err := reconcileAntiDPIModeLocked(ctx, mode); err != nil { return err }
+	if err := reconcileAntiDPIModeLocked(ctx, mode, true); err != nil { return err }
 	if err := (&SettingService{}).setString(antiDPIModeKey, mode); err != nil {
 		rollback, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
-		if rollbackErr := reconcileAntiDPIModeLocked(rollback, old); rollbackErr != nil {
+		if rollbackErr := reconcileAntiDPIModeLocked(rollback, old, false); rollbackErr != nil {
 			return fmt.Errorf("save mode: %w; rollback: %v", err, rollbackErr)
 		}
 		return err
@@ -191,12 +240,13 @@ func SetAntiDPIMode(ctx context.Context, mode string) error {
 	return nil
 }
 
-func ReconcileAntiDPI(ctx context.Context) error {
+func ReconcileAntiDPI(ctx context.Context) (result error) {
+	defer func() { recordAntiDPIError(result) }()
 	firewallMu.Lock()
 	defer firewallMu.Unlock()
 	mode, err := antiDPIMode()
 	if err != nil { return err }
-	return reconcileAntiDPIModeLocked(ctx, mode)
+	return reconcileAntiDPIModeLocked(ctx, mode, false)
 }
 
 func GetAntiDPIRuntime() AntiDPIRuntime {
@@ -213,6 +263,6 @@ func GetAntiDPIRuntime() AntiDPIRuntime {
 	defer cancel()
 	status, err = inspectAntiDPINFT(ctx, binary)
 	status.Mode = mode
-	if err != nil { status.Error = err.Error() }
+	if err != nil { status.Error = err.Error() } else { status.Error = lastAntiDPIError() }
 	return status
 }

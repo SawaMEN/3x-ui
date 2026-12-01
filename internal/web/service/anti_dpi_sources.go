@@ -213,7 +213,11 @@ func refreshAntiDPISources(ctx context.Context, automatic bool) error {
 }
 
 func RefreshAntiDPISources(ctx context.Context) error {
-	return errors.Join(refreshAntiDPISources(ctx, false), ReconcileAntiDPI(ctx))
+	err := refreshAntiDPISources(ctx, false)
+	// Source downloads are independently useful on unsupported systems.
+	// Reconcile errors are exposed in runtime status.
+	_ = ReconcileAntiDPI(ctx)
+	return err
 }
 
 // Uses the existing panel lifecycle. Disabled by default; enabling it only

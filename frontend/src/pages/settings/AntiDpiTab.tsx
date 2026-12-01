@@ -114,7 +114,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
             <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
               <div className="anti-dpi-row">
                 <Typography.Text strong>{l('Operating mode', 'Режим работы')}</Typography.Text>
-                <Select aria-label={l('Operating mode', 'Режим работы')} value={runtime?.mode ?? 'off'} disabled={busy || (runtime?.backend === 'unsupported' && runtime.mode === 'off')}
+                <Select aria-label={l('Operating mode', 'Режим работы')} value={runtime?.mode ?? 'off'} disabled={busy || (runtime?.backend === 'unsupported' && runtime?.mode === 'off')}
                   options={(['off', 'observe', 'filter'] as const).map((value) => ({ value, label: modeName(value) }))}
                   onChange={(mode: Mode) => {
                     if (mode === 'filter') {

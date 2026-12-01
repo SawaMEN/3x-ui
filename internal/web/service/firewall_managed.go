@@ -306,7 +306,7 @@ func detectManagedFirewallBackendWithRecovery(ctx context.Context, allowRecovery
 }
 
 func nftablesSafeForManagedFirewall(ctx context.Context, binary string) (bool, error) {
-	out, err := runFirewallCommand(ctx, binary, "-j", "list", "ruleset")
+	out, err := runFirewallCommand(ctx, binary, "-j", "-t", "list", "ruleset")
 	if err != nil {
 		return false, fmt.Errorf("inspect nftables ruleset: %w", err)
 	}
