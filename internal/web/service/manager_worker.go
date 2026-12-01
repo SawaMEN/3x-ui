@@ -104,6 +104,7 @@ func (s *ManagerService) schedule() {
 		}
 	}
 	s.scheduleMaintenance()
+	s.scheduleRelayHealth()
 	if err := db.Where("finished_at > 0 AND finished_at < ?", time.Now().Add(-30*24*time.Hour).UnixMilli()).Delete(&model.ManagerOperation{}).Error; err != nil {
 		logger.Error("manager journal:", err)
 	}
@@ -130,7 +131,7 @@ func (s *ManagerService) execute(ctx context.Context, op *model.ManagerOperation
 			workErr = fmt.Errorf("operation panic: %v", v)
 		}
 		op.State = "success"
-		if op.Kind != "sni_health" || op.Message == "" {
+		if (op.Kind != "sni_health" && op.Kind != "relay-health") || op.Message == "" {
 			op.Message = "Completed"
 		}
 		if workErr != nil {

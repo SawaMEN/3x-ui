@@ -19,6 +19,7 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/crypto/nodetoken"
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
+	"github.com/SawaMEN/3x-ui/v3/internal/logger"
 )
 
 type ManagerRelayInput struct {
@@ -107,7 +108,16 @@ func (s *ManagerService) EnqueueRelay(owner, id int, kind string) (*model.Manage
 	key := fmt.Sprintf("relay/%d", id)
 	var old model.ManagerOperation
 	if err := db.Where("active_key = ?", key).First(&old).Error; err == nil {
-		return &old, nil
+		// A manual action takes precedence over a queued background check.
+		if old.Kind != "relay-health" {
+			return &old, nil
+		}
+		if old.State != "queued" {
+			return nil, fmt.Errorf("relay health check is running; retry after it completes")
+		}
+		if err := db.Delete(&old).Error; err != nil {
+			return nil, err
+		}
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
@@ -120,6 +130,31 @@ func (s *ManagerService) executeRelay(ctx context.Context, op *model.ManagerOper
 	var r model.ManagerRelay
 	if err := db.Where("id = ? AND user_id = ?", op.RelayID, op.UserID).First(&r).Error; err != nil {
 		return err
+	}
+	if op.Kind == "relay-health" {
+		if !r.Installed {
+			op.Completed = 1
+			op.Message = "Relay is not installed"
+			return nil
+		}
+		script, err := managerRelayHealthScript(r.ID)
+		if err != nil {
+			return err
+		}
+		if err := managerSSH(ctx, r, script); err != nil {
+			var status *ssh.ExitError
+			if !errors.As(err, &status) || status.ExitStatus() != 42 {
+				return err // Transport or inspection failure is not proof of drift.
+			}
+			if err := s.applyRelay(ctx, r, true, nil); err != nil {
+				return fmt.Errorf("relay recovery: %w", err)
+			}
+			op.Message = "Relay configuration restored"
+		} else {
+			op.Message = "Relay rules healthy"
+		}
+		op.Completed = 1
+		return nil
 	}
 	install := op.Kind == "relay-install"
 	if !install {
@@ -298,7 +333,27 @@ func managerRelayScript(id int, ip netip.Addr, ports []int, install bool) (strin
 		}
 	}
 	var rules strings.Builder
-	rules.WriteString("#!/bin/sh\nset -eu\n")
+	rules.WriteString("#!/bin/sh\nset -eu\n# XUI_RELAY_HEALTH_V1\n")
+	// The check path never mutates rules or resets packet counters.
+	rules.WriteString("if [ \"$#\" -gt 0 ] && [ \"$1\" = --check ]; then\n")
+	fmt.Fprintf(&rules, "  %s -w 5 -t nat -S >/dev/null\n  %s -w 5 -t filter -S >/dev/null\n", cmd, cmd)
+	fmt.Fprintf(&rules, "  forwarding=$(sysctl -n %s)\n  [ \"$forwarding\" = 1 ] || exit 42\n", strings.TrimSuffix(sysctl, "=1"))
+	for _, h := range hooks {
+		fmt.Fprintf(&rules, "  %s -w 5 -t %s -C %s -j %s || exit 42\n", cmd, h.table, h.hook, h.chain)
+		expected := len(ports) * 2
+		if h.table == "filter" {
+			expected *= 2
+		}
+		fmt.Fprintf(&rules, "  actual=$(%s -w 5 -t %s -S %s) || exit 42\n  count=$(printf '%%s\\n' \"$actual\" | awk '$1 == \"-A\" { n++ } END { print n+0 }')\n  [ \"$count\" -eq %d ] || exit 42\n", cmd, h.table, h.chain, expected)
+	}
+	for _, batch := range []struct{ table, content string }{{"nat", nat.String()}, {"filter", filter.String()}} {
+		for _, line := range strings.Split(batch.content, "\n") {
+			if strings.HasPrefix(line, "-A ") {
+				fmt.Fprintf(&rules, "  %s -w 5 -t %s -C %s || exit 42\n", cmd, batch.table, strings.TrimPrefix(line, "-A "))
+			}
+		}
+	}
+	rules.WriteString("  exit 0\nfi\n")
 	fmt.Fprintf(&rules, "# sysctl -w %s\ncommand -v %s-restore >/dev/null\n", sysctl, cmd)
 	rules.WriteString("umask 077\nwork=$(mktemp -d /run/3x-ui-relay.XXXXXX)\ntrap 'rm -rf \"$work\"' 0\ntrap 'exit 1' HUP INT TERM\n")
 	fmt.Fprintf(&rules, "cat > \"$work/nat\" <<'XUI_NAT'\n%sXUI_NAT\ncat > \"$work/filter\" <<'XUI_FILTER'\n%sXUI_FILTER\n", nat.String(), filter.String())
@@ -414,4 +469,35 @@ func (d *managerRelayDiagnostic) Write(p []byte) (int, error) {
 		_, _ = d.Builder.Write(p[:remaining])
 	}
 	return len(p), nil
+}
+
+
+// Schedule checks in the existing Manager queue, sharing the same active key
+// and resource locks as manual relay operations and subscription rotation.
+// Called with managerMu held by schedule.
+func (s *ManagerService) scheduleRelayHealth() {
+	db := database.GetDB()
+	recent := db.Model(&model.ManagerOperation{}).Select("relay_id").
+		Where("relay_id > 0 AND (state IN ? OR created_at > ?)", []string{"queued", "running"}, time.Now().Add(-5*time.Minute).UnixMilli())
+	var relays []model.ManagerRelay
+	if err := db.Where("installed = ? AND id NOT IN (?)", true, recent).Order("id").Limit(4).Find(&relays).Error; err != nil {
+		logger.Warning("manager relay health schedule:", err)
+		return
+	}
+	for _, r := range relays {
+		key := fmt.Sprintf("relay/%d", r.ID)
+		op := model.ManagerOperation{UserID: r.UserID, RelayID: r.ID, Kind: "relay-health", State: "queued", ActiveKey: &key, Total: 1}
+		if err := db.Create(&op).Error; err != nil {
+			logger.Warning("manager relay health enqueue:", err)
+		}
+	}
+}
+
+func managerRelayHealthScript(id int) (string, error) {
+	if id < 1 {
+		return "", fmt.Errorf("invalid relay ID")
+	}
+	path := fmt.Sprintf("/etc/3x-ui-manager/relay-%d.sh", id)
+	unit := fmt.Sprintf("3x-ui-manager-relay-%d.service", id)
+	return fmt.Sprintf("set -eu\ncommand -v systemctl >/dev/null\ncommand -v flock >/dev/null\ninstall -d -m 700 /run/3x-ui-manager\nexec 9>/run/3x-ui-manager/relay.lock\nflock -w 10 9 || exit 1\n[ -x %s ] || exit 42\ngrep -Fq '# XUI_RELAY_HEALTH_V1' %s || exit 42\nsystemctl is-enabled --quiet %s || exit 42\nsystemctl is-active --quiet %s || exit 42\n%s --check\n", path, path, unit, unit, path), nil
 }

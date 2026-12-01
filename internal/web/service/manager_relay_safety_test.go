@@ -76,3 +76,36 @@ func TestManagerRelayRestoreBatches(t *testing.T) {
 		}
 	}
 }
+
+func TestManagerRelayHealthReadOnly(t *testing.T) {
+	script, err := managerRelayScript(9, netip.MustParseAddr("203.0.113.5"), []int{443}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(script, "if [ \"$#\" -gt 0 ] && [ \"$1\" = --check ]; then")
+	if start < 0 {
+		t.Fatal("missing check mode")
+	}
+	end := strings.Index(script[start:], "  exit 0\nfi\n")
+	if end < 0 {
+		t.Fatal("missing check mode exit")
+	}
+	check := script[start : start+end]
+	for _, fragment := range []string{"sysctl -n net.ipv4.ip_forward", "-C PREROUTING -j XMGR_9D", "-C XMGR_9D -p tcp", "-C XMGR_9S -p udp", "[ \"$count\" -eq 4 ]", "exit 42"} {
+		if !strings.Contains(check, fragment) {
+			t.Fatalf("missing %q", fragment)
+		}
+	}
+	for _, fragment := range []string{"sysctl -w", "-restore", " -F ", " -A "} {
+		if strings.Contains(check, fragment) {
+			t.Fatalf("check mutates state: %q", fragment)
+		}
+	}
+	probe, err := managerRelayHealthScript(9)
+	if err != nil || !strings.Contains(probe, "relay-9.sh --check") || !strings.Contains(probe, "is-active --quiet") {
+		t.Fatalf("bad health probe: %v %s", err, probe)
+	}
+	if _, err := managerRelayHealthScript(0); err == nil {
+		t.Fatal("accepted invalid relay ID")
+	}
+}
