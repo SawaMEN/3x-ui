@@ -16,6 +16,7 @@ type NFTPlan struct {
 	Mode string
 	Ports []int
 	Networks []string
+	Allow []string
 }
 
 // NFTScript builds a single transaction using validated values only. It never
@@ -33,7 +34,7 @@ func NFTScript(plan NFTPlan, replace bool) (string, string, error) {
 		if p < 1 || p > 65535 { return "", "", fmt.Errorf("invalid TCP port") }
 		portText = append(portText, strconv.Itoa(p))
 	}
-	if len(plan.Networks) > 2*MaxSourceEntries { return "", "", fmt.Errorf("too many networks") }
+	if len(plan.Networks) > 2*MaxSourceEntries+MaxPolicyEntries { return "", "", fmt.Errorf("too many networks") }
 	var families [2][]string
 	for _, raw := range plan.Networks {
 		p, err := netip.ParsePrefix(raw)
@@ -49,7 +50,13 @@ func NFTScript(plan NFTPlan, replace bool) (string, string, error) {
 		families[i] = slices.Compact(families[i])
 	}
 	if len(families[0])+len(families[1]) == 0 { return "", "", fmt.Errorf("no validated networks") }
-	hash := SourceHash([]string{"nft-v1", plan.Mode, strings.Join(portText, ","), strings.Join(families[0], ","), strings.Join(families[1], ",")})
+	allow, err := normalizePolicyNetworks(plan.Allow)
+	if err != nil { return "", "", err }
+	var exceptions [2][]string
+	for _, entry := range allow {
+		if strings.ContainsRune(entry, ':') { exceptions[1] = append(exceptions[1], entry) } else { exceptions[0] = append(exceptions[0], entry) }
+	}
+	hash := SourceHash([]string{"nft-v2", plan.Mode, strings.Join(portText, ","), strings.Join(families[0], ","), strings.Join(families[1], ","), strings.Join(exceptions[0], ","), strings.Join(exceptions[1], ",")})
 	var out strings.Builder
 	if replace { fmt.Fprintf(&out, "delete table inet %s\n", NFTTable) }
 	fmt.Fprintf(&out, "table inet %s {\n", NFTTable)
@@ -58,6 +65,9 @@ func NFTScript(plan NFTPlan, replace bool) (string, string, error) {
 		family := "ipv4"
 		if i == 1 { family = "ipv6" }
 		fmt.Fprintf(&out, " set networks%d { type %s_addr; flags interval; auto-merge; elements = { %s }; }\n", 4+2*i, family, strings.Join(entries, ", "))
+		if len(exceptions[i]) != 0 {
+			fmt.Fprintf(&out, " set allow%d { type %s_addr; flags interval; auto-merge; elements = { %s }; }\n", 4+2*i, family, strings.Join(exceptions[i], ", "))
+		}
 	}
 	out.WriteString(" chain input { type filter hook input priority 90; policy accept;\n")
 	for i, entries := range families {
@@ -67,7 +77,9 @@ func NFTScript(plan NFTPlan, replace bool) (string, string, error) {
 		if i == 1 { family, set = "ip6", "networks6" }
 		verdict := ""
 		if plan.Mode == "filter" { verdict = " drop" }
-		fmt.Fprintf(&out, "  iifname != \"lo\" %s saddr @%s tcp dport { %s } tcp flags & rst == rst counter%s comment \"%s%s:%s\"\n", family, set, strings.Join(portText, ", "), verdict, NFTOwner, hash, plan.Mode)
+		exception := ""
+		if len(exceptions[i]) != 0 { exception = fmt.Sprintf(" %s saddr != @allow%d", family, 4+2*i) }
+		fmt.Fprintf(&out, "  iifname != \"lo\" %s saddr @%s%s tcp dport { %s } tcp flags & rst == rst counter%s comment \"%s%s:%s\"\n", family, set, exception, strings.Join(portText, ", "), verdict, NFTOwner, hash, plan.Mode)
 	}
 	out.WriteString(" }\n}\n")
 	return out.String(), hash, nil

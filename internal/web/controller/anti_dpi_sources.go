@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/SawaMEN/3x-ui/v3/internal/web/service"
+	"github.com/SawaMEN/3x-ui/v3/internal/antidpi"
 )
 
 func (a *SettingController) antiDPISourceStatus(c *gin.Context) {
@@ -48,6 +49,28 @@ func (a *SettingController) antiDPISourceMode(c *gin.Context) {
 		return
 	}
 	if err := service.SetAntiDPIMode(c.Request.Context(), req.Mode); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	a.antiDPISourceStatus(c)
+}
+
+func (a *SettingController) antiDPISourcePolicy(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512<<10)
+	var policy antidpi.Policy
+	if err := c.ShouldBindJSON(&policy); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	if err := service.SaveAntiDPIPolicy(c.Request.Context(), policy); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	a.antiDPISourceStatus(c)
+}
+
+func (a *SettingController) antiDPISourcePolicyRollback(c *gin.Context) {
+	if err := service.RollbackAntiDPIPolicy(c.Request.Context()); err != nil {
 		jsonObj(c, nil, err)
 		return
 	}

@@ -79,11 +79,11 @@ func antiDPIPorts(rules []FirewallRule) []int {
 	return slices.Compact(ports)
 }
 
-func antiDPIPlan(mode string) (antidpi.NFTPlan, error) {
-	plan := antidpi.NFTPlan{Mode: mode}
+func antiDPIPlan(mode string, policy antidpi.Policy) (antidpi.NFTPlan, error) {
+	plan := antidpi.NFTPlan{Mode: mode, Allow: policy.Allow, Networks: slices.Clone(policy.Deny)}
 	rules, err := (&FirewallService{}).managedDesiredRules(true, rememberedFirewallSafetyPort())
 	if err != nil { return plan, err }
-	plan.Ports = antiDPIPorts(rules)
+	plan.Ports = antidpi.RestrictPorts(antiDPIPorts(rules), policy.Ports)
 	settings, err := readAntiDPISourceSettings()
 	if err != nil { return plan, err }
 	for _, source := range antidpi.Sources() {
@@ -122,7 +122,7 @@ func parseAntiDPINFTState(raw string) (AntiDPIRuntime, error) {
 		if raw, ok := item["set"]; ok {
 			var set struct { Family, Table, Name, Type string }
 			if err := json.Unmarshal(raw, &set); err != nil || set.Family != "inet" || set.Table != antidpi.NFTTable || sets[set.Name] ||
-				!((set.Name == "networks4" && set.Type == "ipv4_addr") || (set.Name == "networks6" && set.Type == "ipv6_addr")) {
+				!(((set.Name == "networks4" || set.Name == "allow4") && set.Type == "ipv4_addr") || ((set.Name == "networks6" || set.Name == "allow6") && set.Type == "ipv6_addr")) {
 				return state, fmt.Errorf("unexpected Anti-DPI set")
 			}
 			sets[set.Name] = true
@@ -159,7 +159,10 @@ func parseAntiDPINFTState(raw string) (AntiDPIRuntime, error) {
 			count++
 		}
 	}
-	if !tableSeen || !chainSeen || count < 1 || count > 2 || count != len(sets) { return state, fmt.Errorf("unrecognized Anti-DPI table layout") }
+	networkSets := 0
+	if sets["networks4"] { networkSets++ }
+	if sets["networks6"] { networkSets++ }
+	if !tableSeen || !chainSeen || count < 1 || count > 2 || count != networkSets || (sets["allow4"] && !sets["networks4"]) || (sets["allow6"] && !sets["networks6"]) { return state, fmt.Errorf("unrecognized Anti-DPI table layout") }
 	return state, nil
 }
 
@@ -192,6 +195,13 @@ func applyAntiDPINFT(ctx context.Context, binary, script string) error {
 
 // Caller holds firewallMu. Changing mode does not rewrite other tables.
 func reconcileAntiDPIModeLocked(ctx context.Context, mode string, requireActive bool) error {
+	if mode == "off" { return reconcileAntiDPIPolicyLocked(ctx, mode, requireActive, antidpi.Policy{}) }
+	policy, err := readAntiDPIPolicy()
+	if err != nil { return err }
+	return reconcileAntiDPIPolicyLocked(ctx, mode, requireActive, policy.Current)
+}
+
+func reconcileAntiDPIPolicyLocked(ctx context.Context, mode string, requireActive bool, policy antidpi.Policy) error {
 	binary, err := exec.LookPath("nft")
 	if err != nil {
 		if mode == "off" { return nil }
@@ -204,7 +214,7 @@ func reconcileAntiDPIModeLocked(ctx context.Context, mode string, requireActive 
 		return applyAntiDPINFT(ctx, binary, "delete table inet "+antidpi.NFTTable+"\n")
 	}
 	if mode == "off" { return remove() }
-	plan, err := antiDPIPlan(mode)
+	plan, err := antiDPIPlan(mode, policy)
 	if err != nil {
 		if requireActive { return err }
 		// The cached data normally survives download errors. If the plan itself

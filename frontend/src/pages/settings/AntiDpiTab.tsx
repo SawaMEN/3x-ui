@@ -3,6 +3,7 @@ import { Alert, Button, Card, Modal, Select, Space, Spin, Switch, Tag, Typograph
 import { ReloadOutlined, SafetyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { HttpUtil } from '@/utils';
+import AntiDpiPolicyCard, { type Policy, type PolicyState } from './AntiDpiPolicyCard';
 import './AntiDpiTab.css';
 
 type Settings = { auto: boolean; intervalHours: number; tspu: boolean; gov: boolean };
@@ -18,7 +19,7 @@ type Source = {
 };
 type Mode = 'off' | 'observe' | 'filter';
 type Runtime = { mode: Mode; actual: Mode | 'unknown'; backend: string; packets: number; bytes: number; error?: string };
-type Status = { settings: Settings; sources: Source[]; refreshing: boolean; runtime: Runtime };
+type Status = { settings: Settings; sources: Source[]; refreshing: boolean; runtime: Runtime; policy: PolicyState; eligiblePorts: number[] };
 
 const api = '/panel/api/setting/anti-dpi/sources';
 
@@ -58,8 +59,8 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
     };
   }, [active, busy, revision]);
 
-  async function mutate(path: string, settings?: Settings | { mode: Mode }) {
-    if (busy) return;
+  async function mutate(path: string, settings?: Settings | { mode: Mode } | Policy): Promise<boolean> {
+    if (busy) return false;
     setBusy(true);
     setError('');
     try {
@@ -69,8 +70,10 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
       });
       if (!result?.success || !result.obj) throw new Error(result?.msg || 'Request failed');
       setStatus(result.obj);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setBusy(false);
       setRevision((value) => value + 1);
@@ -132,6 +135,8 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
               <Typography.Text type="secondary">{l('Counters reset when rules are replaced. This feature does not cover UDP or all forms of filtering.', 'Счётчики сбрасываются при замене правил. Функция не охватывает UDP и все виды фильтрации.')}</Typography.Text>
             </Space>
           </Card>
+          {status.policy && <AntiDpiPolicyCard state={status.policy} ports={status.eligiblePorts ?? []} busy={busy}
+            onSave={(policy) => mutate('/policy', policy)} onRollback={() => mutate('/policy/rollback')} />}
           <Card size="small" title={l('IP sources', 'Источники IP')} extra={
             <Button icon={<ReloadOutlined />} loading={disabled} disabled={!selected} onClick={() => void mutate('/refresh')}>
               {l('Update', 'Обновить')}

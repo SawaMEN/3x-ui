@@ -53,6 +53,8 @@ type AntiDPIStatus struct {
 	Sources []AntiDPISourceStatus `json:"sources"`
 	Refreshing bool `json:"refreshing"`
 	Runtime AntiDPIRuntime `json:"runtime"`
+	Policy AntiDPIPolicyState `json:"policy"`
+	EligiblePorts []int `json:"eligiblePorts"`
 }
 
 var antiDPISourceMu sync.Mutex
@@ -142,6 +144,11 @@ func GetAntiDPIStatus() (AntiDPIStatus, error) {
 		}
 		status.Sources = append(status.Sources, entry)
 	}
+	status.Policy, err = readAntiDPIPolicy()
+	if err != nil { return status, err }
+	rules, err := (&FirewallService{}).managedDesiredRules(true, rememberedFirewallSafetyPort())
+	if err != nil { return status, err }
+	status.EligiblePorts = append([]int{}, antiDPIPorts(rules)...)
 	status.Runtime = GetAntiDPIRuntime()
 	return status, nil
 }
