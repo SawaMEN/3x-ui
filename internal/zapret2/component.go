@@ -84,7 +84,7 @@ func releaseArchiveName(tag string) string {
 
 func GetStatus(ctx context.Context) (Status, error) {
 	status := Status{Installed: Installed(), Supported: supported(), Binary: BinaryPath(), Source: "bol-van/zapret2"}
-	status.Running = Running()
+	status.Running = Running() || MTProtoRunning()
 	status.ActiveOutbounds = ActiveOutbounds()
 	if status.Installed {
 		switch {
@@ -120,11 +120,11 @@ func Update(ctx context.Context) (Status, error) {
 		return Status{}, fmt.Errorf("cannot update zapret2 during strategy diagnostics")
 	}
 	defer diagnosticsMu.Unlock()
-	if Running() {
-		return Status{}, fmt.Errorf("stop the VPN core using zapret2 before updating the component")
-	}
 	installMu.Lock()
 	defer installMu.Unlock()
+	if Running() || MTProtoRunning() {
+		return Status{}, fmt.Errorf("stop VPN and MTProto profiles using zapret2 before updating the component")
+	}
 	if !supported() {
 		return Status{}, fmt.Errorf("zapret2 requires Linux amd64 or arm64")
 	}
@@ -265,11 +265,11 @@ func Remove() error {
 		return fmt.Errorf("cannot remove zapret2 during strategy diagnostics")
 	}
 	defer diagnosticsMu.Unlock()
-	if Running() {
-		return fmt.Errorf("cannot remove zapret2 while its NFQUEUE process is running")
-	}
 	installMu.Lock()
 	defer installMu.Unlock()
+	if Running() || MTProtoRunning() {
+		return fmt.Errorf("cannot remove zapret2 while its NFQUEUE process is running")
+	}
 	return os.RemoveAll(Directory())
 }
 

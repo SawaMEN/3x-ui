@@ -23,7 +23,7 @@ const (
 	MTProtoProfileV3 = "zapret2-v3"
 	// 2400..2431 are reserved by the existing outbound runtime.
 	MTProtoQueueStart = 2500
-	MTProtoQueueEnd = 2531
+	MTProtoQueueEnd = 2563
 )
 
 type MTProtoProfile struct {

@@ -1,0 +1,212 @@
+package zapret2
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const mtprotoTable = "xui_telemt_zapret2"
+
+type mtprotoWorker struct {
+	*instance
+	port int
+	queue int
+	profile string
+}
+
+var mtprotoState struct {
+	sync.Mutex
+	workers []mtprotoWorker
+	plans []MTProtoProfile
+	stage string
+	bank int
+}
+
+func MTProtoActiveProfiles() map[int]string {
+	mtprotoState.Lock()
+	defer mtprotoState.Unlock()
+	result := make(map[int]string)
+	for _, worker := range mtprotoState.workers {
+		select {
+		case <-worker.done:
+		default:
+			result[worker.port] = worker.profile
+		}
+	}
+	return result
+}
+
+// The component installer must not replace files used by either runtime.
+func MTProtoRunning() bool {
+	return len(MTProtoActiveProfiles()) != 0
+}
+
+func normalizeMTProtoPlans(plans []MTProtoProfile) ([]MTProtoProfile,error) {
+	out := append([]MTProtoProfile(nil), plans...)
+	for _, p := range out {
+		if len(p.Ports) != 1 || p.Ports[0] < 1 || p.Ports[0] > 65535 {
+			return nil, errors.New("each MTProto worker requires one valid TCP port")
+		}
+	}
+	if len(out) > 32 {
+		return nil, errors.New("at most 32 advanced MTProto ports are supported")
+	}
+	sort.Slice(out,func(i,j int)bool{return out[i].Ports[0]<out[j].Ports[0]})
+	for i:=1;i<len(out);i++ {
+		if out[i-1].Ports[0]==out[i].Ports[0] {
+			return nil, fmt.Errorf("duplicate advanced MTProto port %d",out[i].Ports[0])
+		}
+	}
+	return out,nil
+}
+
+func mtprotoTableExists(ctx context.Context) (bool,error) {
+	out,err:=exec.CommandContext(ctx,"nft","list","tables").CombinedOutput()
+	if err!=nil {
+		return false,fmt.Errorf("inspect MTProto nftables: %w: %s",err,strings.TrimSpace(string(out)))
+	}
+	for _,line:=range strings.Split(string(out),"\n"){
+		if strings.Join(strings.Fields(line)," ")=="table inet "+mtprotoTable {return true,nil}
+	}
+	return false,nil
+}
+
+func mtprotoFirewallBatch(exists bool, workers []mtprotoWorker) string {
+	var b strings.Builder
+	if exists {fmt.Fprintf(&b,"delete table inet %s\n",mtprotoTable)}
+	if len(workers)==0{return b.String()}
+	fmt.Fprintf(&b,"add table inet %s\nadd set inet %s ports { type inet_service; }\n",mtprotoTable,mtprotoTable)
+	ports:=make([]string,0,len(workers))
+	for _,w:=range workers{ports=append(ports,strconv.Itoa(w.port))}
+	fmt.Fprintf(&b,"add element inet %s ports { %s }\n",mtprotoTable,strings.Join(ports,", "))
+	// Local listener traffic only: never forward traffic or process unrelated
+	// egress. Synthetic packets must not loop back through the NFQUEUE.
+	fmt.Fprintf(&b,"add chain inet %s input { type filter hook input priority mangle; policy accept; }\n",mtprotoTable)
+	fmt.Fprintf(&b,"add chain inet %s output { type filter hook output priority mangle; policy accept; }\n",mtprotoTable)
+	for _,w:=range workers{
+		in,out:="",""
+		if w.profile==MTProtoProfileV3 {
+			in=" ct original packets 1-40"
+			out=" ct reply packets 1-40"
+		}
+		fmt.Fprintf(&b,"add rule inet %s input meta mark & 0x40000000 == 0 tcp dport %d ct direction original%s counter queue num %d bypass\n",mtprotoTable,w.port,in,w.queue)
+		fmt.Fprintf(&b,"add rule inet %s output meta mark & 0x40000000 == 0 tcp sport %d ct direction reply%s counter queue num %d bypass\n",mtprotoTable,w.port,out,w.queue)
+	}
+	return b.String()
+}
+
+func stopMTProtoWorkers(workers []mtprotoWorker){
+	for _,w:=range workers{stopInstance(w.instance)}
+}
+
+func startMTProtoWorker(ctx context.Context,c MTProtoCandidate,port,queue int)(mtprotoWorker,error){
+	var empty mtprotoWorker
+	check:=exec.CommandContext(ctx,BinaryPath(),append([]string{"--dry-run"},c.Args...)...)
+	check.Dir=Directory()
+	if out,err:=check.CombinedOutput();err!=nil{
+		return empty,fmt.Errorf("MTProto %d profile validation: %w: %s",port,err,strings.TrimSpace(string(out)))
+	}
+	logDir:=filepath.Join(Directory(),"logs")
+	if err:=os.MkdirAll(logDir,0o700);err!=nil{return empty,err}
+	log,err:=os.OpenFile(filepath.Join(logDir,fmt.Sprintf("mtproto-%d.log",port)),os.O_CREATE|os.O_WRONLY|os.O_APPEND,0o600)
+	if err!=nil{return empty,err}
+	defer log.Close()
+	runCtx,cancel:=context.WithCancel(context.Background())
+	cmd:=exec.CommandContext(runCtx,BinaryPath(),c.Args...)
+	cmd.Dir=Directory()
+	cmd.Stdout,cmd.Stderr=log,log
+	if err:=cmd.Start();err!=nil{cancel();return empty,err}
+	w:=mtprotoWorker{instance:&instance{cmd:cmd,done:make(chan struct{}),cancel:cancel},port:port,queue:queue,profile:c.Profile.Profile}
+	go func(){_ = cmd.Wait();cancel();close(w.done)}()
+	select{
+	case <-w.done:return empty,fmt.Errorf("MTProto %d NFQUEUE worker exited during startup",port)
+	case <-ctx.Done():stopInstance(w.instance);return empty,ctx.Err()
+	case <-time.After(150*time.Millisecond):return w,nil
+	}
+}
+
+func mtprotoWorkersHealthy(ctx context.Context, workers []mtprotoWorker) bool {
+	for _,w:=range workers{select{case <-w.done:return false;default:}}
+	out,err:=exec.CommandContext(ctx,"nft","-n","list","table","inet",mtprotoTable).CombinedOutput()
+	if err!=nil{return false}
+	rules:=string(out)
+	for _,w:=range workers{
+		q:="queue num "+strconv.Itoa(w.queue)+" bypass"
+		if strings.Count(rules,q)!=2{return false}
+	}
+	return true
+}
+
+// ReconcileMTProtoProfiles stages a fresh generation on an alternate queue
+// bank, then delegates the single firewall transaction to the existing MEKO
+// helper. Old workers stay alive until the kernel accepts the entire switch.
+func ReconcileMTProtoProfiles(ctx context.Context,helper string,plans []MTProtoProfile) error {
+	plans,err:=normalizeMTProtoPlans(plans)
+	if err!=nil{return err}
+	installMu.Lock()
+	defer installMu.Unlock()
+	mtprotoState.Lock()
+	defer mtprotoState.Unlock()
+	if len(plans)==0 && len(mtprotoState.workers)==0 {
+		if _,err:=exec.LookPath("nft");err!=nil{return nil}
+		if os.Geteuid()!=0{return nil}
+	}
+	exists,err:=mtprotoTableExists(ctx)
+	if err!=nil{return err}
+	if len(plans)==0 && len(mtprotoState.workers)==0 && !exists{return nil}
+	if reflect.DeepEqual(plans,mtprotoState.plans) && len(plans)>0 && exists && mtprotoWorkersHealthy(ctx,mtprotoState.workers){return nil}
+	if len(plans)>0 && !Installed(){return errors.New("install Zapret2 using the existing component manager first")}
+	for _,p:=range plans {
+		if p.Profile==MTProtoProfileV3{
+			raw,err:=os.ReadFile("/proc/sys/net/netfilter/nf_conntrack_acct")
+			if err!=nil || strings.TrimSpace(string(raw))!="1"{return errors.New("MTProto Zapret2 v3 requires conntrack packet accounting (nf_conntrack_acct=1)")}
+		}
+	}
+	var fresh []mtprotoWorker
+	stage:=""
+	committed:=false
+	defer func(){if !committed{stopMTProtoWorkers(fresh);if stage!=""{_ = os.RemoveAll(stage)}}}()
+	bank:=1-mtprotoState.bank
+	if len(plans)>0{
+		stage,err=os.MkdirTemp(Directory(),".mtproto-stage-")
+		if err!=nil{return err}
+		for i,p:=range plans{
+			port,queue:=p.Ports[0],MTProtoQueueStart+bank*32+i
+			lua:=filepath.Join(stage,fmt.Sprintf("%d.lua",port))
+			c,err:=PrepareMTProtoProfile(p,queue,lua)
+			if err!=nil{return err}
+			if err=os.WriteFile(lua,[]byte(c.Lua),0o600);err!=nil{return err}
+			w,err:=startMTProtoWorker(ctx,c,port,queue)
+			if err!=nil{return err}
+			fresh=append(fresh,w)
+		}
+	}
+	ports:=make([]string,0,len(fresh))
+	for _,w:=range fresh{ports=append(ports,strconv.Itoa(w.port))}
+	cmd:=exec.CommandContext(ctx,"/bin/bash",helper,"switch-nft")
+	// Never inherit administrative port overrides into the transaction.
+	for _,e:=range os.Environ(){
+		if !strings.HasPrefix(e,"TELEMT_PORTS=") && !strings.HasPrefix(e,"TELEMT_MEKO_SWITCH_PORTS="){cmd.Env=append(cmd.Env,e)}
+	}
+	cmd.Env=append(cmd.Env,"TELEMT_MEKO_SWITCH_PORTS="+strings.Join(ports,","))
+	cmd.Stdin=strings.NewReader(mtprotoFirewallBatch(exists,fresh))
+	if out,err:=cmd.CombinedOutput();err!=nil{
+		return fmt.Errorf("MTProto profile switch rejected; previous generation retained: %w: %s",err,strings.TrimSpace(string(out)))
+	}
+	old,oldStage:=mtprotoState.workers,mtprotoState.stage
+	mtprotoState.workers,mtprotoState.plans,mtprotoState.stage,mtprotoState.bank=fresh,plans,stage,bank
+	committed=true
+	stopMTProtoWorkers(old)
+	if oldStage!=""{_ = os.RemoveAll(oldStage)}
+	return nil
+}
