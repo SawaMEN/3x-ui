@@ -5,16 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"strings"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
 	"github.com/SawaMEN/3x-ui/v3/internal/zapret2"
-	"github.com/pelletier/go-toml/v2"
 )
 
 const mekoHelperPath = "/usr/local/x-ui/telemt-meko-fix.sh"
@@ -58,27 +59,49 @@ func DesiredMekoProfiles() (map[int]string, error) {
 
 func readMekoProfiles(dir string) (map[int]string, error) {
 	result := make(map[int]string)
-	files,err := filepath.Glob(filepath.Join(dir,"telemt-*.toml"))
-	if err != nil {return nil,err}
-	for _,path := range files {
-		raw,err := os.ReadFile(path)
-		if errors.Is(err,os.ErrNotExist) {continue}
-		if err != nil {return nil,err}
-		data := string(raw)
-		if !strings.HasPrefix(data,"# x-ui-meko-fix=1\n") {continue}
-		var cfg struct {Server struct {Port int `toml:"port"`} `toml:"server"`}
-		if err:=toml.Unmarshal(raw,&cfg);err!=nil {return nil,fmt.Errorf("read MTProto MEKO config %s: %w",filepath.Base(path),err)}
-		port:=cfg.Server.Port
-		if port<1 || port>65535 {return nil,fmt.Errorf("invalid MEKO TCP port %d",port)}
-		profile:="meko-v3"
-		for _,line:=range strings.Split(data,"\n"){
-			if strings.HasPrefix(line,"["){break}
-			if value,ok:=strings.CutPrefix(line,"# x-ui-meko-profile=");ok{profile=normalizeMekoProfile(value)}
-		}
-		if previous,ok:=result[port];ok && previous!=profile{return nil,fmt.Errorf("conflicting MEKO profiles on TCP port %d",port)}
-		result[port]=profile
+	files, err := filepath.Glob(filepath.Join(dir, "telemt-*.toml"))
+	if err != nil {
+		return nil, err
 	}
-	return result,nil
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		data := string(raw)
+		if !strings.HasPrefix(data, "# x-ui-meko-fix=1\n") {
+			continue
+		}
+		var cfg struct {
+			Server struct {
+				Port int `toml:"port"`
+			} `toml:"server"`
+		}
+		if err := toml.Unmarshal(raw, &cfg); err != nil {
+			return nil, fmt.Errorf("read MTProto MEKO config %s: %w", filepath.Base(path), err)
+		}
+		port := cfg.Server.Port
+		if port < 1 || port > 65535 {
+			return nil, fmt.Errorf("invalid MEKO TCP port %d", port)
+		}
+		profile := "meko-v3"
+		for _, line := range strings.Split(data, "\n") {
+			if strings.HasPrefix(line, "[") {
+				break
+			}
+			if value, ok := strings.CutPrefix(line, "# x-ui-meko-profile="); ok {
+				profile = normalizeMekoProfile(value)
+			}
+		}
+		if previous, ok := result[port]; ok && previous != profile {
+			return nil, fmt.Errorf("conflicting MEKO profiles on TCP port %d", port)
+		}
+		result[port] = profile
+	}
+	return result, nil
 }
 
 // ReconcileMekoProfiles runs before the existing V3 reconcile. Failed
@@ -97,9 +120,9 @@ func resolveMekoProfile(profile string, ready bool) string {
 
 var profileRetry struct {
 	sync.Mutex
-	key string
+	key  string
 	next time.Time
-	err error
+	err  error
 }
 
 func ReconcileMekoProfiles(ctx context.Context) error {
@@ -157,8 +180,8 @@ func ReconcileMekoProfiles(ctx context.Context) error {
 	}
 	// A changed inbound or newly installed component bypasses cooldown.
 	keyData, _ := json.Marshal(struct {
-		Desired map[int]string
-		Ready bool
+		Desired     map[int]string
+		Ready       bool
 		Unavailable int
 	}{desired, ready, len(unavailable)})
 	key := string(keyData)

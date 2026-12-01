@@ -7,7 +7,7 @@ func retainClientBaselines(cur *managed, secrets []SecretEntry) {
 	wanted := nativeUserEmails(secrets)
 	for name := range cur.last {
 		if _, ok := wanted[name]; !ok {
-			delete(cur.last,name)
+			delete(cur.last, name)
 		}
 	}
 }

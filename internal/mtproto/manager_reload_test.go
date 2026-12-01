@@ -259,25 +259,34 @@ func TestRemoveStaleConfigs(t *testing.T) {
 
 func TestReloadTelemtRetriesTransientStatusFailure(t *testing.T) {
 	var posts, polls atomic.Int32
-	srv:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-		if r.Method==http.MethodPost{
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
 			posts.Add(1)
 			w.WriteHeader(http.StatusAccepted)
-			_,_=fmt.Fprint(w,`{"ok":true,"data":{"reload_id":13,"state":"accepted"}}`)
+			_, _ = fmt.Fprint(w, `{"ok":true,"data":{"reload_id":13,"state":"accepted"}}`)
 			return
 		}
-		if r.URL.Path!="/v1/system/reload/13"{t.Errorf("unexpected path %s",r.URL.Path)}
-		if polls.Add(1)==1{w.WriteHeader(http.StatusServiceUnavailable);return}
-		_,_=fmt.Fprint(w,`{"ok":true,"data":{"reload_id":13,"state":"succeeded"}}`)
+		if r.URL.Path != "/v1/system/reload/13" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		if polls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"ok":true,"data":{"reload_id":13,"state":"succeeded"}}`)
 	}))
 	defer srv.Close()
-	if !reloadTelemt(serverPort(t,srv),"sesame")||posts.Load()!=1||polls.Load()!=2{t.Fatal("accepted reload must survive transient status error without resubmitting")}
+	if !reloadTelemt(serverPort(t, srv), "sesame") || posts.Load() != 1 || polls.Load() != 2 {
+		t.Fatal("accepted reload must survive transient status error without resubmitting")
+	}
 }
 
 func TestReloadTelemtRejectsMalformedSuccess(t *testing.T) {
-	srv:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-		_,_=fmt.Fprint(w,"invalid JSON")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, "invalid JSON")
 	}))
 	defer srv.Close()
-	if reloadTelemt(serverPort(t,srv),"sesame"){t.Fatal("malformed HTTP 200 must not acknowledge reload")}
+	if reloadTelemt(serverPort(t, srv), "sesame") {
+		t.Fatal("malformed HTTP 200 must not acknowledge reload")
+	}
 }

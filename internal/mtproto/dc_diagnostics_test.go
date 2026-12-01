@@ -16,12 +16,12 @@ func TestDCNativeDiagnosticsPartialReadinessAndRedaction(t *testing.T){
 		if r.Header.Get("Authorization")!="Bearer test-secret"{t.Error("wrong local authorization")}
 		switch r.URL.Path{
 		case "/v1/health/ready":
-			w.WriteHeader(503)
+			w.WriteHeader(http.StatusServiceUnavailable)
 			_,_=w.Write([]byte(`{"ok":true,"data":{"ready":false,"healthy_upstreams":0,"total_upstreams":1,"reason":"no_healthy_upstreams"}}`))
 		case "/v1/stats/upstreams":
 			_,_=w.Write([]byte(`{"ok":true,"data":{"enabled":true,"upstreams":[{"upstream_id":1,"route_kind":"socks5","address":"private-user:private-password@host","healthy":false,"dc":[{"dc":2,"latency_ema_ms":null}]}]}}`))
 		case "/v1/stats/dcs":
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 		default:t.Errorf("unexpected path %s",r.URL.Path)
 		}
 	}))
