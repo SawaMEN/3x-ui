@@ -285,6 +285,33 @@ apply_nft() {
     emit_nft | nft -f -
 }
 
+# Convert only the old owned limiter before attempting an advanced switch.
+# Create the complete nft V3 policy first, then detach the legacy jumps.
+# If conversion fails, keep the old rules and refuse the advanced switch.
+migrate_legacy_nft() (
+    unset TELEMT_MEKO_SWITCH_PORTS
+    normalize_limits || return 2
+    load_port_policies
+    if ! apply_nft; then
+        log "Could not migrate MEKO V3 to nftables; legacy rules retained" >&2
+        return 1
+    fi
+    remove_jump_all filter INPUT "$FILTER_CHAIN"
+    remove_jump_all mangle PREROUTING "$MARK_CHAIN"
+    if iptables -t filter -C INPUT -j "$FILTER_CHAIN" >/dev/null 2>&1 ||
+       iptables -t mangle -C PREROUTING -j "$MARK_CHAIN" >/dev/null 2>&1; then
+        log "Could not detach legacy MEKO jumps; advanced switch refused" >&2
+        return 1
+    fi
+    if iptables -t filter -S "$FILTER_CHAIN" >/dev/null 2>&1; then
+        iptables -t filter -F "$FILTER_CHAIN" && iptables -t filter -X "$FILTER_CHAIN" || return 1
+    fi
+    if iptables -t mangle -S "$MARK_CHAIN" >/dev/null 2>&1; then
+        iptables -t mangle -F "$MARK_CHAIN" && iptables -t mangle -X "$MARK_CHAIN" || return 1
+    fi
+    log "Legacy MEKO V3 migrated to nftables"
+)
+
 # Both owned tables change in one transaction under the existing flock.
 # Never stack the advanced worker over a legacy xtables limiter.
 switch_nft() {
@@ -298,8 +325,7 @@ switch_nft() {
         iptables -t filter -S "$FILTER_CHAIN" >/dev/null 2>&1 ||
         iptables -t mangle -S "$MARK_CHAIN" >/dev/null 2>&1
     }; then
-        log "Migrate legacy MEKO rules to nftables before switching profiles" >&2
-        return 1
+        migrate_legacy_nft || return 1
     fi
     normalize_limits || return 2
     load_port_policies
