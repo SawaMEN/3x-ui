@@ -59,8 +59,13 @@ func Installed() bool {
 	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o111 == 0 {
 		return false
 	}
-	_, err = os.Stat(filepath.Join(Directory(), "lua", "zapret-lib.lua"))
-	return err == nil
+	for _, name := range []string{"zapret-lib.lua", "zapret-antidpi.lua"} {
+		st, err := os.Stat(filepath.Join(Directory(), "lua", name))
+		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func supported() bool {
@@ -116,12 +121,29 @@ func GetStatus(ctx context.Context) (Status, error) {
 }
 
 func Update(ctx context.Context) (Status, error) {
+	return installOfficial(ctx, false)
+}
+
+// EnsureInstalled never upgrades an existing working distribution. Inbound
+// reconciliation may request it concurrently with a manual component update.
+func EnsureInstalled(ctx context.Context) error {
+	if Installed() {
+		return nil
+	}
+	_, err := installOfficial(ctx, true)
+	return err
+}
+
+func installOfficial(ctx context.Context, missingOnly bool) (Status, error) {
 	if !diagnosticsMu.TryLock() {
 		return Status{}, fmt.Errorf("cannot update zapret2 during strategy diagnostics")
 	}
 	defer diagnosticsMu.Unlock()
 	installMu.Lock()
 	defer installMu.Unlock()
+	if missingOnly && Installed() {
+		return Status{Installed: true, Supported: supported(), Binary: BinaryPath(), Source: "bol-van/zapret2"}, nil
+	}
 	if Running() || MTProtoRunning() {
 		return Status{}, fmt.Errorf("stop VPN and MTProto profiles using zapret2 before updating the component")
 	}
@@ -226,6 +248,12 @@ func Update(ctx context.Context) (Status, error) {
 		if err := copyBinary(source, dest); err != nil {
 			return Status{}, err
 		}
+	}
+	// Validate the installed binary and Lua library before replacing the old distribution.
+	check := exec.CommandContext(ctx, target, "--dry-run", "--qnum=2500", "--lua-init=@"+filepath.Join(root, "lua", "zapret-lib.lua"), "--lua-init=@"+filepath.Join(root, "lua", "zapret-antidpi.lua"))
+	check.Dir = root
+	if output, err := check.CombinedOutput(); err != nil {
+		return Status{}, fmt.Errorf("validate staged nfqws2: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	if err := os.WriteFile(filepath.Join(root, "version"), []byte(rel.TagName+"\n"), 0o644); err != nil {
 		return Status{}, err

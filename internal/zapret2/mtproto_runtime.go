@@ -171,7 +171,10 @@ func mtprotoWorkersHealthy(ctx context.Context, workers []mtprotoWorker) bool {
 func ReconcileMTProtoProfiles(ctx context.Context,helper string,plans []MTProtoProfile) (resultErr error) {
 	plans,err:=normalizeMTProtoPlans(plans)
 	if err!=nil{return err}
-	installMu.Lock()
+	// A download must not stall client traffic accounting or a lifecycle poll.
+	if !installMu.TryLock() {
+		return errors.New("Zapret2 component installation or update in progress")
+	}
 	defer installMu.Unlock()
 	mtprotoState.Lock()
 	defer mtprotoState.Unlock()

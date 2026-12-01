@@ -423,6 +423,12 @@ func Apply(ctx context.Context, plans []Plan) (func(bool) error, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Serialize process startup with the component installer. The lock order
+	// matches installOfficial (component lock, then runtime state).
+	if !installMu.TryLock() {
+		return nil, errors.New("Zapret2 component installation or update in progress")
+	}
+	defer installMu.Unlock()
 	runtimeState.Lock()
 	previous := append([]Plan(nil), runtimeState.plans...)
 	changed := !reflect.DeepEqual(previous, normalized)
@@ -441,6 +447,8 @@ func Apply(ctx context.Context, plans []Plan) (func(bool) error, error) {
 		}
 		recovery, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
+		installMu.Lock()
+		defer installMu.Unlock()
 		runtimeState.Lock()
 		defer runtimeState.Unlock()
 		if runtimeState.epoch != committedEpoch {
