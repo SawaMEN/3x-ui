@@ -13,9 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -423,29 +421,6 @@ func validateSecretEntries(secrets []SecretEntry) error {
 			return fmt.Errorf("mtproto: users %q and %q share the same secret", previous, client.Name)
 		}
 		seen[client.Secret] = client.Name
-	}
-	return nil
-}
-
-func checkTelemtQuotaPeriodVersion(inst Instance) error {
-	if !slices.ContainsFunc(inst.Secrets, func(e SecretEntry) bool { return e.QuotaPeriod != "" }) {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, GetBinaryPath(), "--version").Output()
-	if err != nil {
-		return fmt.Errorf("mtproto: verify Telemt >= 3.5.15 for calendar quotas: %w", err)
-	}
-	match := regexp.MustCompile(`([0-9]+)\.([0-9]+)\.([0-9]+)`).FindStringSubmatch(string(out))
-	if len(match) != 4 {
-		return fmt.Errorf("mtproto: unknown Telemt version %q; calendar quotas require 3.5.15+", strings.TrimSpace(string(out)))
-	}
-	major, _ := strconv.Atoi(match[1])
-	minor, _ := strconv.Atoi(match[2])
-	patch, _ := strconv.Atoi(match[3])
-	if major < 3 || (major == 3 && (minor < 5 || (minor == 5 && patch < 15))) {
-		return fmt.Errorf("mtproto: Telemt %s does not support calendar quotas; update to 3.5.15+", match[0])
 	}
 	return nil
 }
@@ -1045,9 +1020,10 @@ func reloadTelemt(port int, token string) bool {
 		return false
 	}
 	var accepted telemtReloadEnvelope
-	decodeErr := json.NewDecoder(resp.Body).Decode(&accepted)
-	_ = resp.Body.Close()
-	if resp.StatusCode == http.StatusOK && decodeErr != nil {
+	data, readErr := readReloadBody(resp)
+	if readErr != nil { return false }
+	decodeErr := json.Unmarshal(data, &accepted)
+	if resp.StatusCode == http.StatusOK && len(strings.TrimSpace(string(data))) == 0 {
 		// Compatibility with old Telemt builds where reload was synchronous and
 		// returned an empty 200 response.
 		return true
@@ -1060,6 +1036,7 @@ func reloadTelemt(port int, token string) bool {
 	}
 
 	statusURL := fmt.Sprintf("%s/v1/system/reload/%d", baseURL, accepted.Data.ReloadID)
+	delay := 100*time.Millisecond
 	for {
 		statusReq, err := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)
 		if err != nil {
@@ -1067,30 +1044,43 @@ func reloadTelemt(port int, token string) bool {
 		}
 		authorize(statusReq, token)
 		statusResp, err := client.Do(statusReq)
-		if err != nil {
-			return false
-		}
-		var status telemtReloadEnvelope
-		decodeErr := json.NewDecoder(statusResp.Body).Decode(&status)
-		_ = statusResp.Body.Close()
-		if statusResp.StatusCode != http.StatusOK || decodeErr != nil || !status.OK {
-			return false
-		}
-		switch strings.ToLower(status.Data.State) {
-		case "succeeded":
-			return true
-		case "failed", "rolled_back":
-			return false
-		case "accepted", "preparing", "activating", "draining":
-		default:
-			return false
+		if err == nil {
+			data, readErr := readReloadBody(statusResp)
+			if statusResp.StatusCode == http.StatusOK {
+				var status telemtReloadEnvelope
+				if readErr != nil || json.Unmarshal(data,&status)!=nil || !status.OK || (status.Data.ReloadID!=0 && status.Data.ReloadID!=accepted.Data.ReloadID) {
+					return false
+				}
+				switch strings.ToLower(status.Data.State) {
+				case "succeeded":
+					return true
+				case "failed", "rolled_back":
+					return false
+				case "accepted", "preparing", "activating", "draining":
+				default:
+					return false
+				}
+			} else if statusResp.StatusCode < 500 && statusResp.StatusCode != http.StatusTooManyRequests {
+				return false
+			}
+			// A temporary API outage after acceptance is not evidence that
+			// activation failed. Retry the same reload ID, never submit twice.
 		}
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(50 * time.Millisecond):
+		case <-time.After(delay):
 		}
+		delay = min(2*delay, time.Second)
 	}
+}
+
+func readReloadBody(resp *http.Response) ([]byte,error) {
+	defer resp.Body.Close()
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(resp.Body,limit+1))
+	if err != nil || len(data)>limit { return nil, errors.New("invalid Telemt reload response") }
+	return data,nil
 }
 
 type statsUser struct {
