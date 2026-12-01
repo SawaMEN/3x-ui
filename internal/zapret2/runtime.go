@@ -185,24 +185,59 @@ func nft(ctx context.Context, args []string, input string) error {
 	return nil
 }
 
-func dropRules(ctx context.Context) error {
-	// Table might not exist on first install or after reboot; avoid clearing
-	// any unrelated nftables tables or chains.
-	test := exec.CommandContext(ctx, "nft", "list", "table", "inet", nftTable)
-	if err := test.Run(); err != nil {
+// Query the complete table list so permission/transport failures are not
+// mistaken for an absent managed table.
+func ownedTableExists(ctx context.Context) (bool, error) {
+	out, err := exec.CommandContext(ctx, "nft", "list", "tables").CombinedOutput()
+	if err != nil {
+		return false, fmt.Errorf("list nftables tables: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Join(strings.Fields(line), " ") == "table inet "+nftTable {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func firewallBatch(exists bool, plans []Plan) string {
+	var batch strings.Builder
+	if exists {
+		batch.WriteString("delete table inet " + nftTable + "\n")
+	}
+	if len(plans) > 0 {
+		batch.WriteString(firewallRules(plans))
+	}
+	return batch.String()
+}
+
+func changeRules(ctx context.Context, plans []Plan, checkOnly bool) error {
+	exists, err := ownedTableExists(ctx)
+	if err != nil {
+		// With no managed runtime or nft installed, there is nothing to stop.
+		if len(plans) == 0 && errors.Is(err, exec.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	batch := firewallBatch(exists, plans)
+	if batch == "" {
 		return nil
 	}
-	return nft(ctx, []string{"delete", "table", "inet", nftTable}, "")
+	args := []string{"-f", "-"}
+	if checkOnly {
+		args = append([]string{"-c"}, args...)
+	}
+	// A rejected transaction leaves the entire previous table intact.
+	return nft(ctx, args, batch)
+}
+
+func dropRules(ctx context.Context) error {
+	return changeRules(ctx, nil, false)
 }
 
 func installRules(ctx context.Context, plans []Plan) error {
-	if err := dropRules(ctx); err != nil {
-		return err
-	}
-	if len(plans) == 0 {
-		return nil
-	}
-	return nft(ctx, []string{"-f", "-"}, firewallRules(plans))
+	return changeRules(ctx, plans, false)
 }
 
 func stopInstance(p *instance) {
@@ -294,6 +329,13 @@ func replace(ctx context.Context, plans []Plan) error {
 			}
 		}
 		if alive {
+			exists, err := ownedTableExists(ctx)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return installRules(ctx, plans)
+			}
 			return nil
 		}
 	}
@@ -308,34 +350,53 @@ func replace(ctx context.Context, plans []Plan) error {
 			return fmt.Errorf("nftables is required by zapret2: %w", err)
 		}
 	}
-	if err := dropRules(ctx); err != nil {
+	if len(plans) == 0 {
+		if err := dropRules(ctx); err != nil {
+			return err
+		}
+		stopAll(oldInstances)
+		runtimeState.instances = nil
+		runtimeState.plans = nil
+		return nil
+	}
+	// Validate native arguments and the full nft transaction before stopping
+	// any healthy worker. Existing queues use bypass during the short handoff.
+	if err := Preflight(ctx, plans); err != nil {
+		return err
+	}
+	if err := changeRules(ctx, plans, true); err != nil {
 		return err
 	}
 	stopAll(oldInstances)
 	runtimeState.instances = nil
 	runtimeState.plans = nil
-	if len(plans) == 0 {
-		return nil
-	}
 	fresh, err := launch(ctx, plans)
 	if err != nil {
-		// Restore the previous valid strategy rather than leaving an obsolete queue.
-		restoreErr := restore(ctx, oldPlans)
-		return errors.Join(err, restoreErr)
+		return errors.Join(err, recoverPrevious(oldPlans))
 	}
 	if err := installRules(ctx, plans); err != nil {
 		stopAll(fresh)
-		restoreErr := restore(ctx, oldPlans)
-		return errors.Join(err, restoreErr)
+		return errors.Join(err, recoverPrevious(oldPlans))
 	}
 	runtimeState.instances = fresh
 	runtimeState.plans = plans
 	return nil
 }
 
+// Rollback is a separate transaction: a canceled or expired request must not
+// prevent us from restoring the working configuration.
+func recoverPrevious(previous []Plan) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := restore(ctx, previous); err != nil {
+		return fmt.Errorf("restore previous zapret2 configuration: %w", err)
+	}
+	return nil
+}
+
 func restore(ctx context.Context, previous []Plan) error {
 	if len(previous) == 0 {
-		return nil
+		return dropRules(ctx)
 	}
 	fresh, err := launch(ctx, previous)
 	if err != nil {
