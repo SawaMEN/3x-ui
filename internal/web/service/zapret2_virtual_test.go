@@ -14,7 +14,7 @@ import (
 func testInstallZapret2(t *testing.T) {
 	t.Helper()
 	t.Setenv("XUI_BIN_FOLDER", t.TempDir())
-	for _, file := range []string{zapret2.BinaryPath(), filepath.Join(zapret2.Directory(), "lua", "zapret-lib.lua")} {
+	for _, file := range []string{zapret2.BinaryPath(), filepath.Join(zapret2.Directory(), "lua", "zapret-lib.lua"), filepath.Join(zapret2.Directory(), "lua", "zapret-antidpi.lua")} {
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			t.Fatal(err)
 		}
