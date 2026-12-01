@@ -68,6 +68,8 @@ jobs:
         run: bash tools/ci/download-go-modules.sh
       - name: Race-test server diagnostics
         run: go test -race -count=1 -timeout=5m ./internal/antidpi
+      - name: Race-test Anti-DPI runtime and cache
+        run: go test -race -count=1 -timeout=10m ./internal/web/service -run '^TestAntiDPI'
       - name: Compile settings controllers
         if: ${{ !cancelled() }}
         run: go test -count=1 -timeout=10m ./internal/web/controller -run '^$'

@@ -145,8 +145,14 @@ func antiDPIPlan(mode string, policy antidpi.Policy) (antidpi.NFTPlan, error) {
 
 // Only accept our marked rule layout. An unrelated table using the reserved
 // name must not be overwritten. Counters reflect the current rule generation.
-func parseAntiDPINFTState(raw string) (AntiDPIRuntime, error) {
-	state := AntiDPIRuntime{Backend: "nftables", Actual: "unknown", present: true}
+func parseAntiDPINFTState(raw string) (state AntiDPIRuntime, err error) {
+	state = AntiDPIRuntime{Backend: "nftables", Actual: "unknown", present: true}
+	defer func() {
+		if err != nil {
+			// A partially parsed rule layout must never be shown as active.
+			state = AntiDPIRuntime{Backend: "nftables", Actual: "unknown", present: true}
+		}
+	}()
 	var doc struct { Nftables []map[string]json.RawMessage `json:"nftables"` }
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil { return state, err }
 	count, geoCount := 0, 0
@@ -306,11 +312,19 @@ func reconcileAntiDPINFT(ctx context.Context, mode string, requireActive bool, p
 		return errors.Join(err, remove())
 	}
 	if len(plan.Ports) == 0 || len(plan.Networks) == 0 {
-		if requireActive { return fmt.Errorf("no eligible TCP inbounds or validated networks") }
-		return remove()
+		err := fmt.Errorf("no eligible TCP inbounds or validated networks")
+		if requireActive {
+			return err
+		}
+		return errors.Join(err, remove())
 	}
 	script, hash, err := antidpi.NFTScript(plan, state.present)
-	if err != nil { return err }
+	if err != nil {
+		if requireActive {
+			return err
+		}
+		return errors.Join(err, remove())
+	}
 	if state.hash == hash && state.Actual == mode { return nil }
 	return applyAntiDPINFT(ctx, binary, script)
 }
@@ -350,6 +364,18 @@ func ReconcileAntiDPI(ctx context.Context) (result error) {
 }
 
 func GetAntiDPIRuntime() (status AntiDPIRuntime) {
+	// Avoid reading one family during a two-family legacy transaction.
+	// Status callers do not own firewallMu; a busy reconciliation is
+	// reported explicitly rather than blocking the UI behind an update.
+	if !firewallMu.TryLock() {
+		mode, err := antiDPIMode()
+		status := AntiDPIRuntime{Mode: mode, Actual: "unknown", Warning: "firewall reconciliation in progress"}
+		if err != nil {
+			status.Error = err.Error()
+		}
+		return status
+	}
+	defer firewallMu.Unlock()
 	defer func() {
 		antiDPIErrorMu.Lock()
 		status.LastCheck, status.LastSuccess = antiDPILastCheck, antiDPILastSuccess

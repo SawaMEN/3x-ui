@@ -274,7 +274,9 @@ func reconcileAntiDPILegacy(ctx context.Context, mode string, requireActive bool
 			for _, j := range append(applied, i) {
 				state, inspectErr := inspectAntiDPILegacyFamily(c, tools.iptables[j], 4+2*j, false)
 				if inspectErr != nil { failures = append(failures, inspectErr); continue }
-				if state.present == old[j].present && state.hash == old[j].hash && state.hookPosition == old[j].hookPosition { continue }
+				if state.present == old[j].present && state.hash == old[j].hash && state.hookPosition == old[j].hookPosition && slices.Equal(state.rules, old[j].rules) {
+					continue
+				}
 				if e := applyAntiDPILegacyRestore(c, tools.restore[j], legacyRestoreScript(state, old[j].rules, old[j].hookPosition), false); e != nil { failures = append(failures, e) }
 			}
 			// Referenced sets cannot be destroyed; retain them if rollback failed.

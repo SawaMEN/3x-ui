@@ -65,6 +65,7 @@ type AntiDPIStatus struct {
 
 var antiDPISourceMu sync.Mutex
 var antiDPISettingsMu sync.Mutex
+var errAntiDPICorruptCache = errors.New("invalid Anti-DPI cache")
 
 func readAntiDPISourceSettings() (AntiDPISourceSettings, error) {
 	settings := AntiDPISourceSettings{}
@@ -129,11 +130,11 @@ func readAntiDPICacheAt(path string) (antiDPICache, error) {
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, antidpi.MaxSourceBytes+1))
 	if err != nil { return cache, err }
-	if len(data) > antidpi.MaxSourceBytes { return cache, fmt.Errorf("cache exceeds size limit") }
-	if err := json.Unmarshal(data, &cache); err != nil { return cache, err }
-	if len(cache.Entries) > antidpi.MaxSourceEntries { return cache, fmt.Errorf("cache exceeds entry limit") }
+	if len(data) > antidpi.MaxSourceBytes { return cache, fmt.Errorf("%w: size limit", errAntiDPICorruptCache) }
+	if err := json.Unmarshal(data, &cache); err != nil { return cache, fmt.Errorf("%w: %v", errAntiDPICorruptCache, err) }
+	if len(cache.Entries) > antidpi.MaxSourceEntries { return cache, fmt.Errorf("%w: entry limit", errAntiDPICorruptCache) }
 	if (len(cache.Entries) == 0 && cache.Hash != "") || (len(cache.Entries) > 0 && cache.Hash != antidpi.SourceHash(cache.Entries)) {
-		return cache, fmt.Errorf("cache checksum mismatch")
+		return cache, fmt.Errorf("%w: checksum mismatch", errAntiDPICorruptCache)
 	}
 	return cache, nil
 }
@@ -268,7 +269,19 @@ func refreshAntiDPISources(ctx context.Context, automatic bool) error {
 			}
 		if ctx.Err() != nil { return }
 		old, err := readAntiDPICache(source.ID)
-		if err != nil { addFailure(fmt.Errorf("%s: %w", source.ID, err)); return }
+		if errors.Is(err, errAntiDPICorruptCache) {
+			// A validated backup is the only automatic recovery baseline.
+			// Never overwrite that backup with a corrupt current generation.
+			if recoveryErr := rollbackAntiDPICache(source.ID); recoveryErr != nil {
+				addFailure(fmt.Errorf("%s: %w", source.ID, errors.Join(err, recoveryErr)))
+				return
+			}
+			old, err = readAntiDPICache(source.ID)
+		}
+		if err != nil {
+			addFailure(fmt.Errorf("%s: %w", source.ID, err))
+			return
+		}
 		now := time.Now().UTC()
 		if automatic && !old.LastAttempt.IsZero() && now.Sub(old.LastAttempt) < time.Duration(settings.IntervalHours)*time.Hour { return }
 		next, err := downloadAntiDPISource(ctx, source, old)
@@ -331,8 +344,12 @@ func rollbackAntiDPICache(id string) error {
 	if err != nil { return err }
 	if previous.Hash == "" { return fmt.Errorf("no previous source generation") }
 	current, err := readAntiDPICache(id)
-	if err != nil { return err }
-	if previous.Hash == current.Hash { return fmt.Errorf("previous source is already current") }
+	if err != nil && !errors.Is(err, errAntiDPICorruptCache) {
+		return err
+	}
+	if err == nil && previous.Hash == current.Hash {
+		return fmt.Errorf("previous source is already current")
+	}
 	// Validate the local backup as data again, including its source format.
 	var input strings.Builder
 	for _, entry := range previous.Entries {

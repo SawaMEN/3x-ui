@@ -42,8 +42,8 @@ func TestAntiDPINFTGeoCounters(t *testing.T) {
 		strings.Replace(raw, ":filter:geo", ":observe:geo", 1),
 		strings.Replace(raw, ":filter:geo", ":filter", 1),
 	} {
-		if _, err := parseAntiDPINFTState(bad); err == nil {
-			t.Fatal("accepted inconsistent GeoIP generation")
+		if state, err := parseAntiDPINFTState(bad); err == nil || state.Actual != "unknown" || state.GeoActive || state.Packets != 0 {
+			t.Fatalf("accepted or reported partial GeoIP generation: %+v, %v", state, err)
 		}
 	}
 }

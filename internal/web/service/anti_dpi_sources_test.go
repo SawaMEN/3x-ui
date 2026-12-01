@@ -148,3 +148,32 @@ func TestAntiDPIGeoNewSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAntiDPIRestoreCorruptCurrent(t *testing.T) {
+	t.Setenv("XUI_DB_FOLDER", t.TempDir())
+	id := "geo4-ru"
+	backup := antiDPICache{Entries: []string{"192.0.2.0/24"}}
+	backup.Hash = antidpi.SourceHash(backup.Entries)
+	if err := writeAntiDPICacheAt(antiDPICachePath(id)+".previous", backup); err != nil {
+		t.Fatal(err)
+	}
+	for _, corrupt := range []string{
+		"{truncated",
+		`{"entries":["198.51.100.0/24"],"hash":"incorrect"}`,
+	} {
+		if err := os.WriteFile(antiDPICachePath(id), []byte(corrupt), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := rollbackAntiDPICache(id); err != nil {
+			t.Fatal(err)
+		}
+		current, err := readAntiDPICache(id)
+		if err != nil || current.Hash != backup.Hash {
+			t.Fatalf("restore failed: %+v, %v", current, err)
+		}
+		previous, err := readAntiDPICacheAt(antiDPICachePath(id)+".previous")
+		if err != nil || previous.Hash != backup.Hash {
+			t.Fatalf("backup lost: %+v, %v", previous, err)
+		}
+	}
+}
