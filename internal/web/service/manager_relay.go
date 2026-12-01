@@ -295,17 +295,23 @@ func managerRelayScript(id int, ip netip.Addr, ports []int, install bool) (strin
 	hooks := []struct{ table, hook, chain string }{{"nat", "PREROUTING", chain + "D"}, {"nat", "POSTROUTING", chain + "S"}, {"filter", "FORWARD", chain}}
 	var b strings.Builder
 	b.WriteString("set -eu\ncommand -v systemctl >/dev/null\ncommand -v flock >/dev/null\ninstall -d -m 700 /run/3x-ui-manager\nexec 9>/run/3x-ui-manager/relay.lock\nflock -w 10 9 || { echo 'relay operation busy' >&2; exit 1; }\n")
+	b.WriteString(managerRelayNFTCompatibility(ip, id))
 	// Never migrate an installed relay across firewall backends implicitly.
 	fmt.Fprintf(&b, "if [ -f %s ] && grep -Fq '# XUI_RELAY_BACKEND_NFT' %s; then\n", path, path)
 	b.WriteString(managerRelayNativeScript(id, ip, ports, install, path, unit, sysctl))
 	b.WriteString("exit 0\nfi\n")
 	if install {
-		fmt.Fprintf(&b, "if [ ! -e %s ] && [ ! -e /etc/systemd/system/%s ] && command -v nft >/dev/null && nft list tables >/dev/null 2>&1 && [ -z \"$(nft list tables)\" ] && [ -z \"$(cat /proc/net/ip_tables_names /proc/net/ip6_tables_names 2>/dev/null || :)\" ] && [ \"$(sysctl -n %s 2>/dev/null)\" = 1 ]; then\n", path, unit, strings.TrimSuffix(sysctl, "=1"))
+		fmt.Fprintf(&b, "if [ ! -e %s ] && [ ! -e /etc/systemd/system/%s ] && command -v nft >/dev/null && command -v awk >/dev/null && relay_nft_compatible && [ -z \"$(cat /proc/net/ip_tables_names /proc/net/ip6_tables_names 2>/dev/null || :)\" ] && [ \"$(sysctl -n %s 2>/dev/null)\" = 1 ]; then\n", path, unit, strings.TrimSuffix(sysctl, "=1"))
 		// Avoid taking ownership when another relay's service is present,
 		// even if a firewall reload temporarily removed all live tables.
 		b.WriteString("other=0\nfor file in /etc/3x-ui-manager/relay-*.sh; do [ ! -e \"$file\" ] || other=1; done\nif [ \"$other\" -eq 0 ]; then\n")
 		b.WriteString(managerRelayNativeScript(id, ip, ports, true, path, unit, sysctl))
 		b.WriteString("exit 0\nfi\nfi\n")
+	}
+	if install {
+		// Avoid silently introducing iptables beside a native relay on the host.
+		// That would invalidate the native relay's safety checks.
+		b.WriteString("for file in /etc/3x-ui-manager/relay-*.sh; do\n  if [ -f \"$file\" ] && grep -Fq '# XUI_RELAY_BACKEND_NFT' \"$file\"; then echo 'native relay already present; mixed relay backends are unsupported' >&2; exit 1; fi\ndone\n")
 	}
 	b.WriteString("command -v " + cmd + " >/dev/null\n")
 	if !install {
@@ -411,7 +417,6 @@ func managerRelayDeploy(b *strings.Builder, id int, path, unit, sysctl, rules, c
 	fmt.Fprintf(b, "if ! systemctl restart %s; then journalctl -u %s -n 12 --no-pager -o cat >&2 || :; exit 1; fi\nsystemctl enable %s\n", unit, unit, unit)
 }
 
-
 func managerSSH(parent context.Context, r model.ManagerRelay, script string) error {
 	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
@@ -500,7 +505,7 @@ func (s *ManagerService) scheduleRelayHealth() {
 	recent := db.Model(&model.ManagerOperation{}).Select("relay_id").
 		Where("relay_id > 0 AND (state IN ? OR created_at > ?)", []string{"queued", "running"}, time.Now().Add(-5*time.Minute).UnixMilli())
 	var relays []model.ManagerRelay
-	if err := db.Where("installed = ? AND id NOT IN (?)", true, recent).Order("id").Limit(4).Find(&relays).Error; err != nil {
+	if err := db.Where("installed = ? AND id NOT IN (?)", true, recent).Order("COALESCE((SELECT MAX(created_at) FROM manager_operations WHERE relay_id = manager_relays.id), 0)").Order("id").Limit(4).Find(&relays).Error; err != nil {
 		logger.Warning("manager relay health schedule:", err)
 		return
 	}
@@ -523,7 +528,7 @@ func managerRelayHealthScript(id int) (string, error) {
 }
 
 // managerRelayNativeScript uses the same service and rollback path as legacy
- // relay. A dedicated table is replaced in a single nft transaction.
+// relay. A dedicated table is replaced in a single nft transaction.
 func managerRelayNativeScript(id int, ip netip.Addr, ports []int, install bool, path, unit, sysctl string) string {
 	family := "ip"
 	if ip.Is6() {
@@ -539,7 +544,7 @@ func managerRelayNativeScript(id int, ip netip.Addr, ports []int, install bool, 
 	}
 	// A foreign table may contain a forward policy that our own accept
 	// verdict cannot override. Fail closed instead of changing that policy.
-	fmt.Fprintf(&b, "tables=$(nft list tables)\nforeign=$(printf '%%s\\n' \"$tables\" | awk 'NF && $0 != \"table %s %s\"')\n[ -z \"$foreign\" ] || { echo 'native relay conflicts with another nftables table' >&2; exit 1; }\n", family, table)
+	b.WriteString("relay_nft_compatible || { echo 'native relay conflicts with another nftables table' >&2; exit 1; }\n")
 	b.WriteString("[ -z \"$(cat /proc/net/ip_tables_names /proc/net/ip6_tables_names 2>/dev/null || :)\" ] || { echo 'native relay conflicts with legacy iptables' >&2; exit 1; }\n")
 	if len(ports) > 0 {
 		b.WriteString("command -v ss >/dev/null\n")
@@ -558,7 +563,8 @@ func managerRelayNativeScript(id int, ip netip.Addr, ports []int, install bool, 
 	}
 	rules.WriteString("#!/bin/sh\nset -eu\n# XUI_RELAY_HEALTH_V1\n# XUI_RELAY_BACKEND_NFT\n")
 	fmt.Fprintf(&rules, "# sysctl -w %s\n", sysctl)
-	fmt.Fprintf(&rules, "tables=$(nft list tables)\nforeign=$(printf '%%s\\n' \"$tables\" | awk 'NF && $0 != \"table %s %s\"')\n[ -z \"$foreign\" ] || { echo 'foreign nftables table present' >&2; exit 1; }\n", family, table)
+	rules.WriteString(managerRelayNFTCompatibility(ip, id))
+	rules.WriteString("relay_nft_compatible || { echo 'foreign nftables table present' >&2; exit 1; }\n")
 	rules.WriteString("[ -z \"$(cat /proc/net/ip_tables_names /proc/net/ip6_tables_names 2>/dev/null || :)\" ] || exit 1\n")
 	// Compare a stateless canonical snapshot rather than packet counters.
 	fmt.Fprintf(&rules, "if [ \"$#\" -gt 0 ] && [ \"$1\" = --check ]; then\n  forwarding=$(sysctl -n %s)\n  [ \"$forwarding\" = 1 ] || exit 42\n  [ -f %s.nft-state ] || exit 42\n  current=$(nft --stateless --numeric list table %s %s) || exit 42\n  [ \"$current\" = \"$(cat %s.nft-state)\" ] || exit 42\n  exit 0\nfi\n", strings.TrimSuffix(sysctl, "=1"), path, family, table, path)
@@ -567,4 +573,16 @@ func managerRelayNativeScript(id int, ip netip.Addr, ports []int, install bool, 
 	cleanup := fmt.Sprintf("    if nft list table %s %s >/dev/null 2>&1; then nft delete table %s %s || ok=0; fi\n    rm -f %s.nft-state || ok=0\n", family, table, family, table, path)
 	managerRelayDeploy(&b, id, path, unit, sysctl, rules.String(), cleanup)
 	return b.String()
+}
+
+
+// managerRelayNFTCompatibility deliberately shares the managed firewall's
+// table name. Its input-only hook does not control forwarded traffic.
+// Unknown tables or additional hooks remain a hard conflict.
+func managerRelayNFTCompatibility(ip netip.Addr, id int) string {
+	family := "ip"
+	if ip.Is6() {
+		family = "ip6"
+	}
+	return fmt.Sprintf("relay_nft_compatible() {\n  tables=$(nft list tables) || return 1\n  foreign=$(printf '%%s\\n' \"$tables\" | awk 'NF && $0 != \"table %s xui_relay_%d\" && $0 != \"table inet %s\"') || return 1\n  [ -z \"$foreign\" ] || return 1\n  if printf '%%s\\n' \"$tables\" | grep -Fxq 'table inet %s'; then\n    panel=$(nft --numeric list table inet %s) || return 1\n    printf '%%s\\n' \"$panel\" | awk '/[[:space:]]hook[[:space:]]/ { if ($0 ~ /^[[:space:]]*type filter hook input[[:space:]]/) input++; else bad=1 } END { exit !(input == 1 && !bad) }' || return 1\n  fi\n  return 0\n}\n", family, id, managedNftTable, managedNftTable, managedNftTable)
 }

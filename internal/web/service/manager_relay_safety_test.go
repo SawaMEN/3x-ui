@@ -3,6 +3,7 @@ package service
 import (
 	"net/netip"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -110,7 +111,6 @@ func TestManagerRelayHealthReadOnly(t *testing.T) {
 	}
 }
 
-
 func TestManagerRelayNativeBackend(t *testing.T) {
 	for _, addr := range []string{"203.0.113.5", "2001:db8::5"} {
 		script, err := managerRelayScript(9, netip.MustParseAddr(addr), []int{443}, true)
@@ -125,5 +125,64 @@ func TestManagerRelayNativeBackend(t *testing.T) {
 		if strings.Contains(script, "flush ruleset") {
 			t.Fatal("must not flush foreign tables")
 		}
+	}
+}
+
+func TestManagerRelayGeneratedScriptsSyntax(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("POSIX shell unavailable")
+	}
+	for _, addr := range []string{"203.0.113.5", "2001:db8::5"} {
+		for _, install := range []bool{true, false} {
+			for _, ports := range [][]int{nil, {443, 8443}} {
+				script, err := managerRelayScript(9, netip.MustParseAddr(addr), ports, install)
+				if err != nil {
+					t.Fatal(err)
+				}
+				parts := []string{script}
+				for _, match := range regexp.MustCompile("(?s)<<'XUI_RULES'\\n(.*?)\\nXUI_RULES\\n").FindAllStringSubmatch(script, -1) {
+					parts = append(parts, match[1])
+				}
+				if install && len(parts) != 4 {
+					t.Fatalf("expected outer and three inner scripts, got %d", len(parts))
+				}
+				for _, part := range parts {
+					cmd := exec.Command(sh, "-n")
+					cmd.Stdin = strings.NewReader(part)
+					if out, err := cmd.CombinedOutput(); err != nil {
+						t.Fatalf("shell syntax: %v: %s", err, out)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestManagerRelayFirewallCompatibility(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("POSIX shell unavailable")
+	}
+	for _, tc := range []struct {
+		name, tables, panel string
+		want bool
+	}{
+		{"empty", "", "", true},
+		{"owned", "table ip xui_relay_9", "", true},
+		{"input only", "table inet xui_firewall", "type filter hook input priority 100; policy drop;", true},
+		{"coexist", "table inet xui_firewall\ntable ip xui_relay_9", "type filter hook input priority 100; policy drop;", true},
+		{"forward", "table inet xui_firewall", "type filter hook input priority 100; policy drop;\ntype filter hook forward priority 0; policy drop;", false},
+		{"unknown", "table inet other", "", false},
+		{"other relay", "table ip xui_relay_10", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := "nft() { if [ \"$1\" = list ]; then printf '%s\\n' \"$TABLES\"; else printf '%s\\n' \"$PANEL\"; fi; }\n"
+			cmd := exec.Command(sh, "-c", mock+managerRelayNFTCompatibility(netip.MustParseAddr("203.0.113.5"), 9)+"relay_nft_compatible\n")
+			cmd.Env = append(cmd.Environ(), "TABLES="+tc.tables, "PANEL="+tc.panel)
+			if err := cmd.Run(); (err == nil) != tc.want {
+				t.Fatalf("compatibility = %v, want %v", err == nil, tc.want)
+			}
+		})
 	}
 }
