@@ -31,6 +31,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [geoError, setGeoError] = useState('');
   const [revision, setRevision] = useState(0);
   const [geoOpen, setGeoOpen] = useState(false);
   const [geoDraft, setGeoDraft] = useState('');
@@ -183,6 +184,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
           </Card>
           <Card size="small" title={l('GeoIP (RST only)', 'GeoIP (только RST)')} extra={
             <Button disabled={disabled} onClick={() => {
+              setGeoError('');
               setGeoDraft((settings.countries ?? []).map((code) => code.toUpperCase()).join(', '));
               setGeoAction(settings.geoAction ?? 'deny');
               setGeoOpen(true);
@@ -198,14 +200,15 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
             confirmLoading={busy} onOk={async () => {
               const countries = [...new Set(geoDraft.toLowerCase().split(/[\s,;]+/).filter(Boolean))];
               if (countries.length > 4 || countries.some((code) => !/^[a-z]{2}$/.test(code))) {
-                setError(l('Enter up to four two-letter country codes.', 'Укажите до четырёх двухбуквенных кодов стран.'));
+                setGeoError(l('Enter up to four two-letter country codes.', 'Укажите до четырёх двухбуквенных кодов стран.'));
                 return;
               }
               const next = { ...settings, countries, geoAction, auto: countries.length > 0 || (settings.auto && (settings.tspu || settings.gov)) };
               if (await mutate('/settings', next)) setGeoOpen(false);
             }}>
             <Space orientation="vertical" style={{ width: '100%' }}>
-              <Input aria-label={l('Country codes', 'Коды стран')} value={geoDraft} onChange={(e) => setGeoDraft(e.target.value)} placeholder="RU, DE, US" disabled={busy} />
+              {geoError && <Alert type="error" title={geoError} />}
+              <Input aria-label={l('Country codes', 'Коды стран')} value={geoDraft} onChange={(e) => { setGeoDraft(e.target.value); setGeoError(''); }} placeholder="RU, DE, US" disabled={busy} />
               <Select value={geoAction} onChange={setGeoAction} style={{ width: '100%' }} disabled={busy}
                 options={[{ value: 'deny', label: l('Include in RST matching', 'Добавить в RST-фильтрацию') }, { value: 'allow', label: l('Exclude from RST matching', 'Исключить из RST-фильтрации') }]} />
               <Alert type="info" title={l('Up to 4 countries. New country lists are downloaded automatically. Until all required lists are ready, protection may be inactive.', 'До 4 стран. Новые списки загружаются автоматически. Пока обязательные списки не готовы, защита может быть неактивна.')} />

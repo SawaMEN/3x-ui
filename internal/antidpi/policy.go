@@ -65,8 +65,10 @@ func NormalizePolicy(input Policy) (Policy, error) {
 func RestrictPorts(eligible, requested []int) []int {
 	if len(requested) == 0 { return slices.Clone(eligible) }
 	result := make([]int, 0, len(requested))
+	selected := make(map[int]struct{}, len(requested))
+	for _, port := range requested { selected[port] = struct{}{} }
 	for _, port := range eligible {
-		if slices.Contains(requested, port) { result = append(result, port) }
+		if _, ok := selected[port]; ok { result = append(result, port) }
 	}
 	return result
 }

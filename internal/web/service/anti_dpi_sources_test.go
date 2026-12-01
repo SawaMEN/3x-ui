@@ -93,3 +93,14 @@ func TestAntiDPISourcePreviousGeneration(t *testing.T) {
 	if err != nil || restored.Hash != old.Hash || restored.Error != "" { t.Fatalf("restored cache: %v, %v", restored, err) }
 	if err := rollbackAntiDPICache("tspublock"); err == nil { t.Fatal("duplicate rollback accepted") }
 }
+
+func TestAntiDPICountrySelection(t *testing.T) {
+	settings, err := normalizeAntiDPISettings(AntiDPISourceSettings{IntervalHours: 6, Auto: true, Countries: []string{"RU"}})
+	if err != nil { t.Fatal(err) }
+	sources := allAntiDPISources(settings)
+	if len(sources) != 4 || settings.GeoAction != "deny" { t.Fatalf("unexpected country sources: %+v", sources) }
+	for _, source := range sources {
+		want := source.ID == "geo4-ru" || source.ID == "geo6-ru"
+		if antiDPISourceEnabled(settings, source.ID) != want { t.Fatalf("unexpected source selection %s", source.ID) }
+	}
+}

@@ -56,24 +56,30 @@ func antiDPIMode() (string, error) {
 // Restrict protection to actual local TCP inbound ports. Administrative,
 // manual and shared port ranges take precedence, even if an inbound overlaps.
 func antiDPIPorts(rules []FirewallRule) []int {
+	// Difference array marks all excluded port ranges in linear time.
+	// Avoid scanning every firewall rule for every local inbound.
+	var excluded [65537]int
+	for _, rule := range rules {
+		if rule.Source == "inbound" || rule.Protocol != "tcp" { continue }
+		lo, hi := rule.Port, rule.Port
+		if rule.PortRange != "" {
+			parts := strings.FieldsFunc(rule.PortRange, func(r rune) bool { return r == '-' || r == ':' })
+			if len(parts) != 2 { return nil }
+			var e1, e2 error
+			lo, e1 = strconv.Atoi(parts[0])
+			hi, e2 = strconv.Atoi(parts[1])
+			if e1 != nil || e2 != nil { return nil }
+		}
+		if lo < 1 || hi > 65535 || lo > hi { return nil }
+		excluded[lo]++
+		excluded[hi+1]--
+	}
+	for p := 1; p <= 65535; p++ { excluded[p] += excluded[p-1] }
 	var ports []int
 	for _, rule := range rules {
-		if rule.Source != "inbound" || rule.Protocol != "tcp" || rule.PortRange != "" || rule.Port < 1 || rule.Port > 65535 { continue }
-		blocked := false
-		for _, other := range rules {
-			if other.Source == "inbound" || other.Protocol != "tcp" { continue }
-			lo, hi := other.Port, other.Port
-			if other.PortRange != "" {
-				parts := strings.FieldsFunc(other.PortRange, func(r rune) bool { return r == '-' || r == ':' })
-				if len(parts) != 2 { blocked = true; break }
-				var e1, e2 error
-				lo, e1 = strconv.Atoi(parts[0])
-				hi, e2 = strconv.Atoi(parts[1])
-				if e1 != nil || e2 != nil { blocked = true; break }
-			}
-			if lo <= rule.Port && rule.Port <= hi { blocked = true; break }
+		if rule.Source == "inbound" && rule.Protocol == "tcp" && rule.PortRange == "" && rule.Port >= 1 && rule.Port <= 65535 && excluded[rule.Port] == 0 {
+			ports = append(ports, rule.Port)
 		}
-		if !blocked { ports = append(ports, rule.Port) }
 	}
 	slices.Sort(ports)
 	return slices.Compact(ports)

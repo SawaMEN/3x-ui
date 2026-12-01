@@ -230,29 +230,49 @@ func refreshAntiDPISources(ctx context.Context, automatic bool) error {
 	if err != nil { return err }
 	if automatic && !settings.Auto { return nil }
 	var failures []error
-	for _, source := range antidpi.Sources() {
-		if ctx.Err() != nil { return ctx.Err() }
+	var failuresMu sync.Mutex
+	var workers sync.WaitGroup
+	slots := make(chan struct{}, 3)
+	addFailure := func(err error) {
+		failuresMu.Lock()
+		defer failuresMu.Unlock()
+		failures = append(failures, err)
+	}
+	for _, source := range allAntiDPISources(settings) {
+		if ctx.Err() != nil { break }
 		if !antiDPISourceEnabled(settings, source.ID) { continue }
+		workers.Add(1)
+		go func(source antidpi.Source) {
+			defer workers.Done()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+				return
+			}
+		if ctx.Err() != nil { return }
 		old, err := readAntiDPICache(source.ID)
-		if err != nil { failures = append(failures, fmt.Errorf("%s: %w", source.ID, err)); continue }
+		if err != nil { addFailure(fmt.Errorf("%s: %w", source.ID, err)); return }
 		now := time.Now().UTC()
-		if automatic && !old.LastAttempt.IsZero() && now.Sub(old.LastAttempt) < time.Duration(settings.IntervalHours)*time.Hour { continue }
+		if automatic && !old.LastAttempt.IsZero() && now.Sub(old.LastAttempt) < time.Duration(settings.IntervalHours)*time.Hour { return }
 		next, err := downloadAntiDPISource(ctx, source, old)
-		if ctx.Err() != nil { return ctx.Err() }
+		if ctx.Err() != nil { return }
 		if err != nil {
 			next = old
 			next.Error = err.Error()
-			failures = append(failures, fmt.Errorf("%s: %w", source.ID, err))
+			addFailure(fmt.Errorf("%s: %w", source.ID, err))
 		} else {
 			next.LastSuccess = now
 			next.Error = ""
 		}
 		next.LastAttempt = now
 		if err := publishAntiDPICache(source.ID, old, next); err != nil {
-			failures = append(failures, fmt.Errorf("%s cache: %w", source.ID, err))
+			addFailure(fmt.Errorf("%s cache: %w", source.ID, err))
 		}
+		}(source)
 	}
-	return errors.Join(failures...)
+	workers.Wait()
+	return errors.Join(append(failures, ctx.Err())...)
 }
 
 func RefreshAntiDPISources(ctx context.Context) error {
@@ -319,7 +339,7 @@ func RollbackAntiDPISource(ctx context.Context, id string) error {
 	settings, err := readAntiDPISourceSettings()
 	if err != nil { return err }
 	valid := false
-	for _, source := range antidpi.Sources() {
+	for _, source := range allAntiDPISources(settings) {
 		if source.ID == id { valid = true; break }
 	}
 	if !valid { return fmt.Errorf("unknown source") }
