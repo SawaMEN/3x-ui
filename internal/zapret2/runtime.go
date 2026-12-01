@@ -351,6 +351,11 @@ func replace(ctx context.Context, plans []Plan) error {
 		}
 	}
 	if len(plans) == 0 {
+		// Unprivileged panel runs without a configured Zapret2 runtime must
+		// not fail ordinary core operations merely because nft is installed.
+		if len(oldPlans) == 0 && len(oldInstances) == 0 && os.Geteuid() != 0 {
+			return nil
+		}
 		if err := dropRules(ctx); err != nil {
 			return err
 		}
