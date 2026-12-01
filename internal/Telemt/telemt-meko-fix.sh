@@ -103,8 +103,23 @@ valid_port() {
 # Return sorted port/rate/burst triples. The matching sidecar TOML is the
 # sole authority: no generic TCP listener, WEB backend or old Telemt config is
 # ever selected merely because it listens on the same server.
+active_advanced_ports() {
+    command -v nft >/dev/null 2>&1 || return 0
+    nft -n list set inet xui_telemt_zapret2 ports 2>/dev/null | awk '
+        /elements = {/ { inside=1; sub(/^.*elements = {/, "") }
+        inside { end=($0 ~ /}/); gsub(/[{},]/, " "); for (i=1; i<=NF; i++) if ($i ~ /^[0-9]+$/) print $i; if (end) exit }
+    ' | sort -nu || true
+}
+
 collect_port_policies() {
-    local p f rate burst ios_rate ios_burst
+    local p f rate burst ios_rate ios_burst advanced
+    # The committed kernel set, not desired settings, owns the active ports.
+    if [[ -v TELEMT_MEKO_SWITCH_PORTS ]]; then
+        advanced="${TELEMT_MEKO_SWITCH_PORTS//,/ }"
+    else
+        advanced="$(active_advanced_ports)"
+        advanced="${advanced//$'\n'/ }"
+    fi
     if [[ -v TELEMT_PORTS ]]; then
         local -a overridden=()
         IFS=', ' read -r -a overridden <<< "$TELEMT_PORTS"
@@ -118,6 +133,8 @@ collect_port_policies() {
             [[ "$(head -n 1 "$f" 2>/dev/null)" == "# x-ui-meko-fix=1" ]] || continue
             p="$(read_port "$f" || true)"
             valid_port "$p" || continue
+            p="$((10#$p))"
+            [[ " $advanced " != *" $p "* ]] || continue
             rate="$(sed -n 's/^# x-ui-meko-rate=//p' "$f" | head -n 1)"
             burst="$(sed -n 's/^# x-ui-meko-burst=//p' "$f" | head -n 1)"
             if [[ -n "$rate" ]]; then
@@ -223,7 +240,7 @@ remove() {
 # Native nftables needs no xt_u32 kernel module and applies one atomic batch.
 # Payload offsets are relative to TCP, so the same iOS signature handles IPv6.
 # Accepted SYNs return to the host firewall; its access policy is preserved.
-apply_nft() {
+emit_nft() {
     local port rate burst i
     local table_present=0
 
@@ -238,6 +255,7 @@ apply_nft() {
         if (( table_present )); then
             echo 'delete table inet xui_telemt_meko'
         fi
+        if (( ${#ports[@]} == 0 )); then return 0; fi
         echo 'add table inet xui_telemt_meko'
         echo 'add set inet xui_telemt_meko ports { type inet_service; }'
         printf 'add element inet xui_telemt_meko ports { %s }\n' "$(IFS=,; echo "${ports[*]}")"
@@ -260,7 +278,42 @@ apply_nft() {
             printf 'add rule inet xui_telemt_meko input tcp dport %s tcp flags & (fin | syn | rst | ack) == syn meter tm4_%s { ip saddr timeout 60s limit rate over %s burst %s packets } counter reject with tcp reset\n' "$port" "$port" "$rate" "$burst"
             printf 'add rule inet xui_telemt_meko input tcp dport %s tcp flags & (fin | syn | rst | ack) == syn meter tm6_%s { ip6 saddr timeout 60s limit rate over %s burst %s packets } counter reject with tcp reset\n' "$port" "$port" "$rate" "$burst"
         done
-    } | nft -f -
+    }
+}
+
+apply_nft() {
+    emit_nft | nft -f -
+}
+
+# Both owned tables change in one transaction under the existing flock.
+# Never stack the advanced worker over a legacy xtables limiter.
+switch_nft() {
+    command -v nft >/dev/null 2>&1 || { log "nftables is required for MTProto Zapret2" >&2; return 1; }
+    [[ -v TELEMT_MEKO_SWITCH_PORTS && ! -v TELEMT_PORTS ]] || return 2
+    local p
+    for p in ${TELEMT_MEKO_SWITCH_PORTS//,/ }; do
+        valid_port "$p" || return 2
+    done
+    if type -P iptables >/dev/null 2>&1 && {
+        iptables -t filter -S "$FILTER_CHAIN" >/dev/null 2>&1 ||
+        iptables -t mangle -S "$MARK_CHAIN" >/dev/null 2>&1
+    }; then
+        log "Migrate legacy MEKO rules to nftables before switching profiles" >&2
+        return 1
+    fi
+    normalize_limits || return 2
+    load_port_policies
+    local batch
+    batch="$(mktemp)" || return 1
+    if ! { emit_nft && cat; } > "$batch"; then
+        rm -f "$batch"
+        return 1
+    fi
+    if ! nft -c -f "$batch" || ! nft -f "$batch"; then
+        rm -f "$batch"
+        return 1
+    fi
+    rm -f "$batch"
 }
 
 apply() {
@@ -517,8 +570,9 @@ reconcile() {
 
 case "${1:-apply}" in
     apply) apply ;;
+    switch-nft) switch_nft ;;
     reconcile) reconcile ;;
     remove) remove ;;
     status) status ;;
-    *) echo "Usage: $0 {apply|reconcile|remove|status}" >&2; exit 2 ;;
+    *) echo "Usage: $0 {apply|reconcile|remove|status|switch-nft}" >&2; exit 2 ;;
 esac
