@@ -90,11 +90,13 @@ func PrepareMTProtoProfile(p MTProtoProfile, queue int, luaPath string) (MTProto
 	if p.IOS != "split" && p.IOS != "normal" {
 		return MTProtoCandidate{}, fmt.Errorf("unsupported iOS mode %q; exclusion requires a separate nftables policy", p.IOS)
 	}
+	root, err := filepath.Abs(Directory())
+	if err != nil { return MTProtoCandidate{}, err }
 	args := []string{
 		fmt.Sprintf("--qnum=%d", queue),
 		"--server",
-		"--lua-init=@" + filepath.Join(Directory(), "lua", "zapret-lib.lua"),
-		"--lua-init=@" + filepath.Join(Directory(), "lua", "zapret-antidpi.lua"),
+		"--lua-init=@" + filepath.Join(root, "lua", "zapret-lib.lua"),
+		"--lua-init=@" + filepath.Join(root, "lua", "zapret-antidpi.lua"),
 		"--lua-init=@" + luaPath,
 		"--filter-tcp=" + strings.Join(portStrings, ","),
 		"--out-range=a", "--in-range=a", "--payload-disable=all",

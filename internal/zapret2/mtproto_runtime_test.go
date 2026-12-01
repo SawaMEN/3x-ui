@@ -1,6 +1,10 @@
 package zapret2
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"time"
 	"strings"
 	"testing"
 )
@@ -13,4 +17,49 @@ func TestMTProtoFirewallGenerationIsLocalAndExclusive(t *testing.T){
 	}
 	if strings.Contains(batch,"hook forward")||strings.Contains(batch,"xui_zapret2 ")||strings.Contains(batch,"flush ruleset"){t.Fatal("unrelated traffic affected")}
 	if _,err:=normalizeMTProtoPlans([]MTProtoProfile{{Ports:[]int{443}},{Ports:[]int{443}}});err==nil{t.Fatal("duplicate port accepted")}
+}
+
+func TestMTProtoRejectsStalePortOnRollback(t *testing.T) {
+	old:=[]mtprotoWorker{{port:443},{port:8443}}
+	if workersMatchRequestedPorts(old,[]MTProtoProfile{{Ports:[]int{443}}}){t.Fatal("removed port retained")}
+	if !workersMatchRequestedPorts(old,[]MTProtoProfile{{Ports:[]int{443}},{Ports:[]int{8443}}}){t.Fatal("valid previous generation rejected")}
+}
+
+func TestMTProtoRuleVerification(t *testing.T) {
+	workers:=[]mtprotoWorker{{port:8443,queue:2500,profile:MTProtoProfileV2}}
+	for _,form:=range []string{"queue num 2500 bypass","queue flags bypass to 2500","queue to 2500 bypass"}{
+		rules:="hook input\ntcp dport 8443 counter "+form+"\nhook output\ntcp sport 8443 counter "+form+"\n"
+		if !verifyMTProtoRules(rules,workers){t.Fatalf("valid queue representation rejected: %s",form)}
+		if verifyMTProtoRules(rules+"tcp dport 9443 queue num 2501 bypass\n",workers){t.Fatal("unexpected queue accepted")}
+	}
+}
+
+func TestMTProtoKernelRules(t *testing.T) {
+	if os.Getenv("XUI_MTPROTO_KERNEL_TEST")!="1"{t.Skip("requires isolated Linux network namespace")}
+	self,err:=os.Readlink("/proc/self/ns/net")
+	if err!=nil||os.Geteuid()!=0||self==os.Getenv("XUI_MTPROTO_HOST_NETNS")||os.Getenv("XUI_MTPROTO_HOST_NETNS")==""{t.Fatal("refusing host firewall mutations")}
+	ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second)
+	defer cancel()
+	run:=func(args ...string)string{
+		t.Helper()
+		out,err:=exec.CommandContext(ctx,"nft",args...).CombinedOutput()
+		if err!=nil{t.Fatalf("nft %v: %v %s",args,err,out)}
+		return string(out)
+	}
+	run("add","table","inet","mtproto_admin_test")
+	before:=run("-s","list","table","inet","mtproto_admin_test")
+	apply:=func(batch string){
+		t.Helper()
+		cmd:=exec.CommandContext(ctx,"nft","-f","-")
+		cmd.Stdin=strings.NewReader(batch)
+		if out,err:=cmd.CombinedOutput();err!=nil{t.Fatalf("nft transaction: %v %s",err,out)}
+	}
+	workers:=[]mtprotoWorker{{port:8443,queue:2500,profile:MTProtoProfileV2},{port:9443,queue:2501,profile:MTProtoProfileV3}}
+	apply(mtprotoFirewallBatch(false,workers))
+	if !verifyMTProtoRules(run("-n","list","table","inet",mtprotoTable),workers){t.Fatal("kernel rules not verified")}
+	apply(mtprotoFirewallBatch(true,workers[:1]))
+	if !verifyMTProtoRules(run("-n","list","table","inet",mtprotoTable),workers[:1]){t.Fatal("replacement not verified")}
+	apply(mtprotoFirewallBatch(true,nil))
+	if strings.Contains(run("list","tables"),mtprotoTable){t.Fatal("owned table remains")}
+	if run("-s","list","table","inet","mtproto_admin_test")!=before{t.Fatal("administrator table changed")}
 }

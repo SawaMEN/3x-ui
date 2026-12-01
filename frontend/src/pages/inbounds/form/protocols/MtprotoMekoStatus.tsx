@@ -113,8 +113,8 @@ export default function MtprotoMekoStatus() {
   } else if (wanted && port && actualProfile && selectedProfile !== 'auto' && actualProfile !== selectedProfile) {
     type = 'warning';
     description = russian
-      ? `Активен прежний профиль: ${status.activeProfiles[port]}. Новый профиль не подтверждён.`
-      : `Previous profile active: ${status.activeProfiles[port]}. The new profile is not confirmed.`;
+      ? `Активен прежний профиль: ${actualProfile}. Новый профиль не подтверждён.`
+      : `Previous profile active: ${actualProfile}. The new profile is not confirmed.`;
   } else if (wanted && active && status?.healthy) {
     // The iptables fallback handles IPv4 only. It must not look like full
     // dual-stack protection when the host also exposes the MTProto port on IPv6.

@@ -121,8 +121,11 @@ func stopMTProtoWorkers(workers []mtprotoWorker){
 
 func startMTProtoWorker(ctx context.Context,c MTProtoCandidate,port,queue int)(mtprotoWorker,error){
 	var empty mtprotoWorker
-	check:=exec.CommandContext(ctx,BinaryPath(),append([]string{"--dry-run"},c.Args...)...)
-	check.Dir=Directory()
+	root,err:=filepath.Abs(Directory())
+	if err!=nil{return empty,err}
+	binary:=filepath.Join(root,"bin","nfqws2")
+	check:=exec.CommandContext(ctx,binary,append([]string{"--dry-run"},c.Args...)...)
+	check.Dir=root
 	if out,err:=check.CombinedOutput();err!=nil{
 		return empty,fmt.Errorf("MTProto %d profile validation: %w: %s",port,err,strings.TrimSpace(string(out)))
 	}
@@ -132,8 +135,8 @@ func startMTProtoWorker(ctx context.Context,c MTProtoCandidate,port,queue int)(m
 	if err!=nil{return empty,err}
 	defer log.Close()
 	runCtx,cancel:=context.WithCancel(context.Background())
-	cmd:=exec.CommandContext(runCtx,BinaryPath(),c.Args...)
-	cmd.Dir=Directory()
+	cmd:=exec.CommandContext(runCtx,binary,c.Args...)
+	cmd.Dir=root
 	cmd.Stdout,cmd.Stderr=log,log
 	if err:=cmd.Start();err!=nil{cancel();return empty,err}
 	w:=mtprotoWorker{instance:&instance{cmd:cmd,done:make(chan struct{}),cancel:cancel},port:port,queue:queue,profile:c.Profile.Profile}
@@ -149,10 +152,14 @@ func mtprotoWorkersHealthy(ctx context.Context, workers []mtprotoWorker) bool {
 	for _,w:=range workers{select{case <-w.done:return false;default:}}
 	out,err:=exec.CommandContext(ctx,"nft","-n","list","table","inet",mtprotoTable).CombinedOutput()
 	if err!=nil{return false}
-	rules:=string(out)
+	return verifyMTProtoRules(string(out),workers)
+}
+
+func verifyMTProtoRules(rules string,workers []mtprotoWorker) bool {
 	if !strings.Contains(rules,"hook input") || !strings.Contains(rules,"hook output"){return false}
+	if len(regexp.MustCompile(`\bqueue\s`).FindAllString(rules,-1))!=2*len(workers){return false}
 	for _,w:=range workers{
-		q:=regexp.MustCompile("queue (num "+strconv.Itoa(w.queue)+" bypass|flags bypass to "+strconv.Itoa(w.queue)+")")
+		q:=regexp.MustCompile(`\bqueue (?:num `+strconv.Itoa(w.queue)+` bypass|flags bypass to `+strconv.Itoa(w.queue)+`|to `+strconv.Itoa(w.queue)+` bypass)(?:\s|$)`)
 		if len(q.FindAllString(rules,-1))!=2{return false}
 		in,out:=false,false
 		for _,line:=range strings.Split(rules,"\n"){
@@ -192,7 +199,7 @@ func ReconcileMTProtoProfiles(ctx context.Context,helper string,plans []MTProtoP
 		if resultErr==nil{return}
 		recovery,cancel:=context.WithTimeout(context.Background(),20*time.Second)
 		defer cancel()
-		if len(mtprotoState.workers)>0 && mtprotoWorkersHealthy(recovery,mtprotoState.workers){return}
+		if len(mtprotoState.workers)>0 && workersMatchRequestedPorts(mtprotoState.workers,plans) && mtprotoWorkersHealthy(recovery,mtprotoState.workers){return}
 		present,err:=mtprotoTableExists(recovery)
 		if err!=nil{resultErr=errors.Join(resultErr,err);return}
 		if present {
@@ -241,7 +248,9 @@ func ReconcileMTProtoProfiles(ctx context.Context,helper string,plans []MTProtoP
 	if len(fresh)>0 && !mtprotoWorkersHealthy(ctx,fresh){
 		recovery,cancel:=context.WithTimeout(context.Background(),20*time.Second)
 		defer cancel()
-		if err:=commitMTProtoFirewall(recovery,helper,true,mtprotoState.workers);err!=nil{
+		previous:=mtprotoState.workers
+		if !workersMatchRequestedPorts(previous,plans){previous=nil}
+		if err:=commitMTProtoFirewall(recovery,helper,true,previous);err!=nil{
 			return errors.Join(errors.New("new MTProto generation failed verification"),err)
 		}
 		return errors.New("new MTProto generation failed verification; previous rules restored")
@@ -268,4 +277,29 @@ func commitMTProtoFirewall(ctx context.Context,helper string,exists bool,workers
 		return fmt.Errorf("MTProto profile switch rejected: %w: %s",err,strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// A removed or downgraded port must never retain an old advanced rule just
+// because another candidate fails. Fall back to the currently desired V3 set.
+func workersMatchRequestedPorts(workers []mtprotoWorker, plans []MTProtoProfile) bool {
+	ports:=make(map[int]bool,len(plans))
+	for _,p:=range plans {ports[p.Ports[0]]=true}
+	for _,w:=range workers {if !ports[w.port]{return false}}
+	return true
+}
+
+// StopMTProtoProfiles releases only owned MTProto workers and rules. Avoid
+// touching the host firewall when the advanced runtime was never activated.
+func StopMTProtoProfiles(ctx context.Context, helper string) error {
+	mtprotoState.Lock()
+	defer mtprotoState.Unlock()
+	if len(mtprotoState.workers)==0{return nil}
+	present,err:=mtprotoTableExists(ctx)
+	if err==nil && present {err=commitMTProtoFirewall(ctx,helper,true,nil)}
+	stopMTProtoWorkers(mtprotoState.workers)
+	if mtprotoState.stage!=""{_ = os.RemoveAll(mtprotoState.stage)}
+	mtprotoState.workers=nil
+	mtprotoState.plans=nil
+	mtprotoState.stage=""
+	return err
 }

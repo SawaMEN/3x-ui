@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'internal/zapret2/**'
+      - 'internal/mtproto/**'
+      - 'internal/Telemt/telemt-meko-fix.sh'
       - 'internal/web/service/zapret2_virtual*.go'
       - '.github/workflows/zapret2-smoke.yml'
   push:
@@ -12,6 +14,8 @@ on:
       - feature/zapret2-virtual-outbound
     paths:
       - 'internal/zapret2/**'
+      - 'internal/mtproto/**'
+      - 'internal/Telemt/telemt-meko-fix.sh'
       - 'internal/web/service/zapret2_virtual*.go'
       - '.github/workflows/zapret2-smoke.yml'
   workflow_dispatch:
@@ -63,3 +67,14 @@ jobs:
           XUI_BIN_FOLDER: ${{ runner.temp }}/3x-ui-bin
           ZAPRET2_UPSTREAM_SMOKE: '1'
         run: go test ./internal/zapret2 -run 'TestOfficialNfqws2' -v -count=1
+      - name: MTProto and Zapret2 regression tests
+        run: go test ./internal/zapret2 ./internal/mtproto -count=1 -timeout=5m
+      - name: Validate kernel rules in isolated network namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y nftables util-linux
+          go test -c -o "$RUNNER_TEMP/mtproto-nft.test" ./internal/zapret2
+          host_netns=$(readlink /proc/self/ns/net)
+          sudo unshare --net -- env XUI_MTPROTO_KERNEL_TEST=1 XUI_MTPROTO_HOST_NETNS="$host_netns" "$RUNNER_TEMP/mtproto-nft.test" -test.v -test.run '^TestMTProtoKernelRules$' -test.timeout=1m

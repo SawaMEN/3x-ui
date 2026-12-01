@@ -23,6 +23,7 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
 	"github.com/SawaMEN/3x-ui/v3/internal/sidecartraffic"
+	"github.com/SawaMEN/3x-ui/v3/internal/zapret2"
 )
 
 type SecretEntry struct {
@@ -641,6 +642,11 @@ func (m *Manager) StopAll() {
 		}
 		_ = os.Remove(configPathForID(id))
 		delete(m.procs, id)
+	}
+	if len(m.procs)==0 {
+		ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second)
+		defer cancel()
+		if err:=zapret2.StopMTProtoProfiles(ctx,mekoHelperPath);err!=nil{logger.Warningf("mtproto: stop advanced firewall: %v",err)}
 	}
 }
 
