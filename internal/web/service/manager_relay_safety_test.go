@@ -1,11 +1,16 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"net/netip"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestManagerRelaySafetyPreflight(t *testing.T) {
@@ -209,4 +214,131 @@ func TestManagerRelayDesiredFingerprint(t *testing.T) {
 	if _, err := managerRelayHealthScript(9, "'; exit 0; #"); err == nil {
 		t.Fatal("invalid fingerprint accepted")
 	}
+}
+
+
+// Kernel tests deliberately never execute the deployment wrapper (systemd
+// and /etc). Run only in an explicitly isolated network namespace. The
+// embedded service script is exactly what production would install.
+func managerRelayKernelTest(t *testing.T, native bool, address string) {
+	t.Helper()
+	if os.Getenv("XUI_RELAY_KERNEL_TEST") != "1" {
+		t.Skip("requires explicit isolated Linux network namespace")
+	}
+	host := os.Getenv("XUI_RELAY_HOST_NETNS")
+	current, err := os.Readlink("/proc/self/ns/net")
+	if err != nil || host == "" || current == host {
+		t.Fatal("refusing to alter host network rules")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, name, args...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v: %s", name, args, err, out)
+		}
+		return string(out)
+	}
+	ip := netip.MustParseAddr(address)
+	family, ipt := "ip", "iptables"
+	if ip.Is6() {
+		family, ipt = "ip6", "ip6tables"
+	}
+	// Preserve a real unrelated input rule across every relay update.
+	if native {
+		run("nft", "add", "table", "inet", managedNftTable)
+		run("nft", "add", "chain", "inet", managedNftTable, "input", "{ type filter hook input priority 100; policy accept; }")
+		run("nft", "add", "rule", "inet", managedNftTable, "tcp", "dport", "32123", "accept")
+	} else {
+		run(ipt, "-N", "RELAY_TEST_UNRELATED")
+		run(ipt, "-A", "RELAY_TEST_UNRELATED", "-p", "tcp", "--dport", "32123", "-j", "ACCEPT")
+	}
+	foreign := func() string {
+		if native {
+			return run("nft", "--stateless", "--numeric", "list", "table", "inet", managedNftTable)
+		}
+		return run(ipt, "-S", "RELAY_TEST_UNRELATED")
+	}
+	before := foreign()
+	path := filepath.Join(t.TempDir(), "relay.sh")
+	installScript := func(ports []int) {
+		t.Helper()
+		script, err := managerRelayScript(9, ip, ports, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		matches := regexp.MustCompile("(?s)<<'XUI_RULES'\\n(.*?)\\nXUI_RULES\\n").FindAllStringSubmatch(script, -1)
+		if len(matches) != 3 {
+			t.Fatalf("unexpected generated scripts: %d", len(matches))
+		}
+		selected := matches[2][1]
+		if native {
+			selected = matches[0][1]
+		}
+		// Keep persistent native health state in the test's temporary directory.
+		selected = strings.ReplaceAll(selected, "/etc/3x-ui-manager/relay-9.sh", path)
+		if err := os.WriteFile(path, []byte(selected+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		run("sh", path)
+	}
+	check := func(wantDrift bool) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "sh", path, "--check")
+		out, err := cmd.CombinedOutput()
+		if wantDrift {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 42 {
+				t.Fatalf("expected drift (42), got %v: %s", err, out)
+			}
+		} else if err != nil {
+			t.Fatalf("health check failed: %v: %s", err, out)
+		}
+		if after := foreign(); after != before {
+			t.Fatal("relay modified unrelated input rules")
+		}
+	}
+	installScript([]int{443, 8443})
+	check(false)
+	// Reapply and verify idempotence; then remove a rule as a firewall
+	// reload might do and verify the check detects it.
+	installScript([]int{443, 8443})
+	check(false)
+	if native {
+		run("nft", "flush", "chain", family, "xui_relay_9", "prerouting")
+	} else {
+		run(ipt, "-t", "nat", "-F", "XMGR_9D")
+	}
+	check(true)
+	installScript([]int{443})
+	check(false)
+	if native {
+		rules := run("nft", "--numeric", "list", "table", family, "xui_relay_9")
+		if strings.Contains(rules, "8443") {
+			t.Fatal("retired port still present")
+		}
+	} else {
+		rules := run(ipt, "-t", "nat", "-S", "XMGR_9D")
+		if strings.Contains(rules, "8443") {
+			t.Fatal("retired port still present")
+		}
+	}
+}
+
+func TestManagerRelayKernelNFTIPv4(t *testing.T) {
+	managerRelayKernelTest(t, true, "203.0.113.5")
+}
+
+func TestManagerRelayKernelNFTIPv6(t *testing.T) {
+	managerRelayKernelTest(t, true, "2001:db8::5")
+}
+
+func TestManagerRelayKernelIPTablesIPv4(t *testing.T) {
+	managerRelayKernelTest(t, false, "203.0.113.5")
+}
+
+func TestManagerRelayKernelIPTablesIPv6(t *testing.T) {
+	managerRelayKernelTest(t, false, "2001:db8::5")
 }

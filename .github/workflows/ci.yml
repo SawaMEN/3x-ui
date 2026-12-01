@@ -201,6 +201,19 @@ jobs:
       - name: Test
         run: |
           go test -p 12 -vet=off -shuffle=on -count=1 ./...
+      - name: Install kernel firewall tools for Relay tests
+        run: sudo apt-get update && sudo apt-get install -y nftables iptables util-linux
+      - name: Verify Relay lifecycle in isolated Linux namespaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -c -o "$RUNNER_TEMP/manager-relay.test" ./internal/web/service
+          host_netns=$(readlink /proc/self/ns/net)
+          for backend in NFT IPTables; do
+            for family in IPv4 IPv6; do
+              sudo unshare --net -- env XUI_RELAY_KERNEL_TEST=1 XUI_RELAY_HOST_NETNS="$host_netns" "$RUNNER_TEMP/manager-relay.test" -test.v -test.run "^TestManagerRelayKernel$backend$family$" -test.timeout=2m
+            done
+          done
 
   go-vet:
     needs: [changes]
