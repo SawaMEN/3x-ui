@@ -19,7 +19,7 @@ type Source = {
   canRollback?: boolean;
 };
 type Mode = 'off' | 'observe' | 'filter';
-type Runtime = { mode: Mode; actual: Mode | 'unknown'; backend: string; packets: number; bytes: number; error?: string };
+type Runtime = { mode: Mode; actual: Mode | 'unknown'; backend: string; packets: number; bytes: number; error?: string; warning?: string };
 type Status = { settings: Settings; sources: Source[]; refreshing: boolean; runtime: Runtime; policy: PolicyState; eligiblePorts: number[] };
 
 const api = '/panel/api/setting/anti-dpi/sources';
@@ -96,7 +96,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
 
   return (
     <section className="anti-dpi-page">
-      {error && <Alert showIcon type="error" title={error} closable onClose={() => setError('')} />}
+      {error && <Alert showIcon type="error" title={error} closable={{ onClose: () => setError('') }} />}
       <Card size="small">
         <div className="anti-dpi-hero">
           <div className="anti-dpi-symbol"><SafetyOutlined /></div>
@@ -133,9 +133,11 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
               <Typography.Text type="secondary">{l('Only eligible local TCP inbounds. Administrative and shared service ports are excluded.', 'Только подходящие локальные TCP-подключения. Административные и общие служебные порты исключены.')}</Typography.Text>
               <div className="anti-dpi-metrics">
                 <div><Typography.Text type="secondary">{l('Matched RST packets', 'Совпавшие RST-пакеты')}</Typography.Text><strong>{runtime?.actual === 'unknown' ? '—' : runtime?.packets.toLocaleString(i18n.language) ?? '—'}</strong></div>
+                <div><Typography.Text type="secondary">{l('Matched bytes', 'Объём совпавших пакетов')}</Typography.Text><strong>{runtime?.actual === 'unknown' ? '—' : runtime ? (runtime.bytes / 1024).toLocaleString(i18n.language, { maximumFractionDigits: 1 }) + l(' KiB', ' КиБ') : '—'}</strong></div>
                 <div><Typography.Text type="secondary">{l('Backend', 'Бэкенд')}</Typography.Text><strong>{runtime?.backend || '—'}</strong></div>
               </div>
               {runtime?.error && <Alert type="warning" title={runtime.error} />}
+              {runtime?.warning && <Alert type="warning" title={runtime.warning} />}
               {runtime && runtime.mode !== runtime.actual && <Alert type="warning" title={l('Requested mode differs from active rules. Check sources and server support.', 'Выбранный режим не совпадает с действующими правилами. Проверьте списки и поддержку сервера.')} />}
               <Typography.Text type="secondary">{l('Counters reset when rules are replaced. This feature does not cover UDP or all forms of filtering.', 'Счётчики сбрасываются при замене правил. Функция не охватывает UDP и все виды фильтрации.')}</Typography.Text>
             </Space>

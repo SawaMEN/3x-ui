@@ -6,9 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
-	"slices"
 )
 
 // IDs are fingerprints of freshly inspected rules, never executable client input.

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/antidpi"
+	"github.com/SawaMEN/3x-ui/v3/internal/logger"
 )
 
 const antiDPIBackendKey = "antiDPIBackendV1"
@@ -236,7 +237,7 @@ func reconcileAntiDPILegacy(ctx context.Context, mode string, requireActive bool
 		return errors.Join(failures...)
 	}
 	for i := range next {
-		if old[i].present && old[i].hash == hash && old[i].mode == mode && old[i].hookPosition == 1 && len(old[i].rules) == len(next[i].Rules) { continue }
+		if old[i].present && old[i].hash == hash && old[i].mode == mode && old[i].hookPosition == 1 && slices.Equal(old[i].rules, next[i].Rules) { continue }
 		if !old[i].present && len(next[i].Rules) == 0 { continue }
 		changed[i] = true
 		for _, set := range next[i].Sets {
@@ -278,7 +279,17 @@ func reconcileAntiDPILegacy(ctx context.Context, mode string, requireActive bool
 			if !keep { obsolete = append(obsolete, name) }
 		}
 	}
-	return errors.Join(planErr, cleanup(obsolete))
+	// Rules have already committed in both families. Failure to destroy an
+	// obsolete set must not make the caller persist the old rule mode.
+	if len(obsolete) != 0 {
+		if cleanupErr := cleanup(obsolete); cleanupErr != nil {
+			recordAntiDPIWarning(fmt.Errorf("obsolete ipset cleanup: %w", cleanupErr))
+			logger.Debug("Anti-DPI obsolete ipset cleanup:", cleanupErr)
+		} else {
+			recordAntiDPIWarning(nil)
+		}
+	}
+	return planErr
 }
 
 func getAntiDPILegacyRuntime(ctx context.Context) (AntiDPIRuntime, error) {

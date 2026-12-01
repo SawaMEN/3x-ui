@@ -21,6 +21,22 @@ const antiDPIModeKey = "antiDPIModeV1"
 
 var antiDPIErrorMu sync.Mutex
 var antiDPILastError string
+var antiDPILastWarning string
+
+func recordAntiDPIWarning(err error) {
+	antiDPIErrorMu.Lock()
+	defer antiDPIErrorMu.Unlock()
+	antiDPILastWarning = ""
+	if err != nil {
+		antiDPILastWarning = err.Error()
+	}
+}
+
+func lastAntiDPIWarning() string {
+	antiDPIErrorMu.Lock()
+	defer antiDPIErrorMu.Unlock()
+	return antiDPILastWarning
+}
 
 func recordAntiDPIError(err error) {
 	antiDPIErrorMu.Lock()
@@ -42,6 +58,7 @@ type AntiDPIRuntime struct {
 	Packets uint64 `json:"packets"`
 	Bytes uint64 `json:"bytes"`
 	Error string `json:"error,omitempty"`
+	Warning string `json:"warning,omitempty"`
 	hash string
 	present bool
 }
@@ -224,9 +241,19 @@ func reconcileAntiDPIPolicyLocked(ctx context.Context, mode string, requireActiv
 		return fmt.Errorf("no supported Anti-DPI backend")
 	}
 	if mode != "off" {
-		if err := (&SettingService{}).setString(antiDPIBackendKey, backend); err != nil { return err }
+		saved, err := firewallSetting(antiDPIBackendKey, "")
+		if err != nil {
+			return err
+		}
+		if saved != backend {
+			if err := (&SettingService{}).setString(antiDPIBackendKey, backend); err != nil {
+				return err
+			}
+		}
 	}
-	if backend == "iptables-legacy" { return reconcileAntiDPILegacy(ctx, mode, requireActive, policy) }
+	if backend == "iptables-legacy" {
+		return reconcileAntiDPILegacy(ctx, mode, requireActive, policy)
+	}
 	return reconcileAntiDPINFT(ctx, mode, requireActive, policy)
 }
 
@@ -275,6 +302,12 @@ func SetAntiDPIMode(ctx context.Context, mode string) (result error) {
 		}
 		return err
 	}
+	// Only an explicit, successful disable releases the backend pin.
+	if mode == "off" {
+		if err := (&SettingService{}).setString(antiDPIBackendKey, ""); err != nil {
+			return fmt.Errorf("rules disabled, but backend preference could not be cleared: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -298,6 +331,7 @@ func GetAntiDPIRuntime() AntiDPIRuntime {
 		defer cancel()
 		status, err = getAntiDPILegacyRuntime(ctx)
 		status.Mode = mode
+		status.Warning = lastAntiDPIWarning()
 		if err != nil { status.Error = err.Error() } else { status.Error = lastAntiDPIError() }
 		return status
 	}
@@ -311,6 +345,7 @@ func GetAntiDPIRuntime() AntiDPIRuntime {
 	defer cancel()
 	status, err = inspectAntiDPINFT(ctx, binary)
 	status.Mode = mode
+	status.Warning = lastAntiDPIWarning()
 	if err != nil { status.Error = err.Error() } else { status.Error = lastAntiDPIError() }
 	return status
 }
