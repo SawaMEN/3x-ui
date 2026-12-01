@@ -52,6 +52,7 @@ type AntiDPIStatus struct {
 	Settings AntiDPISourceSettings `json:"settings"`
 	Sources []AntiDPISourceStatus `json:"sources"`
 	Refreshing bool `json:"refreshing"`
+	Runtime AntiDPIRuntime `json:"runtime"`
 }
 
 var antiDPISourceMu sync.Mutex
@@ -141,6 +142,7 @@ func GetAntiDPIStatus() (AntiDPIStatus, error) {
 		}
 		status.Sources = append(status.Sources, entry)
 	}
+	status.Runtime = GetAntiDPIRuntime()
 	return status, nil
 }
 
@@ -211,11 +213,11 @@ func refreshAntiDPISources(ctx context.Context, automatic bool) error {
 }
 
 func RefreshAntiDPISources(ctx context.Context) error {
-	return refreshAntiDPISources(ctx, false)
+	return errors.Join(refreshAntiDPISources(ctx, false), ReconcileAntiDPI(ctx))
 }
 
 // Uses the existing panel lifecycle. Disabled by default; enabling it only
-// downloads data. It does not activate filtering or restart proxy cores.
+// downloads data; runtime reconciliation uses a separately saved opt-in mode.
 func RunAntiDPISourceScheduler(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -223,7 +225,7 @@ func RunAntiDPISourceScheduler(ctx context.Context) {
 		select {
 		case <-ctx.Done(): return
 		case <-ticker.C:
-			if err := refreshAntiDPISources(ctx, true); err != nil && ctx.Err() == nil {
+			if err := errors.Join(refreshAntiDPISources(ctx, true), ReconcileAntiDPI(ctx)); err != nil && ctx.Err() == nil {
 				logger.Debug("Anti-DPI source update:", err)
 			}
 		}

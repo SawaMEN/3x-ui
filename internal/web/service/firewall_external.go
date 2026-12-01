@@ -105,7 +105,7 @@ func nftExternalRules(text string) ([]externalFirewallRule, error) {
 		if rule.Handle == 0 || (rule.Family != "ip" && rule.Family != "ip6" && rule.Family != "inet") {
 			continue
 		}
-		if rule.Table == managedNftTable || rule.Table == "xui_gateway" || rule.Table == "xui_gateway_nat" {
+		if rule.Table == managedNftTable || rule.Table == "xui_antidpi" || rule.Table == "xui_gateway" || rule.Table == "xui_gateway_nat" {
 			continue
 		}
 		// Anonymous counters change on every packet, and are not rule identity.

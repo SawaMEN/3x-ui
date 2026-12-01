@@ -23,6 +23,10 @@ func (a *SettingController) antiDPISourceSettings(c *gin.Context) {
 		jsonObj(c, nil, err)
 		return
 	}
+	if err := service.ReconcileAntiDPI(c.Request.Context()); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
 	a.antiDPISourceStatus(c)
 }
 
@@ -34,4 +38,18 @@ func (a *SettingController) antiDPISourceRefresh(c *gin.Context) {
 		return
 	}
 	jsonObj(c, status, statusErr)
+}
+
+func (a *SettingController) antiDPISourceMode(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	var req struct { Mode string `json:"mode"` }
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	if err := service.SetAntiDPIMode(c.Request.Context(), req.Mode); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	a.antiDPISourceStatus(c)
 }

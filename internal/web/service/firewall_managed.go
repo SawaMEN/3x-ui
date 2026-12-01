@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/SawaMEN/3x-ui/v3/internal/antidpi"
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 )
@@ -325,8 +326,13 @@ func nftablesSafeForManagedFirewall(ctx context.Context, binary string) (bool, e
 			Table  string `json:"table"`
 			Name   string `json:"name"`
 			Hook   string `json:"hook"`
+			Policy string `json:"policy"`
+			Prio int `json:"prio"`
 		}
 		if json.Unmarshal(raw, &chain) != nil || chain.Hook != "input" {
+			continue
+		}
+		if chain.Family == "inet" && chain.Table == antidpi.NFTTable && chain.Name == antidpi.NFTChain && chain.Policy == "accept" && chain.Prio == 90 {
 			continue
 		}
 		if chain.Family == "inet" && chain.Table == managedNftTable && chain.Name == managedNftChain {

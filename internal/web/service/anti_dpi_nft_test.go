@@ -1,0 +1,31 @@
+package service
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestAntiDPIPorts(t *testing.T) {
+	rules := []FirewallRule{
+		{Port: 443, Protocol: "tcp", Source: "inbound"},
+		{Port: 8443, Protocol: "tcp", Source: "inbound"},
+		{Port: 8443, Protocol: "tcp", Source: "panel"},
+		{Port: 9000, Protocol: "tcp", Source: "inbound"},
+		{PortRange: "8999-9001", Protocol: "tcp", Source: "manual"},
+		{Port: 53, Protocol: "udp", Source: "inbound"},
+	}
+	got := antiDPIPorts(rules)
+	if len(got) != 1 || got[0] != 443 { t.Fatalf("unexpected ports: %v", got) }
+}
+
+func TestAntiDPINFTState(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	raw := `{"nftables":[{"chain":{"family":"inet","table":"xui_antidpi","name":"input","hook":"input","prio":90,"policy":"accept"}},{"rule":{"family":"inet","table":"xui_antidpi","chain":"input","comment":"3x-ui-antidpi:`+hash+`:filter","expr":[{"counter":{"packets":7,"bytes":280}},{"drop":null}]}}]}`
+	state, err := parseAntiDPINFTState(raw)
+	if err != nil || state.Actual != "filter" || state.Packets != 7 || state.Bytes != 280 || state.hash != hash {
+		t.Fatalf("state=%+v err=%v", state, err)
+	}
+	for _, bad := range []string{strings.Replace(raw, "3x-ui-antidpi:", "foreign:", 1), strings.Replace(raw, ",{\"drop\":null}", "", 1), strings.Replace(raw, "\"accept\"", "\"drop\"", 1)} {
+		if _, err := parseAntiDPINFTState(bad); err == nil { t.Fatal("accepted foreign or inconsistent state") }
+	}
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Select, Space, Spin, Switch, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Modal, Select, Space, Spin, Switch, Tag, Typography } from 'antd';
 import { ReloadOutlined, SafetyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { HttpUtil } from '@/utils';
@@ -16,7 +16,9 @@ type Source = {
   lastAttempt: string;
   error?: string;
 };
-type Status = { settings: Settings; sources: Source[]; refreshing: boolean };
+type Mode = 'off' | 'observe' | 'filter';
+type Runtime = { mode: Mode; actual: Mode | 'unknown'; backend: string; packets: number; bytes: number; error?: string };
+type Status = { settings: Settings; sources: Source[]; refreshing: boolean; runtime: Runtime };
 
 const api = '/panel/api/setting/anti-dpi/sources';
 
@@ -56,13 +58,13 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
     };
   }, [active, busy, revision]);
 
-  async function mutate(path: string, settings?: Settings) {
+  async function mutate(path: string, settings?: Settings | { mode: Mode }) {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
       const result = await HttpUtil.post<Status>(api + path, settings ?? {}, {
-        timeout: 45000,
+        timeout: 90000,
         silent: true,
       });
       if (!result?.success || !result.obj) throw new Error(result?.msg || 'Request failed');
@@ -76,6 +78,8 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
   }
 
   const settings = status?.settings;
+  const runtime = status?.runtime;
+  const modeName = (mode?: string) => mode === 'filter' ? l('Filtering', 'Фильтрация') : mode === 'observe' ? l('Monitoring', 'Наблюдение') : mode === 'off' ? l('Off', 'Отключено') : l('Unknown', 'Неизвестно');
   const disabled = busy || Boolean(status?.refreshing);
   const date = (value: string) =>
     value && !value.startsWith('0001-') ? new Date(value).toLocaleString(i18n.language) : '—';
@@ -94,7 +98,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
               {l('Manage IP intelligence and automatic updates.', 'Управление сетевыми списками и автоматическим обновлением.')}
             </Typography.Text>
           </div>
-          <Tag>{l('Filtering not active', 'Фильтрация не активна')}</Tag>
+          <Tag color={runtime?.actual === 'filter' ? 'success' : runtime?.actual === 'observe' ? 'processing' : 'default'}>{modeName(runtime?.actual)}</Tag>
         </div>
         <div className="anti-dpi-metrics">
           <div><Typography.Text type="secondary">{l('Cached networks', 'Подсети в кэше')}</Typography.Text><strong>{total?.toLocaleString(i18n.language) ?? '—'}</strong></div>
@@ -106,6 +110,28 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
       {!status && error && <Button onClick={() => setRevision((value) => value + 1)}>{l('Retry', 'Повторить')}</Button>}
       {status && settings && (
         <>
+          <Card size="small" title={l('TCP reset protection', 'Защита TCP-соединений')}>
+            <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+              <div className="anti-dpi-row">
+                <Typography.Text strong>{l('Operating mode', 'Режим работы')}</Typography.Text>
+                <Select aria-label={l('Operating mode', 'Режим работы')} value={runtime?.mode ?? 'off'} disabled={busy || (runtime?.backend === 'unsupported' && runtime.mode === 'off')}
+                  options={(['off', 'observe', 'filter'] as const).map((value) => ({ value, label: modeName(value) }))}
+                  onChange={(mode: Mode) => {
+                    if (mode === 'filter') {
+                      Modal.confirm({ title: l('Enable RST filtering?', 'Включить фильтрацию RST?'), content: l('Legitimate resets may also be dropped. Start with monitoring.', 'Легитимные пакеты RST тоже могут отбрасываться. Рекомендуется сначала наблюдение.'), onOk: () => mutate('/mode', { mode }) });
+                    } else void mutate('/mode', { mode });
+                  }} />
+              </div>
+              <Typography.Text type="secondary">{l('Only eligible local TCP inbounds. Administrative and shared service ports are excluded.', 'Только подходящие локальные TCP-подключения. Административные и общие служебные порты исключены.')}</Typography.Text>
+              <div className="anti-dpi-metrics">
+                <div><Typography.Text type="secondary">{l('Matched RST packets', 'Совпавшие RST-пакеты')}</Typography.Text><strong>{runtime?.actual === 'unknown' ? '—' : runtime?.packets.toLocaleString(i18n.language) ?? '—'}</strong></div>
+                <div><Typography.Text type="secondary">{l('Backend', 'Бэкенд')}</Typography.Text><strong>{runtime?.backend || '—'}</strong></div>
+              </div>
+              {runtime?.error && <Alert type="warning" title={runtime.error} />}
+              {runtime && runtime.mode !== runtime.actual && <Alert type="warning" title={l('Requested mode differs from active rules. Check sources and server support.', 'Выбранный режим не совпадает с действующими правилами. Проверьте списки и поддержку сервера.')} />}
+              <Typography.Text type="secondary">{l('Counters reset when rules are replaced. This feature does not cover UDP or all forms of filtering.', 'Счётчики сбрасываются при замене правил. Функция не охватывает UDP и все виды фильтрации.')}</Typography.Text>
+            </Space>
+          </Card>
           <Card size="small" title={l('IP sources', 'Источники IP')} extra={
             <Button icon={<ReloadOutlined />} loading={disabled} disabled={!selected} onClick={() => void mutate('/refresh')}>
               {l('Update', 'Обновить')}
@@ -153,7 +179,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
               </div>
             </Space>
           </Card>
-          <Typography.Text type="secondary">{l('Lists are third-party data, not proof of filtering. This version only downloads and validates lists; it does not modify firewall rules.', 'Списки получены из сторонних источников и не доказывают фильтрацию. Пока выполняется только загрузка и проверка списков, без изменения правил файрволла.')}</Typography.Text>
+          <Typography.Text type="secondary">{l('Lists are third-party data, not proof of filtering. Filtering is optional and disabled by default.', 'Списки получены из сторонних источников и не доказывают фильтрацию. Фильтрация опциональна и отключена по умолчанию.')}</Typography.Text>
         </>
       )}
     </section>
