@@ -72,27 +72,27 @@ func (m *Manager) CollectTrafficPersistedContext(ctx context.Context) ([]Traffic
 const trafficPollParallelism = 4
 
 type trafficSnapshot struct {
-	id int
-	apiPort int
-	apiToken string
-	owner *managed
-	epoch uint64
-	last map[string]clientCounters
+	id         int
+	apiPort    int
+	apiToken   string
+	owner      *managed
+	epoch      uint64
+	last       map[string]clientCounters
 	userEmails map[string]string
 }
 
 type trafficPollResult struct {
 	users map[string]statsUser
-	err error
+	err   error
 }
 
 // Read at most four sidecars at once. The WAL and baseline commits remain
 // serialized by the collector and manager locks.
-func pollTrafficBatch(ctx context.Context, snapshots []trafficSnapshot, scrape func(context.Context, int, string) (map[string]statsUser,error)) []trafficPollResult {
+func pollTrafficBatch(ctx context.Context, snapshots []trafficSnapshot, scrape func(context.Context, int, string) (map[string]statsUser, error)) []trafficPollResult {
 	results := make([]trafficPollResult, len(snapshots))
 	var wg sync.WaitGroup
 	for offset := 0; offset < len(snapshots); offset += trafficPollParallelism {
-		end := min(offset + trafficPollParallelism, len(snapshots))
+		end := min(offset+trafficPollParallelism, len(snapshots))
 		for i := offset; i < end; i++ {
 			wg.Go(func() {
 				if err := ctx.Err(); err != nil {
@@ -114,7 +114,6 @@ func (m *Manager) collectTrafficChecked(ctx context.Context, persist bool) ([]Tr
 	// the manager makes the baseline contract safe for any other caller too.
 	consistentTrafficCollectMu.Lock()
 	defer consistentTrafficCollectMu.Unlock()
-
 
 	m.mu.Lock()
 	snaps := make([]trafficSnapshot, 0, len(m.procs))
@@ -150,7 +149,9 @@ func (m *Manager) collectTrafficChecked(ctx context.Context, persist bool) ([]Tr
 		// pinned client set may contribute activity or counters to this owner.
 		if s.userEmails != nil {
 			for name := range users {
-				if _, ok := s.userEmails[name]; !ok { delete(users, name) }
+				if _, ok := s.userEmails[name]; !ok {
+					delete(users, name)
+				}
 			}
 		}
 		next, deltas, instanceOnline := mergeCounterSnapshots(s.last, users)

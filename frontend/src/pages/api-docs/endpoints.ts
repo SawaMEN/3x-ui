@@ -4042,6 +4042,13 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
+        path: '/panel/api/telemt/diagnostics/dcs',
+        summary: 'Read Telemt MTProto upstream and data-center diagnostics.',
+        description:
+          'Authenticated, bounded snapshot of local managed MTProto instances, upstream readiness and native DC statistics. Unknown metrics remain null. No control credentials or client secrets are returned.',
+      },
+      {
+        method: 'GET',
         path: '/panel/api/telemt/webproxy/diagnostics',
         summary: 'Read Telemt WEB runtime diagnostics.',
         description:

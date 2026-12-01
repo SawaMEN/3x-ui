@@ -644,9 +644,11 @@ func (m *Manager) StopAll() {
 		delete(m.procs, id)
 	}
 	if len(m.procs)==0 {
-		ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if err:=zapret2.StopMTProtoProfiles(ctx,mekoHelperPath);err!=nil{logger.Warningf("mtproto: stop advanced firewall: %v",err)}
+		if err := zapret2.StopMTProtoProfiles(ctx, mekoHelperPath); err != nil {
+			logger.Warningf("mtproto: stop advanced firewall: %v", err)
+		}
 	}
 }
 
@@ -1027,7 +1029,9 @@ func reloadTelemt(port int, token string) bool {
 	}
 	var accepted telemtReloadEnvelope
 	data, readErr := readReloadBody(resp)
-	if readErr != nil { return false }
+	if readErr != nil {
+		return false
+	}
 	decodeErr := json.Unmarshal(data, &accepted)
 	if resp.StatusCode == http.StatusOK && len(strings.TrimSpace(string(data))) == 0 {
 		// Compatibility with old Telemt builds where reload was synchronous and
@@ -1042,7 +1046,7 @@ func reloadTelemt(port int, token string) bool {
 	}
 
 	statusURL := fmt.Sprintf("%s/v1/system/reload/%d", baseURL, accepted.Data.ReloadID)
-	delay := 100*time.Millisecond
+	delay := 100 * time.Millisecond
 	for {
 		statusReq, err := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)
 		if err != nil {
@@ -1054,7 +1058,7 @@ func reloadTelemt(port int, token string) bool {
 			data, readErr := readReloadBody(statusResp)
 			if statusResp.StatusCode == http.StatusOK {
 				var status telemtReloadEnvelope
-				if readErr != nil || json.Unmarshal(data,&status)!=nil || !status.OK || (status.Data.ReloadID!=0 && status.Data.ReloadID!=accepted.Data.ReloadID) {
+				if readErr != nil || json.Unmarshal(data, &status) != nil || !status.OK || (status.Data.ReloadID != 0 && status.Data.ReloadID != accepted.Data.ReloadID) {
 					return false
 				}
 				switch strings.ToLower(status.Data.State) {
@@ -1081,12 +1085,14 @@ func reloadTelemt(port int, token string) bool {
 	}
 }
 
-func readReloadBody(resp *http.Response) ([]byte,error) {
+func readReloadBody(resp *http.Response) ([]byte, error) {
 	defer resp.Body.Close()
 	const limit = 64 << 10
-	data, err := io.ReadAll(io.LimitReader(resp.Body,limit+1))
-	if err != nil || len(data)>limit { return nil, errors.New("invalid Telemt reload response") }
-	return data,nil
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(data) > limit {
+		return nil, errors.New("invalid Telemt reload response")
+	}
+	return data, nil
 }
 
 type statsUser struct {
@@ -1106,8 +1112,8 @@ func scrapeStatsChecked(port int, token string) (map[string]statsUser, error) {
 // A shared loopback-only transport reuses connections and never forwards
 // control credentials through HTTP_PROXY or to a redirect target.
 var telemtControlClient = &http.Client{
-	Timeout: 4*time.Second,
-	Transport: &http.Transport{MaxIdleConns: 32, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30*time.Second},
+	Timeout:       4 * time.Second,
+	Transport:     &http.Transport{MaxIdleConns: 32, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
