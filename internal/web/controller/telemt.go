@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
+	"github.com/SawaMEN/3x-ui/v3/internal/mtproto"
 	webruntime "github.com/SawaMEN/3x-ui/v3/internal/web/runtime"
 	"github.com/SawaMEN/3x-ui/v3/internal/web/service"
 	"github.com/SawaMEN/3x-ui/v3/internal/web/service/panel"
@@ -46,6 +47,7 @@ func NewTelemtController(g *gin.RouterGroup, settingService service.SettingServi
 	g.GET("/config", a.config)
 	g.POST("/config", a.saveConfig)
 	g.GET("/meko/config", a.mekoConfig)
+	g.GET("/diagnostics/dcs", a.dcDiagnostics)
 	g.POST("/meko/config", a.saveMekoConfig)
 	g.POST("/meko/reconcile", a.reconcileMeko)
 	g.GET("/subscription-proxy", a.subscriptionProxySetting)
@@ -190,6 +192,10 @@ func telemtWebEditingInboundID(c *gin.Context) int {
 func (a *TelemtController) webProxyAvailability(c *gin.Context) {
 	result, err := a.service.CheckWebAvailabilityFromRussia(c.Request.Context())
 	jsonObj(c, result, err)
+}
+
+func (a *TelemtController) dcDiagnostics(c *gin.Context) {
+	jsonObj(c, mtproto.GetManager().DCDiagnostics(c.Request.Context()), nil)
 }
 
 func (a *TelemtController) webProxyDiagnostics(c *gin.Context) {

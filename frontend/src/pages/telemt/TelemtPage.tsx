@@ -49,6 +49,7 @@ import {
 } from '@/schemas/telemt-web';
 import TelemtSubscriptionToggle from './TelemtSubscriptionToggle';
 import RemoteTelegramProxies from './RemoteTelegramProxies';
+import TelemtDCDiagnostics from './TelemtDCDiagnostics';
 import TelemtWebSiteFields from './TelemtWebSiteFields';
 import { TelemtWebSiteSchema, type TelemtWebSite } from '@/schemas/telemt-web';
 import TelemtWebGuide, { telemtWebFieldHelp } from './TelemtWebGuide';
@@ -585,6 +586,7 @@ export default function TelemtPage() {
         </div>
 
         <RemoteTelegramProxies />
+        {status.installed && <TelemtDCDiagnostics />}
 
         {!status.installed && (
           <Alert
