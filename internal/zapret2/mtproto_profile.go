@@ -26,26 +26,26 @@ const (
 	MTProtoProfileV3 = "zapret2-v3"
 	// 2400..2431 are reserved by the existing outbound runtime.
 	MTProtoQueueStart = 2500
-	MTProtoQueueEnd = 2563
+	MTProtoQueueEnd   = 2563
 )
 
 type MTProtoProfile struct {
 	Profile string `json:"profile"`
-	Ports []int `json:"ports"`
-	IOS string `json:"ios,omitempty"`
-	Window int `json:"window,omitempty"`
-	Split int `json:"split,omitempty"`
-	Release int `json:"release,omitempty"`
-	IOSMSS int `json:"iosMss,omitempty"`
-	Hold int `json:"hold,omitempty"`
-	Total *int `json:"total,omitempty"`
-	Chop *int `json:"chop,omitempty"`
+	Ports   []int  `json:"ports"`
+	IOS     string `json:"ios,omitempty"`
+	Window  int    `json:"window,omitempty"`
+	Split   int    `json:"split,omitempty"`
+	Release int    `json:"release,omitempty"`
+	IOSMSS  int    `json:"iosMss,omitempty"`
+	Hold    int    `json:"hold,omitempty"`
+	Total   *int   `json:"total,omitempty"`
+	Chop    *int   `json:"chop,omitempty"`
 }
 
 type MTProtoCandidate struct {
 	Profile MTProtoProfile
-	Lua string
-	Args []string
+	Lua     string
+	Args    []string
 }
 
 func intDefault(n, fallback int) int {
@@ -138,5 +138,5 @@ func PrepareMTProtoProfile(p MTProtoProfile, queue int, luaPath string) (MTProto
 		return MTProtoCandidate{}, fmt.Errorf("unknown MTProto profile %q", p.Profile)
 	}
 	args = append(args, "--new")
-	return MTProtoCandidate{Profile:p, Lua:mtprotoCommonLua + "\n" + lua, Args:args}, nil
+	return MTProtoCandidate{Profile: p, Lua: mtprotoCommonLua + "\n" + lua, Args: args}, nil
 }

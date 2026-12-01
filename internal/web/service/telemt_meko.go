@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+
 	"github.com/SawaMEN/3x-ui/v3/internal/mtproto"
 	"github.com/SawaMEN/3x-ui/v3/internal/zapret2"
 )
@@ -28,21 +29,21 @@ const (
 )
 
 type TelemtMekoConfig struct {
-	Enabled       bool   `json:"enabled"`
-	Applied       bool   `json:"applied"`
-	Healthy       bool   `json:"healthy"`
-	Backend       string `json:"backend"`
-	StatusError   string `json:"statusError,omitempty"`
-	RatePerMinute int    `json:"ratePerMinute"`
-	Burst         int    `json:"burst"`
-	Ports         []int  `json:"ports"`
-	AppliedPorts  []int  `json:"appliedPorts"`
-	VerifiedPorts []int  `json:"verifiedPorts"`
-	Fingerprint   string `json:"fingerprint"`
-	Mark          string `json:"mark"`
-	DesiredProfiles map[int]string `json:"desiredProfiles,omitempty"`
-	ActiveProfiles map[int]string `json:"activeProfiles,omitempty"`
-	Provision zapret2.ProvisionStatus `json:"provision"`
+	Enabled         bool                    `json:"enabled"`
+	Applied         bool                    `json:"applied"`
+	Healthy         bool                    `json:"healthy"`
+	Backend         string                  `json:"backend"`
+	StatusError     string                  `json:"statusError,omitempty"`
+	RatePerMinute   int                     `json:"ratePerMinute"`
+	Burst           int                     `json:"burst"`
+	Ports           []int                   `json:"ports"`
+	AppliedPorts    []int                   `json:"appliedPorts"`
+	VerifiedPorts   []int                   `json:"verifiedPorts"`
+	Fingerprint     string                  `json:"fingerprint"`
+	Mark            string                  `json:"mark"`
+	DesiredProfiles map[int]string          `json:"desiredProfiles,omitempty"`
+	ActiveProfiles  map[int]string          `json:"activeProfiles,omitempty"`
+	Provision       zapret2.ProvisionStatus `json:"provision"`
 }
 
 func defaultTelemtMekoConfig() TelemtMekoConfig {
@@ -241,35 +242,49 @@ func (TelemtService) GetMekoConfig() TelemtMekoConfig {
 }
 
 func mergeMekoProfileStatus(cfg *TelemtMekoConfig) {
-	desired,err:=mtproto.DesiredMekoProfiles()
-	if err!=nil{
-		if cfg.StatusError==""{cfg.StatusError=err.Error()}
+	desired, err := mtproto.DesiredMekoProfiles()
+	if err != nil {
+		if cfg.StatusError == "" {
+			cfg.StatusError = err.Error()
+		}
 		return
 	}
-	cfg.DesiredProfiles=desired
-	cfg.Provision=zapret2.MTProtoProvisionStatus()
-	cfg.ActiveProfiles=make(map[int]string)
-	verified:=make(map[int]bool)
-	for _,p:=range cfg.AppliedPorts{cfg.ActiveProfiles[p]="meko-v3"}
-	for _,p:=range cfg.VerifiedPorts{verified[p]=desired[p]=="meko-v3" || desired[p]=="auto"}
-	ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second)
-	defer cancel()
-	for port,profile:=range zapret2.MTProtoVerifiedProfiles(ctx){
-		cfg.ActiveProfiles[port]=profile
-		verified[port]=desired[port]==profile || (desired[port]=="auto" && profile==zapret2.MTProtoProfileV2)
-		cfg.Backend="nftables"
-		cfg.Applied=true
+	cfg.DesiredProfiles = desired
+	cfg.Provision = zapret2.MTProtoProvisionStatus()
+	cfg.ActiveProfiles = make(map[int]string)
+	verified := make(map[int]bool)
+	for _, p := range cfg.AppliedPorts {
+		cfg.ActiveProfiles[p] = "meko-v3"
 	}
-	cfg.Ports=nil
-	cfg.AppliedPorts=nil
-	cfg.VerifiedPorts=nil
-	for p:=range desired{cfg.Ports=append(cfg.Ports,p)}
-	for p:=range cfg.ActiveProfiles{cfg.AppliedPorts=append(cfg.AppliedPorts,p)}
-	for p,ok:=range verified{if ok{cfg.VerifiedPorts=append(cfg.VerifiedPorts,p)}}
+	for _, p := range cfg.VerifiedPorts {
+		verified[p] = desired[p] == "meko-v3" || desired[p] == "auto"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for port, profile := range zapret2.MTProtoVerifiedProfiles(ctx) {
+		cfg.ActiveProfiles[port] = profile
+		verified[port] = desired[port] == profile || (desired[port] == "auto" && profile == zapret2.MTProtoProfileV2)
+		cfg.Backend = "nftables"
+		cfg.Applied = true
+	}
+	cfg.Ports = nil
+	cfg.AppliedPorts = nil
+	cfg.VerifiedPorts = nil
+	for p := range desired {
+		cfg.Ports = append(cfg.Ports, p)
+	}
+	for p := range cfg.ActiveProfiles {
+		cfg.AppliedPorts = append(cfg.AppliedPorts, p)
+	}
+	for p, ok := range verified {
+		if ok {
+			cfg.VerifiedPorts = append(cfg.VerifiedPorts, p)
+		}
+	}
 	sort.Ints(cfg.Ports)
 	sort.Ints(cfg.AppliedPorts)
 	sort.Ints(cfg.VerifiedPorts)
-	cfg.Enabled=len(cfg.Ports)>0
+	cfg.Enabled = len(cfg.Ports) > 0
 }
 
 func validateTelemtMekoConfig(cfg TelemtMekoConfig) error {
@@ -450,13 +465,13 @@ func (TelemtService) RefreshMekoFix() (applyErr error) {
 	}()
 	mekoApplyState.Lock()
 	defer mekoApplyState.Unlock()
-	ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	if err:=mtproto.ReconcileMekoProfiles(ctx);err!=nil{
+	if err := mtproto.ReconcileMekoProfiles(ctx); err != nil {
 		// If initial activation failed, keep the old V3 fallback reconciled.
-		cfg:=TelemtService{}.GetMekoConfig()
-		_,fallbackErr:=runTelemtMekoScript("reconcile",cfg)
-		return errors.Join(err,fallbackErr)
+		cfg := TelemtService{}.GetMekoConfig()
+		_, fallbackErr := runTelemtMekoScript("reconcile", cfg)
+		return errors.Join(err, fallbackErr)
 	}
 	cfg := TelemtService{}.GetMekoConfig()
 	fingerprint := desiredMekoPolicyFingerprint(cfg)

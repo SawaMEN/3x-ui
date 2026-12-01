@@ -20,17 +20,17 @@ const mtprotoTable = "xui_telemt_zapret2"
 
 type mtprotoWorker struct {
 	*instance
-	port int
-	queue int
+	port    int
+	queue   int
 	profile string
 }
 
 var mtprotoState struct {
 	sync.Mutex
 	workers []mtprotoWorker
-	plans []MTProtoProfile
-	stage string
-	bank int
+	plans   []MTProtoProfile
+	stage   string
+	bank    int
 }
 
 func MTProtoActiveProfiles() map[int]string {
@@ -51,9 +51,13 @@ func MTProtoActiveProfiles() map[int]string {
 func MTProtoVerifiedProfiles(ctx context.Context) map[int]string {
 	mtprotoState.Lock()
 	defer mtprotoState.Unlock()
-	result:=make(map[int]string)
-	if len(mtprotoState.workers)==0 || !mtprotoWorkersHealthy(ctx,mtprotoState.workers){return result}
-	for _,w:=range mtprotoState.workers{result[w.port]=w.profile}
+	result := make(map[int]string)
+	if len(mtprotoState.workers) == 0 || !mtprotoWorkersHealthy(ctx, mtprotoState.workers) {
+		return result
+	}
+	for _, w := range mtprotoState.workers {
+		result[w.port] = w.profile
+	}
 	return result
 }
 
@@ -61,7 +65,7 @@ func MTProtoRunning() bool {
 	return len(MTProtoActiveProfiles()) != 0
 }
 
-func normalizeMTProtoPlans(plans []MTProtoProfile) ([]MTProtoProfile,error) {
+func normalizeMTProtoPlans(plans []MTProtoProfile) ([]MTProtoProfile, error) {
 	out := append([]MTProtoProfile(nil), plans...)
 	for _, p := range out {
 		if len(p.Ports) != 1 || p.Ports[0] < 1 || p.Ports[0] > 65535 {
@@ -175,9 +179,11 @@ func verifyMTProtoRules(rules string,workers []mtprotoWorker) bool {
 // ReconcileMTProtoProfiles stages a fresh generation on an alternate queue
 // bank, then delegates the single firewall transaction to the existing MEKO
 // helper. Old workers stay alive until the kernel accepts the entire switch.
-func ReconcileMTProtoProfiles(ctx context.Context,helper string,plans []MTProtoProfile) (resultErr error) {
-	plans,err:=normalizeMTProtoPlans(plans)
-	if err!=nil{return err}
+func ReconcileMTProtoProfiles(ctx context.Context, helper string, plans []MTProtoProfile) (resultErr error) {
+	plans, err := normalizeMTProtoPlans(plans)
+	if err != nil {
+		return err
+	}
 	// A download must not stall client traffic accounting or a lifecycle poll.
 	if !installMu.TryLock() {
 		return errors.New("Zapret2 component installation or update in progress")

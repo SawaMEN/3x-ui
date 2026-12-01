@@ -254,7 +254,7 @@ func installOfficial(ctx context.Context, missingOnly bool) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	check := exec.CommandContext(ctx, filepath.Join(absRoot,"bin","nfqws2"), "--dry-run", "--qnum=2500", "--lua-init=@"+filepath.Join(absRoot,"lua","zapret-lib.lua"), "--lua-init=@"+filepath.Join(absRoot,"lua","zapret-antidpi.lua"), "--filter-tcp=443", "--filter-l7=tls", "--payload=tls_client_hello", "--lua-desync=multisplit:pos=1")
+	check := exec.CommandContext(ctx, filepath.Join(absRoot, "bin", "nfqws2"), "--dry-run", "--qnum=2500", "--lua-init=@"+filepath.Join(absRoot, "lua", "zapret-lib.lua"), "--lua-init=@"+filepath.Join(absRoot, "lua", "zapret-antidpi.lua"), "--filter-tcp=443", "--filter-l7=tls", "--payload=tls_client_hello", "--lua-desync=multisplit:pos=1")
 	check.Dir = absRoot
 	if output, err := check.CombinedOutput(); err != nil {
 		return Status{}, fmt.Errorf("validate staged nfqws2: %w: %s", err, strings.TrimSpace(string(output)))
