@@ -1,258 +1,161 @@
-import { useRef, useState } from 'react';
-import { Alert, Button, Card, Input, Space, Table, Tag, Typography } from 'antd';
+import { useEffect, useState } from 'react';
+import { Alert, Button, Card, Select, Space, Spin, Switch, Tag, Typography } from 'antd';
+import { ReloadOutlined, SafetyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { HttpUtil } from '@/utils';
-import { useRequestSlot } from '@/hooks/useRequestSlot';
-import type { AllSetting } from '@/models/setting';
-import AddressReportCard from './AddressReportCard';
-import ConnectivityReportCard from './ConnectivityReportCard';
-import VetroffDiagnosticCard from './VetroffDiagnosticCard';
-import SiberianActiveCheck from './SiberianActiveCheck';
-import AdaptiveConnectPolicyCard from './AdaptiveConnectPolicyCard';
-import AdaptiveConnectAudit from './AdaptiveConnectAudit';
-import SubscriptionBalancersTab from './SubscriptionBalancersTab';
-import { parseSiberianReport, type SiberianEvidence } from './anti-dpi-report';
+import './AntiDpiTab.css';
 
-interface Observation {
-  ip: string;
-  tcp: string;
-  tls: string;
-  detail?: string;
-  durationMs: number;
-}
+type Settings = { auto: boolean; intervalHours: number; tspu: boolean; gov: boolean };
+type Source = {
+  id: string;
+  url: string;
+  ipv4: number;
+  ipv6: number;
+  hash?: string;
+  lastSuccess: string;
+  lastAttempt: string;
+  error?: string;
+};
+type Status = { settings: Settings; sources: Source[]; refreshing: boolean };
 
-interface ProbeReport {
-  observations: Observation[];
-  checkedAt: string;
-}
+const api = '/panel/api/setting/anti-dpi/sources';
 
-export default function AntiDpiTab(props: {
-  allSetting: AllSetting;
-  updateSetting: (patch: Partial<AllSetting>) => void;
-  saveSettings: () => Promise<boolean | undefined>;
-  settingsDirty: boolean;
-}) {
-  const { i18n, t } = useTranslation();
+export default function AntiDpiTab({ active }: { active: boolean }) {
+  const { i18n } = useTranslation();
   const ru = (i18n.resolvedLanguage || i18n.language || '').startsWith('ru');
   const l = (en: string, russian: string) => (ru ? russian : en);
-  const [host, setHost] = useState('');
+  const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [importError, setImportError] = useState('');
-  const [report, setReport] = useState<ProbeReport>();
-  const [rows, setRows] = useState<SiberianEvidence[]>([]);
-  const request = useRequestSlot();
-  const importSequence = useRef(0);
+  const [revision, setRevision] = useState(0);
 
-  async function probe() {
-    if (request.isPending()) return;
-    const controller = request.begin();
+  useEffect(() => {
+    if (!active || busy) return;
+    let cancelled = false;
+    let pending = false;
+    const controller = new AbortController();
+    async function load() {
+      if (pending) return;
+      pending = true;
+      try {
+        const response = await HttpUtil.get<Status>(api, { silent: true, signal: controller.signal });
+        if (!response?.success || !response.obj) throw new Error(response?.msg || 'Status unavailable');
+        if (!cancelled) setStatus(response.obj);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        pending = false;
+      }
+    }
+    void load();
+    const timer = setInterval(() => void load(), 15000);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [active, busy, revision]);
+
+  async function mutate(path: string, settings?: Settings) {
+    if (busy) return;
     setBusy(true);
     setError('');
-    setReport(undefined);
     try {
-      const result = await HttpUtil.post<ProbeReport>(
-        '/panel/api/setting/anti-dpi/probe',
-        { host: host.trim(), port: 443 },
-        { timeout: 25000, signal: controller.signal, silent: true },
-      );
-      if (controller.signal.aborted) return;
-      if (!result?.success || !result.obj) throw new Error(result?.msg || 'Probe failed');
-      setReport(result.obj);
+      const result = await HttpUtil.post<Status>(api + path, settings ?? {}, {
+        timeout: 45000,
+        silent: true,
+      });
+      if (!result?.success || !result.obj) throw new Error(result?.msg || 'Request failed');
+      setStatus(result.obj);
     } catch (err) {
-      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : String(err));
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (request.finish(controller)) setBusy(false);
+      setBusy(false);
+      setRevision((value) => value + 1);
     }
   }
 
-  async function importReport(file: File) {
-    const sequence = ++importSequence.current;
-    setImportError('');
-    setRows([]);
-    try {
-      if (file.size > 1_000_000) throw new Error('Report exceeds 1 MB');
-      const parsed = parseSiberianReport(await file.text());
-      if (sequence === importSequence.current) setRows(parsed);
-    } catch (err) {
-      if (sequence === importSequence.current)
-        setImportError(err instanceof Error ? err.message : String(err));
-    }
-  }
+  const settings = status?.settings;
+  const disabled = busy || Boolean(status?.refreshing);
+  const date = (value: string) =>
+    value && !value.startsWith('0001-') ? new Date(value).toLocaleString(i18n.language) : '—';
+  const selected = settings && (settings.tspu || settings.gov);
+  const total = status?.sources.reduce((sum, source) => sum + source.ipv4 + source.ipv6, 0);
 
   return (
-    <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-      <Alert
-        showIcon
-        type="info"
-        title={l(
-          'Server-side checks cannot establish which restrictions affect mobile subscribers. Test from the affected network.',
-          'Проверка с сервера не определяет ограничения мобильного оператора. Нужны измерения из проблемной сети.',
-        )}
-      />
-      <Card size="small" title={l('Server connectivity', 'Доступность сервера')}>
-        <Space orientation="vertical" style={{ width: '100%' }}>
-          <Typography.Text type="secondary">
-            {l(
-              'Read-only DNS, TCP and verified TLS checks from this panel server. Enter a hostname you control.',
-              'DNS, TCP и TLS с проверкой сертификата из сети панели. Укажите принадлежащий вам домен.',
-            )}
-          </Typography.Text>
-          <Input
-            disabled={busy}
-            value={host}
-            onChange={(e) => setHost(e.target.value)}
-            placeholder="vpn.example.com"
-            aria-label={l('Hostname', 'Домен')}
-          />
-          <Button
-            type="primary"
-            loading={busy}
-            disabled={!host.trim()}
-            onClick={() => void probe()}
-          >
-            {l('Check HTTPS port 443', 'Проверить порт HTTPS 443')}
-          </Button>
-          {error && <Alert type="error" showIcon title={error} />}
-          {report && (
-            <>
-              <Typography.Text type="secondary">{report.checkedAt}</Typography.Text>
-              <Table
-                size="small"
-                pagination={false}
-                scroll={{ x: true }}
-                rowKey="ip"
-                dataSource={report.observations}
-                columns={[
-                  { title: 'IP', dataIndex: 'ip' },
-                  { title: 'TCP', dataIndex: 'tcp' },
-                  { title: 'TLS', dataIndex: 'tls' },
-                  { title: l('Time, ms', 'Время, мс'), dataIndex: 'durationMs' },
-                  { title: l('Details', 'Подробности'), dataIndex: 'detail' },
-                ]}
-              />
-              {report.observations.some((row) => row.tcp !== 'ok') && (
-                <Alert
-                  type="warning"
-                  title={l(
-                    'Check listener, firewall and routing; this is not proof of IP blocking.',
-                    'Проверьте порт, firewall и маршрутизацию; это не доказательство блокировки IP.',
-                  )}
-                />
-              )}
-              {report.observations.some((row) => row.tcp === 'ok' && row.tls !== 'ok') && (
-                <Alert
-                  type="warning"
-                  title={l(
-                    'Check TLS certificate, hostname, protocol and gateway configuration.',
-                    'Проверьте сертификат, имя хоста, протокол и настройки шлюза.',
-                  )}
-                />
-              )}
-            </>
-          )}
-        </Space>
+    <section className="anti-dpi-page">
+      {error && <Alert showIcon type="error" title={error} closable onClose={() => setError('')} />}
+      <Card size="small">
+        <div className="anti-dpi-hero">
+          <div className="anti-dpi-symbol"><SafetyOutlined /></div>
+          <div className="anti-dpi-summary">
+            <Typography.Title level={4}>{l('Network protection', 'Защита сети')}</Typography.Title>
+            <Typography.Text type="secondary">
+              {l('Manage IP intelligence and automatic updates.', 'Управление сетевыми списками и автоматическим обновлением.')}
+            </Typography.Text>
+          </div>
+          <Tag>{l('Filtering not active', 'Фильтрация не активна')}</Tag>
+        </div>
+        <div className="anti-dpi-metrics">
+          <div><Typography.Text type="secondary">{l('Cached networks', 'Подсети в кэше')}</Typography.Text><strong>{total?.toLocaleString(i18n.language) ?? '—'}</strong></div>
+          <div><Typography.Text type="secondary">{l('Sources loaded', 'Загружено источников')}</Typography.Text><strong>{status ? status.sources.filter((source) => source.hash).length + ' / ' + status.sources.length : '—'}</strong></div>
+          <div><Typography.Text type="secondary">{l('Automatic updates', 'Автообновление')}</Typography.Text><strong>{settings ? settings.auto ? l('On', 'Вкл.') : l('Off', 'Выкл.') : '—'}</strong></div>
+        </div>
       </Card>
-      <Card size="small" title="Siberian Check">
-        <Space orientation="vertical" style={{ width: '100%' }}>
-          <Typography.Text>
-            {l(
-              'Import JSON from a test performed on the affected network without VPN. Reports are processed locally in the browser and never uploaded.',
-              'Импортируйте JSON проверки из проблемной сети без VPN. Отчёт обрабатывается локально в браузере и не отправляется на сервер.',
-            )}
-          </Typography.Text>
-          <a href="https://github.com/iddserg/siberian-check" target="_blank" rel="noreferrer">
-            Siberian Check
-          </a>
-          <input
-            type="file"
-            accept=".json,application/json"
-            aria-label={l('Import report', 'Импорт отчёта')}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = '';
-              if (file) void importReport(file);
-            }}
-          />
-          {importError && <Alert type="error" title={importError} />}
-          {rows.length > 0 && (
-            <>
-              <Table
-                size="small"
-                scroll={{ x: true }}
-                pagination={{ pageSize: 10 }}
-                rowKey="key"
-                dataSource={rows.map((row, key) => ({ ...row, key }))}
-                columns={[
-                  { title: 'IP', dataIndex: 'ip' },
-                  { title: 'TLS fingerprint', dataIndex: 'fingerprint' },
-                  { title: 'Alpha', dataIndex: 'alphaError' },
-                  { title: 'Beta', dataIndex: 'betaError' },
-                  {
-                    title: l('Evidence', 'Результат'),
-                    render: (_, row) => (
-                      <Tag color={row.evidence === 'asymmetry' ? 'orange' : 'default'}>
-                        {row.evidence === 'asymmetry'
-                          ? l('Possible filtering', 'Возможная фильтрация')
-                          : row.evidence === 'inconclusive'
-                            ? l('Inconclusive', 'Неопределённо')
-                            : l('No signal', 'Не выявлено')}
-                      </Tag>
-                    ),
-                  },
-                ]}
-              />
-              <Alert
-                type="info"
-                title={l(
-                  'Asymmetry is a lead, not proof. Compare with a second network; inspect TLS rejection and server rate limits before changing settings.',
-                  'Асимметрия — признак, а не доказательство. Сравните с другой сетью, проверьте TLS и ограничения частоты соединений на сервере.',
-                )}
-              />
-            </>
-          )}
-        </Space>
-      </Card>
-      <SiberianActiveCheck />
-      <VetroffDiagnosticCard />
-      <ConnectivityReportCard />
-      <AddressReportCard />
-      <AdaptiveConnectAudit />
-      <AdaptiveConnectPolicyCard />
-      <Card
-        size="small"
-        title={l('Optional connection resilience', 'Опциональная устойчивость подключений')}
-      >
-        <Space orientation="vertical" style={{ width: '100%' }}>
-          <Alert
-            type="info"
-            title={l(
-              'Reuse existing subscription balancers and Observatory. Changes only affect compatible client configurations; they cannot make a blocked IP reachable.',
-              'Используются существующие балансировщики подписок и Observatory. Настройки действуют в совместимых клиентах и не снимают блокировку IP.',
-            )}
-          />
-          <SubscriptionBalancersTab
-            allSetting={props.allSetting}
-            updateSetting={props.updateSetting}
-          />
-          <Button
-            type="primary"
-            loading={saving}
-            disabled={!props.settingsDirty}
-            onClick={async () => {
-              setSaving(true);
-              try {
-                await props.saveSettings();
-              } finally {
-                setSaving(false);
-              }
-            }}
-          >
-            {t('save')}
-          </Button>
-        </Space>
-      </Card>
-    </Space>
+      {!status && !error && <Spin />}
+      {!status && error && <Button onClick={() => setRevision((value) => value + 1)}>{l('Retry', 'Повторить')}</Button>}
+      {settings && (
+        <>
+          <Card size="small" title={l('IP sources', 'Источники IP')} extra={
+            <Button icon={<ReloadOutlined />} loading={disabled} disabled={!selected} onClick={() => void mutate('/refresh')}>
+              {l('Update', 'Обновить')}
+            </Button>
+          }>
+            <div className="anti-dpi-sources">
+              {status.sources.map((source) => {
+                const key = source.id === 'tspublock' ? 'tspu' : 'gov';
+                return (
+                  <div className="anti-dpi-source" key={source.id}>
+                    <div className="anti-dpi-row">
+                      <div>
+                        <Typography.Text strong>{source.id.toUpperCase()}</Typography.Text>
+                        <div><Typography.Text type="secondary">{source.ipv4.toLocaleString(i18n.language)} IPv4 · {source.ipv6.toLocaleString(i18n.language)} IPv6</Typography.Text></div>
+                      </div>
+                      <Switch aria-label={source.id.toUpperCase()} checked={settings[key]} disabled={disabled}
+                        onChange={(checked) => {
+                          const next = { ...settings, [key]: checked };
+                          if (!next.tspu && !next.gov) next.auto = false;
+                          void mutate('/settings', next);
+                        }} />
+                    </div>
+                    <div className="anti-dpi-row">
+                      <Typography.Text type="secondary">{l('Last update', 'Обновлено')}: {date(source.lastSuccess)}</Typography.Text>
+                      <Tag color={source.error ? 'warning' : source.hash ? 'success' : 'default'}>{source.error ? l('Error', 'Ошибка') : source.hash ? l('Ready', 'Готово') : l('Not loaded', 'Нет данных')}</Tag>
+                    </div>
+                    {source.error && <Alert type="warning" title={source.error} />}
+                    <Typography.Link href={source.url} target="_blank" rel="noreferrer">{l('Source', 'Источник')}</Typography.Link>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+          <Card size="small" title={l('Automation', 'Автоматизация')}>
+            <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+              <div className="anti-dpi-row">
+                <div><Typography.Text strong>{l('Automatic updates', 'Автообновление')}</Typography.Text><div><Typography.Text type="secondary">{l('Keep the last valid list on failure.', 'При ошибке сохраняется последний корректный список.')}</Typography.Text></div></div>
+                <Switch aria-label={l('Automatic updates', 'Автообновление')} checked={settings.auto} disabled={disabled || !selected} onChange={(auto) => void mutate('/settings', { ...settings, auto })} />
+              </div>
+              <div className="anti-dpi-row">
+                <Typography.Text>{l('Update interval', 'Интервал обновления')}</Typography.Text>
+                <Select aria-label={l('Update interval', 'Интервал обновления')} value={settings.intervalHours} disabled={disabled}
+                  options={[...new Set([1, 3, 6, 12, 24, 48, 168, settings.intervalHours])].sort((a, b) => a - b).map((value) => ({ value, label: value + l(' h', ' ч') }))}
+                  onChange={(intervalHours) => void mutate('/settings', { ...settings, intervalHours })} />
+              </div>
+            </Space>
+          </Card>
+          <Typography.Text type="secondary">{l('Lists are third-party data, not proof of filtering. This version only downloads and validates lists; it does not modify firewall rules.', 'Списки получены из сторонних источников и не доказывают фильтрацию. Пока выполняется только загрузка и проверка списков, без изменения правил файрволла.')}</Typography.Text>
+        </>
+      )}
+    </section>
   );
 }

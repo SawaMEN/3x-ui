@@ -1,0 +1,226 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/antidpi"
+	"github.com/SawaMEN/3x-ui/v3/internal/config"
+	"github.com/SawaMEN/3x-ui/v3/internal/logger"
+)
+
+const antiDPISourcesKey = "antiDPISourcesV1"
+
+type AntiDPISourceSettings struct {
+	Auto bool `json:"auto"`
+	IntervalHours int `json:"intervalHours"`
+	TSPU bool `json:"tspu"`
+	Gov bool `json:"gov"`
+}
+
+type antiDPICache struct {
+	Entries []string `json:"entries"`
+	Hash string `json:"hash"`
+	ETag string `json:"etag,omitempty"`
+	LastModified string `json:"lastModified,omitempty"`
+	LastSuccess time.Time `json:"lastSuccess"`
+	LastAttempt time.Time `json:"lastAttempt"`
+	Error string `json:"error,omitempty"`
+}
+
+type AntiDPISourceStatus struct {
+	antidpi.Source
+	IPv4 int `json:"ipv4"`
+	IPv6 int `json:"ipv6"`
+	Hash string `json:"hash,omitempty"`
+	LastSuccess time.Time `json:"lastSuccess"`
+	LastAttempt time.Time `json:"lastAttempt"`
+	Error string `json:"error,omitempty"`
+}
+
+type AntiDPIStatus struct {
+	Settings AntiDPISourceSettings `json:"settings"`
+	Sources []AntiDPISourceStatus `json:"sources"`
+	Refreshing bool `json:"refreshing"`
+}
+
+var antiDPISourceMu sync.Mutex
+var antiDPISettingsMu sync.Mutex
+
+func readAntiDPISourceSettings() (AntiDPISourceSettings, error) {
+	settings := AntiDPISourceSettings{}
+	raw, err := firewallSetting(antiDPISourcesKey, `{"auto":false,"intervalHours":6,"tspu":true,"gov":true}`)
+	if err != nil { return settings, err }
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil { return settings, err }
+	return settings, validateAntiDPISettings(settings)
+}
+
+func validateAntiDPISettings(settings AntiDPISourceSettings) error {
+	if settings.IntervalHours < 1 || settings.IntervalHours > 168 {
+		return fmt.Errorf("update interval must be 1..168 hours")
+	}
+	if settings.Auto && !settings.TSPU && !settings.Gov {
+		return fmt.Errorf("select at least one source for automatic updates")
+	}
+	return nil
+}
+
+func SaveAntiDPISourceSettings(settings AntiDPISourceSettings) error {
+	if err := validateAntiDPISettings(settings); err != nil { return err }
+	antiDPISettingsMu.Lock()
+	defer antiDPISettingsMu.Unlock()
+	raw, err := json.Marshal(settings)
+	if err != nil { return err }
+	return (&SettingService{}).setString(antiDPISourcesKey, string(raw))
+}
+
+func antiDPICachePath(id string) string {
+	return filepath.Join(config.GetDBFolderPath(), "anti-dpi", id+".json")
+}
+
+func readAntiDPICache(id string) (antiDPICache, error) {
+	var cache antiDPICache
+	f, err := os.Open(antiDPICachePath(id))
+	if errors.Is(err, os.ErrNotExist) { return cache, nil }
+	if err != nil { return cache, err }
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, antidpi.MaxSourceBytes+1))
+	if err != nil { return cache, err }
+	if len(data) > antidpi.MaxSourceBytes { return cache, fmt.Errorf("cache exceeds size limit") }
+	if err := json.Unmarshal(data, &cache); err != nil { return cache, err }
+	if len(cache.Entries) > 0 && cache.Hash != antidpi.SourceHash(cache.Entries) {
+		return cache, fmt.Errorf("cache checksum mismatch")
+	}
+	return cache, nil
+}
+
+// Publish complete metadata and entries together. Failed downloads leave
+// the previous accepted list intact; no firewall state is modified here.
+func writeAntiDPICache(id string, cache antiDPICache) error {
+	path := antiDPICachePath(id)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil { return err }
+	f, err := os.CreateTemp(dir, ".source-*")
+	if err != nil { return err }
+	defer os.Remove(f.Name())
+	if err := json.NewEncoder(f).Encode(cache); err != nil { _ = f.Close(); return err }
+	if err := f.Sync(); err != nil { _ = f.Close(); return err }
+	if err := f.Close(); err != nil { return err }
+	return os.Rename(f.Name(), path)
+}
+
+func GetAntiDPIStatus() (AntiDPIStatus, error) {
+	settings, err := readAntiDPISourceSettings()
+	status := AntiDPIStatus{Settings: settings, Sources: []AntiDPISourceStatus{}}
+	if err != nil { return status, err }
+	if antiDPISourceMu.TryLock() { antiDPISourceMu.Unlock() } else { status.Refreshing = true }
+	for _, source := range antidpi.Sources() {
+		entry := AntiDPISourceStatus{Source: source}
+		cache, err := readAntiDPICache(source.ID)
+		if err != nil {
+			entry.Error = err.Error()
+		} else {
+			entry.Hash, entry.LastSuccess, entry.LastAttempt, entry.Error = cache.Hash, cache.LastSuccess, cache.LastAttempt, cache.Error
+			for _, ip := range cache.Entries {
+				if bytes.ContainsRune([]byte(ip), ':') { entry.IPv6++ } else { entry.IPv4++ }
+			}
+		}
+		status.Sources = append(status.Sources, entry)
+	}
+	return status, nil
+}
+
+var antiDPIHTTP = &http.Client{
+	Timeout: 15 * time.Second,
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func downloadAntiDPISource(ctx context.Context, source antidpi.Source, old antiDPICache) (antiDPICache, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source.URL, nil)
+	if err != nil { return old, err }
+	if len(old.Entries) > 0 {
+		if old.ETag != "" { req.Header.Set("If-None-Match", old.ETag) }
+		if old.LastModified != "" { req.Header.Set("If-Modified-Since", old.LastModified) }
+	}
+	res, err := antiDPIHTTP.Do(req)
+	if err != nil { return old, err }
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotModified && len(old.Entries) > 0 {
+		return old, nil
+	}
+	if res.StatusCode != http.StatusOK { return old, fmt.Errorf("source returned HTTP %d", res.StatusCode) }
+	body, err := io.ReadAll(io.LimitReader(res.Body, antidpi.MaxSourceBytes+1))
+	if err != nil { return old, err }
+	if len(body) > antidpi.MaxSourceBytes { return old, fmt.Errorf("source exceeds size limit") }
+	entries, err := antidpi.ParseSource(source.ID, bytes.NewReader(body))
+	if err != nil { return old, err }
+	if err := antidpi.ValidateSourceChange(old.Entries, entries); err != nil { return old, err }
+	return antiDPICache{
+		Entries: entries, Hash: antidpi.SourceHash(entries),
+		ETag: res.Header.Get("ETag"), LastModified: res.Header.Get("Last-Modified"),
+	}, nil
+}
+
+func refreshAntiDPISources(ctx context.Context, automatic bool) error {
+	if !antiDPISourceMu.TryLock() {
+		if automatic { return nil }
+		return fmt.Errorf("source refresh already running")
+	}
+	defer antiDPISourceMu.Unlock()
+	settings, err := readAntiDPISourceSettings()
+	if err != nil { return err }
+	if automatic && !settings.Auto { return nil }
+	var failures []error
+	for _, source := range antidpi.Sources() {
+		if ctx.Err() != nil { return ctx.Err() }
+		if (source.ID == "tspublock" && !settings.TSPU) || (source.ID == "govips" && !settings.Gov) { continue }
+		old, err := readAntiDPICache(source.ID)
+		if err != nil { failures = append(failures, fmt.Errorf("%s: %w", source.ID, err)); continue }
+		now := time.Now().UTC()
+		if automatic && !old.LastAttempt.IsZero() && now.Sub(old.LastAttempt) < time.Duration(settings.IntervalHours)*time.Hour { continue }
+		next, err := downloadAntiDPISource(ctx, source, old)
+		if ctx.Err() != nil { return ctx.Err() }
+		if err != nil {
+			next = old
+			next.Error = err.Error()
+			failures = append(failures, fmt.Errorf("%s: %w", source.ID, err))
+		} else {
+			next.LastSuccess = now
+			next.Error = ""
+		}
+		next.LastAttempt = now
+		if err := writeAntiDPICache(source.ID, next); err != nil {
+			failures = append(failures, fmt.Errorf("%s cache: %w", source.ID, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func RefreshAntiDPISources(ctx context.Context) error {
+	return refreshAntiDPISources(ctx, false)
+}
+
+// Uses the existing panel lifecycle. Disabled by default; enabling it only
+// downloads data. It does not activate filtering or restart proxy cores.
+func RunAntiDPISourceScheduler(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done(): return
+		case <-ticker.C:
+			if err := refreshAntiDPISources(ctx, true); err != nil && ctx.Err() == nil {
+				logger.Debug("Anti-DPI source update:", err)
+			}
+		}
+	}
+}

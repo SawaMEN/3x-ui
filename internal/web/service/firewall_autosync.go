@@ -126,6 +126,7 @@ func (s *FirewallService) RunAutoSync(parent context.Context) {
 	go ServeCertificateRenewalHookSocket(parent)
 	go RunDomainCertificateRenewalScheduler(parent)
 	go RunCertificateHealthMonitor(parent)
+	go RunAntiDPISourceScheduler(parent)
 	syncNow := func(explicit bool) {
 		if parent.Err() != nil {
 			return

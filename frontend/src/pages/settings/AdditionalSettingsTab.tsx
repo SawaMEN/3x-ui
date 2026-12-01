@@ -42,7 +42,7 @@ export default function AdditionalSettingsTab(props: {
       key: 'anti-dpi',
       label: 'Anti-DPI',
       icon: <SafetyOutlined />,
-      children: <AntiDpiTab {...props} />,
+      children: <AntiDpiTab active={activeKey === 'anti-dpi'} />,
     },
     {
       key: 'core',
