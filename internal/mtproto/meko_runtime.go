@@ -3,12 +3,17 @@ package mtproto
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
 	"os"
 	"os/exec"
 	"sync"
 	"time"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
+	"github.com/SawaMEN/3x-ui/v3/internal/zapret2"
+	"github.com/pelletier/go-toml/v2"
 )
 
 const mekoHelperPath = "/usr/local/x-ui/telemt-meko-fix.sh"
@@ -35,6 +40,58 @@ func scheduleMekoSync() {
 	mekoSync.timer = time.AfterFunc(300*time.Millisecond, applyMekoRules)
 }
 
+func normalizeMekoProfile(value string) string {
+	switch value {
+	case zapret2.MTProtoProfileV2, zapret2.MTProtoProfileV3:
+		return value
+	default:
+		return "meko-v3"
+	}
+}
+
+// DesiredMekoProfiles reads only explicitly marked generated sidecars, not
+// WEB or arbitrary TCP listeners. Legacy configs retain V3.
+func DesiredMekoProfiles() (map[int]string, error) {
+	return readMekoProfiles(configDir())
+}
+
+func readMekoProfiles(dir string) (map[int]string, error) {
+	result := make(map[int]string)
+	files,err := filepath.Glob(filepath.Join(dir,"telemt-*.toml"))
+	if err != nil {return nil,err}
+	for _,path := range files {
+		raw,err := os.ReadFile(path)
+		if errors.Is(err,os.ErrNotExist) {continue}
+		if err != nil {return nil,err}
+		data := string(raw)
+		if !strings.HasPrefix(data,"# x-ui-meko-fix=1\n") {continue}
+		var cfg struct {Server struct {Port int `toml:"port"`} `toml:"server"`}
+		if err:=toml.Unmarshal(raw,&cfg);err!=nil {return nil,fmt.Errorf("read MTProto MEKO config %s: %w",filepath.Base(path),err)}
+		port:=cfg.Server.Port
+		if port<1 || port>65535 {return nil,fmt.Errorf("invalid MEKO TCP port %d",port)}
+		profile:="meko-v3"
+		for _,line:=range strings.Split(data,"\n"){
+			if strings.HasPrefix(line,"["){break}
+			if value,ok:=strings.CutPrefix(line,"# x-ui-meko-profile=");ok{profile=normalizeMekoProfile(value)}
+		}
+		if previous,ok:=result[port];ok && previous!=profile{return nil,fmt.Errorf("conflicting MEKO profiles on TCP port %d",port)}
+		result[port]=profile
+	}
+	return result,nil
+}
+
+// ReconcileMekoProfiles runs before the existing V3 reconcile. Failed
+// advanced starts leave the committed V3/advanced kernel generation intact.
+func ReconcileMekoProfiles(ctx context.Context) error {
+	desired,err:=DesiredMekoProfiles()
+	if err!=nil{return err}
+	plans:=make([]zapret2.MTProtoProfile,0,len(desired))
+	for port,profile:=range desired{
+		if profile!="meko-v3"{plans=append(plans,zapret2.MTProtoProfile{Profile:profile,Ports:[]int{port}})}
+	}
+	return zapret2.ReconcileMTProtoProfiles(ctx,mekoHelperPath,plans)
+}
+
 func applyMekoRules() {
 	mekoSync.Lock()
 	mekoSync.timer = nil
@@ -45,8 +102,11 @@ func applyMekoRules() {
 	mekoSync.run.Lock()
 	defer mekoSync.run.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
+	if err := ReconcileMekoProfiles(ctx); err != nil {
+		logger.Warningf("mtproto: advanced profile reconcile failed: %v", err)
+	}
 	cmd := exec.CommandContext(ctx, "/bin/bash", mekoHelperPath, "reconcile")
 	out, err := cmd.CombinedOutput()
 	if err != nil {

@@ -14,6 +14,8 @@ type MekoStatus = {
   ports: number[];
   appliedPorts: number[];
   verifiedPorts: number[];
+  desiredProfiles?: Record<number, string>;
+  activeProfiles?: Record<number, string>;
 };
 
 export default function MtprotoMekoStatus() {
@@ -21,6 +23,7 @@ export default function MtprotoMekoStatus() {
   const { i18n } = useTranslation();
   const russian = i18n.resolvedLanguage?.startsWith('ru') ?? false;
   const port = useWatch({ control, name: 'port' }) as number | undefined;
+  const selectedProfile = useWatch({ control, name: 'settings.mekoProfile' }) ?? 'meko-v3';
   const [status, setStatus] = useState<MekoStatus | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -87,6 +90,14 @@ export default function MtprotoMekoStatus() {
   if (message) {
     type = 'error';
     description = message;
+  } else if (wanted && port && status?.desiredProfiles?.[port] && status.desiredProfiles[port] !== selectedProfile) {
+    type = 'info';
+    description = russian ? 'Сохраните новый профиль для применения.' : 'Save the new profile to apply it.';
+  } else if (wanted && port && status?.activeProfiles?.[port] && status.activeProfiles[port] !== selectedProfile) {
+    type = 'warning';
+    description = russian
+      ? `Активен прежний профиль: ${status.activeProfiles[port]}. Новый профиль не подтверждён.`
+      : `Previous profile active: ${status.activeProfiles[port]}. The new profile is not confirmed.`;
   } else if (wanted && active && status?.healthy) {
     // The iptables fallback handles IPv4 only. It must not look like full
     // dual-stack protection when the host also exposes the MTProto port on IPv6.
@@ -97,8 +108,8 @@ export default function MtprotoMekoStatus() {
           ? `MEKO применён к TCP-порту ${port} только для IPv4 (iptables). Для IPv6 нужен nftables.`
           : `MEKO applies to TCP port ${port} on IPv4 only (iptables). Install nftables for IPv6.`
         : russian
-          ? `MEKO применён к TCP-порту ${port}. Firewall: ${status.backend || 'неизвестно'}.`
-          : `MEKO applied to TCP port ${port}. Firewall: ${status.backend || 'unknown'}.`;
+          ? `Профиль ${selectedProfile} применён к TCP-порту ${port}. Firewall: ${status.backend || 'неизвестно'}.`
+          : `Profile ${selectedProfile} applied to TCP port ${port}. Firewall: ${status.backend || 'unknown'}.`;
   } else if (wanted) {
     type = 'warning';
     const incomplete =

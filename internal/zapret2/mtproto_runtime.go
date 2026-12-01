@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,15 @@ func MTProtoActiveProfiles() map[int]string {
 }
 
 // The component installer must not replace files used by either runtime.
+func MTProtoVerifiedProfiles(ctx context.Context) map[int]string {
+	mtprotoState.Lock()
+	defer mtprotoState.Unlock()
+	result:=make(map[int]string)
+	if len(mtprotoState.workers)==0 || !mtprotoWorkersHealthy(ctx,mtprotoState.workers){return result}
+	for _,w:=range mtprotoState.workers{result[w.port]=w.profile}
+	return result
+}
+
 func MTProtoRunning() bool {
 	return len(MTProtoActiveProfiles()) != 0
 }
@@ -141,8 +151,8 @@ func mtprotoWorkersHealthy(ctx context.Context, workers []mtprotoWorker) bool {
 	if err!=nil{return false}
 	rules:=string(out)
 	for _,w:=range workers{
-		q:="queue num "+strconv.Itoa(w.queue)+" bypass"
-		if strings.Count(rules,q)!=2{return false}
+		q:=regexp.MustCompile("queue (num "+strconv.Itoa(w.queue)+" bypass|flags bypass to "+strconv.Itoa(w.queue)+")")
+		if len(q.FindAllString(rules,-1))!=2{return false}
 	}
 	return true
 }
@@ -178,7 +188,9 @@ func ReconcileMTProtoProfiles(ctx context.Context,helper string,plans []MTProtoP
 	defer func(){if !committed{stopMTProtoWorkers(fresh);if stage!=""{_ = os.RemoveAll(stage)}}}()
 	bank:=1-mtprotoState.bank
 	if len(plans)>0{
-		stage,err=os.MkdirTemp(Directory(),".mtproto-stage-")
+		root,absErr:=filepath.Abs(Directory())
+		if absErr!=nil{return absErr}
+		stage,err=os.MkdirTemp(root,".mtproto-stage-")
 		if err!=nil{return err}
 		for i,p:=range plans{
 			port,queue:=p.Ports[0],MTProtoQueueStart+bank*32+i

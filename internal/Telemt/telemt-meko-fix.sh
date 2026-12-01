@@ -356,7 +356,7 @@ apply() {
         # Do not install another limiter over a pre-existing nft limiter.
         # This would silently double-filter traffic and obscure why users
         # cannot connect. Leave the old atomic nft rules in place instead.
-        if nft list table inet xui_telemt_meko >/dev/null 2>&1; then
+        if nft list table inet xui_telemt_meko >/dev/null 2>&1 || nft list table inet xui_telemt_zapret2 >/dev/null 2>&1; then
             log "Existing MEKO nft table could not be updated; refusing iptables fallback" >&2
             return 1
         fi

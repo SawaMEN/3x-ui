@@ -45,6 +45,7 @@ export default function MtprotoFields({
     }
   }, [webProxyEnabled, getValues, setValue]);
   const mekoEnabled = useWatch({ control, name: 'settings.mekoFix' }) as boolean | undefined;
+  const mekoProfile = useWatch({ control, name: 'settings.mekoProfile' }) ?? 'meko-v3';
   const routeThroughXray = useWatch({ control, name: 'settings.routeThroughXray' }) as
     | boolean
     | undefined;
@@ -254,11 +255,11 @@ export default function MtprotoFields({
         <>
           <FormField
             name={['settings', 'mekoFix']}
-            label="Fix by MEKO V3"
+            label="Fix by MEKO"
             tooltip={
               i18n.resolvedLanguage?.startsWith('ru')
-                ? 'Применить MEKO V3 только к TCP-порту этого обычного MTProto-прокси. На другие порты и WEB Proxy правила не распространяются.'
-                : 'Apply MEKO V3 only to this ordinary MTProto inbound TCP port. Other ports and WEB Proxy are unaffected.'
+                ? 'Применить выбранный профиль только к TCP-порту этого обычного MTProto-прокси. На другие порты и WEB Proxy правила не распространяются.'
+                : 'Apply the selected profile only to this ordinary MTProto inbound TCP port. Other ports and WEB Proxy are unaffected.'
             }
             valueProp="checked"
           >
@@ -266,8 +267,22 @@ export default function MtprotoFields({
           </FormField>
           {mekoEnabled && (
             <>
+              <FormField
+                name={['settings', 'mekoProfile']}
+                label={ru ? 'Профиль защиты' : 'Protection profile'}
+                transform={{ input: (value) => value ?? 'meko-v3' }}
+                extra={ru
+                  ? 'Старые подключения сохраняют V3. Zapret2 требует установленного компонента и nftables.'
+                  : 'Existing inbounds retain V3. Zapret2 requires the installed component and nftables.'}
+              >
+                <Select options={[
+                  { value: 'meko-v3', label: 'MEKO V3' },
+                  { value: 'zapret2-v2', label: 'Zapret2 v2 (MEKO V4.2 / MTProxyL)' },
+                  { value: 'zapret2-v3', label: 'Zapret2 v3 (MTProxyL)' },
+                ]} />
+              </FormField>
               <MtprotoMekoStatus />
-              <Collapse
+              {mekoProfile === 'meko-v3' && <Collapse
                 items={[
                   {
                     key: 'meko-limits',
@@ -345,7 +360,7 @@ export default function MtprotoFields({
                     ),
                   },
                 ]}
-              />
+              />}
             </>
           )}
           <FormField

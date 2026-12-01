@@ -48,6 +48,7 @@ type Instance struct {
 	Port                 int
 	Secrets              []SecretEntry
 	MekoFix              bool
+	MekoProfile          string
 	MekoRatePerMinute    int
 	MekoBurst            int
 	MekoIOSRatePerMinute int
@@ -109,7 +110,7 @@ func (inst Instance) structuralFingerprint() string {
 // MEKO modifies only host firewall policy. Keep it separate from the Telemt
 // structural fingerprint so editing a SYN limit does not disconnect users.
 func (inst Instance) mekoFingerprint() string {
-	return fmt.Sprintf("%t:%d:%d:%d:%d", inst.MekoFix, inst.MekoRatePerMinute, inst.MekoBurst, inst.MekoIOSRatePerMinute, inst.MekoIOSBurst)
+	return fmt.Sprintf("%t:%s:%d:%d:%d:%d", inst.MekoFix, normalizeMekoProfile(inst.MekoProfile), inst.MekoRatePerMinute, inst.MekoBurst, inst.MekoIOSRatePerMinute, inst.MekoIOSBurst)
 }
 
 func (inst Instance) secretsFingerprint() string {
@@ -228,6 +229,7 @@ func InstanceFromInbound(ib *model.Inbound) (Instance, bool) {
 		ProxyProtocolListener     bool     `json:"proxyProtocolListener"`
 		Debug                     bool     `json:"debug"`
 		MekoFix                   bool     `json:"mekoFix"`
+		MekoProfile               string   `json:"mekoProfile"`
 		MekoRatePerMinute         int      `json:"mekoRatePerMinute"`
 		MekoBurst                 int      `json:"mekoBurst"`
 		MekoIOSRatePerMinute      int      `json:"mekoIosRatePerMinute"`
@@ -330,6 +332,7 @@ func InstanceFromInbound(ib *model.Inbound) (Instance, bool) {
 		Port:                      ib.Port,
 		Secrets:                   secrets,
 		MekoFix:                   parsed.MekoFix,
+		MekoProfile:               normalizeMekoProfile(parsed.MekoProfile),
 		MekoRatePerMinute:         parsed.MekoRatePerMinute,
 		MekoBurst:                 parsed.MekoBurst,
 		MekoIOSRatePerMinute:      parsed.MekoIOSRatePerMinute,
@@ -819,6 +822,9 @@ func renderConfig(inst Instance, apiPort int, apiToken string) string {
 		// Only configs explicitly marked by an ordinary MTProto inbound may
 		// contribute ports to the MEKO firewall rule set.
 		b.WriteString("# x-ui-meko-fix=1\n")
+		if profile := normalizeMekoProfile(inst.MekoProfile); profile != "meko-v3" {
+			fmt.Fprintf(&b, "# x-ui-meko-profile=%s\n", profile)
+		}
 		if inst.MekoRatePerMinute >= 1 && inst.MekoRatePerMinute <= 60000 {
 			fmt.Fprintf(&b, "# x-ui-meko-rate=%d\n", inst.MekoRatePerMinute)
 		}
