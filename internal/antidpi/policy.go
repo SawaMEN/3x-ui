@@ -18,7 +18,11 @@ type Policy struct {
 }
 
 func normalizePolicyNetworks(values []string) ([]string, error) {
-	if len(values) > MaxPolicyEntries {
+	return normalizeNetworks(values, MaxPolicyEntries)
+}
+
+func normalizeNetworks(values []string, limit int) ([]string, error) {
+	if len(values) > limit {
 		return nil, fmt.Errorf("too many policy networks")
 	}
 	result := make([]string, 0, len(values))

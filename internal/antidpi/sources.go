@@ -29,7 +29,8 @@ func Sources() []Source {
 // ParseSource accepts data, not commands. The GOVIPS format contains an ipset
 // header and add statements; never execute those statements.
 func ParseSource(id string, reader io.Reader) ([]string, error) {
-	if id != "tspublock" && id != "govips" {
+	family := CountrySourceFamily(id)
+	if id != "tspublock" && id != "govips" && family == 0 {
 		return nil, fmt.Errorf("unknown source")
 	}
 	scanner := bufio.NewScanner(reader)
@@ -58,7 +59,7 @@ func ParseSource(id string, reader io.Reader) ([]string, error) {
 			}
 			prefix = netip.PrefixFrom(ip, ip.BitLen())
 		}
-		if prefix.Bits() == 0 || prefix.Addr().Is4In6() || (id == "govips" && !prefix.Addr().Is4()) {
+		if prefix.Bits() == 0 || prefix.Addr().Is4In6() || ((id == "govips" || family == 4) && !prefix.Addr().Is4()) || (family == 6 && !prefix.Addr().Is6()) {
 			return nil, fmt.Errorf("unsafe or unexpected address family")
 		}
 		unique[prefix.Masked().String()] = struct{}{}

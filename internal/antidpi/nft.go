@@ -50,7 +50,7 @@ func NFTScript(plan NFTPlan, replace bool) (string, string, error) {
 		families[i] = slices.Compact(families[i])
 	}
 	if len(families[0])+len(families[1]) == 0 { return "", "", fmt.Errorf("no validated networks") }
-	allow, err := normalizePolicyNetworks(plan.Allow)
+	allow, err := normalizeNetworks(plan.Allow, 2*MaxSourceEntries+MaxPolicyEntries)
 	if err != nil { return "", "", err }
 	var exceptions [2][]string
 	for _, entry := range allow {

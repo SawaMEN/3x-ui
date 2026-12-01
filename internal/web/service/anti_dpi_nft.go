@@ -86,12 +86,19 @@ func antiDPIPlan(mode string, policy antidpi.Policy) (antidpi.NFTPlan, error) {
 	plan.Ports = antidpi.RestrictPorts(antiDPIPorts(rules), policy.Ports)
 	settings, err := readAntiDPISourceSettings()
 	if err != nil { return plan, err }
-	for _, source := range antidpi.Sources() {
-		if (source.ID == "tspublock" && !settings.TSPU) || (source.ID == "govips" && !settings.Gov) { continue }
+	for _, source := range allAntiDPISources(settings) {
+		if !antiDPISourceEnabled(settings, source.ID) { continue }
 		cache, err := readAntiDPICache(source.ID)
 		if err != nil { return plan, err }
 		if len(cache.Entries) == 0 { return plan, fmt.Errorf("%s has no validated cache; update sources first", source.ID) }
-		plan.Networks = append(plan.Networks, cache.Entries...)
+		if antidpi.CountrySourceFamily(source.ID) != 0 && settings.GeoAction == "allow" {
+			plan.Allow = append(plan.Allow, cache.Entries...)
+		} else {
+			plan.Networks = append(plan.Networks, cache.Entries...)
+		}
+		if len(plan.Networks) > 2*antidpi.MaxSourceEntries+antidpi.MaxPolicyEntries || len(plan.Allow) > 2*antidpi.MaxSourceEntries+antidpi.MaxPolicyEntries {
+			return plan, fmt.Errorf("combined source limit exceeded")
+		}
 	}
 	return plan, nil
 }

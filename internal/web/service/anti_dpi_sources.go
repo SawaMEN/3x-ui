@@ -26,6 +26,8 @@ type AntiDPISourceSettings struct {
 	IntervalHours int `json:"intervalHours"`
 	TSPU bool `json:"tspu"`
 	Gov bool `json:"gov"`
+	Countries []string `json:"countries"`
+	GeoAction string `json:"geoAction"`
 }
 
 type antiDPICache struct {
@@ -66,21 +68,32 @@ func readAntiDPISourceSettings() (AntiDPISourceSettings, error) {
 	raw, err := firewallSetting(antiDPISourcesKey, `{"auto":false,"intervalHours":6,"tspu":true,"gov":true}`)
 	if err != nil { return settings, err }
 	if err := json.Unmarshal([]byte(raw), &settings); err != nil { return settings, err }
-	return settings, validateAntiDPISettings(settings)
+	return normalizeAntiDPISettings(settings)
 }
 
 func validateAntiDPISettings(settings AntiDPISourceSettings) error {
+	_, err := normalizeAntiDPISettings(settings)
+	return err
+}
+
+func normalizeAntiDPISettings(settings AntiDPISourceSettings) (AntiDPISourceSettings, error) {
+	var err error
+	settings.Countries, err = antidpi.NormalizeCountries(settings.Countries)
+	if err != nil { return settings, err }
+	if settings.GeoAction == "" { settings.GeoAction = "deny" }
+	if settings.GeoAction != "deny" && settings.GeoAction != "allow" { return settings, fmt.Errorf("invalid GeoIP action") }
 	if settings.IntervalHours < 1 || settings.IntervalHours > 168 {
-		return fmt.Errorf("update interval must be 1..168 hours")
+		return settings, fmt.Errorf("update interval must be 1..168 hours")
 	}
-	if settings.Auto && !settings.TSPU && !settings.Gov {
-		return fmt.Errorf("select at least one source for automatic updates")
+	if settings.Auto && !settings.TSPU && !settings.Gov && len(settings.Countries) == 0 {
+		return settings, fmt.Errorf("select at least one source for automatic updates")
 	}
-	return nil
+	return settings, nil
 }
 
 func SaveAntiDPISourceSettings(settings AntiDPISourceSettings) error {
-	if err := validateAntiDPISettings(settings); err != nil { return err }
+	settings, err := normalizeAntiDPISettings(settings)
+	if err != nil { return err }
 	antiDPISettingsMu.Lock()
 	defer antiDPISettingsMu.Unlock()
 	raw, err := json.Marshal(settings)
@@ -134,12 +147,24 @@ func writeAntiDPICacheAt(path string, cache antiDPICache) error {
 	return os.Rename(f.Name(), path)
 }
 
+func allAntiDPISources(settings AntiDPISourceSettings) []antidpi.Source {
+	return append(antidpi.Sources(), antidpi.CountrySources(settings.Countries)...)
+}
+
+func antiDPISourceEnabled(settings AntiDPISourceSettings, id string) bool {
+	switch id {
+	case "tspublock": return settings.TSPU
+	case "govips": return settings.Gov
+	default: return antidpi.CountrySourceFamily(id) != 0
+	}
+}
+
 func GetAntiDPIStatus() (AntiDPIStatus, error) {
 	settings, err := readAntiDPISourceSettings()
 	status := AntiDPIStatus{Settings: settings, Sources: []AntiDPISourceStatus{}}
 	if err != nil { return status, err }
 	if antiDPISourceMu.TryLock() { antiDPISourceMu.Unlock() } else { status.Refreshing = true }
-	for _, source := range antidpi.Sources() {
+	for _, source := range allAntiDPISources(settings) {
 		entry := AntiDPISourceStatus{Source: source}
 		cache, err := readAntiDPICache(source.ID)
 		if err != nil {
@@ -207,7 +232,7 @@ func refreshAntiDPISources(ctx context.Context, automatic bool) error {
 	var failures []error
 	for _, source := range antidpi.Sources() {
 		if ctx.Err() != nil { return ctx.Err() }
-		if (source.ID == "tspublock" && !settings.TSPU) || (source.ID == "govips" && !settings.Gov) { continue }
+		if !antiDPISourceEnabled(settings, source.ID) { continue }
 		old, err := readAntiDPICache(source.ID)
 		if err != nil { failures = append(failures, fmt.Errorf("%s: %w", source.ID, err)); continue }
 		now := time.Now().UTC()
@@ -291,13 +316,15 @@ func rollbackAntiDPICache(id string) error {
 }
 
 func RollbackAntiDPISource(ctx context.Context, id string) error {
+	settings, err := readAntiDPISourceSettings()
+	if err != nil { return err }
 	valid := false
 	for _, source := range antidpi.Sources() {
 		if source.ID == id { valid = true; break }
 	}
 	if !valid { return fmt.Errorf("unknown source") }
 	if !antiDPISourceMu.TryLock() { return fmt.Errorf("source refresh already running") }
-	err := rollbackAntiDPICache(id)
+	err = rollbackAntiDPICache(id)
 	antiDPISourceMu.Unlock()
 	if err != nil { return err }
 	return ReconcileAntiDPI(ctx)

@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Modal, Select, Space, Spin, Switch, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Input, Modal, Select, Space, Spin, Switch, Tag, Typography } from 'antd';
 import { ReloadOutlined, SafetyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { HttpUtil } from '@/utils';
 import AntiDpiPolicyCard, { type Policy, type PolicyState } from './AntiDpiPolicyCard';
 import './AntiDpiTab.css';
 
-type Settings = { auto: boolean; intervalHours: number; tspu: boolean; gov: boolean };
+type Settings = { auto: boolean; intervalHours: number; tspu: boolean; gov: boolean; countries: string[]; geoAction: 'allow' | 'deny' };
 type Source = {
   id: string;
   url: string;
@@ -32,6 +32,9 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const [geoOpen, setGeoOpen] = useState(false);
+  const [geoDraft, setGeoDraft] = useState('');
+  const [geoAction, setGeoAction] = useState<'allow' | 'deny'>('deny');
 
   useEffect(() => {
     if (!active || busy) return;
@@ -66,7 +69,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
     setError('');
     try {
       const result = await HttpUtil.post<Status>(api + path, settings ?? {}, {
-        timeout: 90000,
+        timeout: 210000,
         silent: true,
       });
       if (!result?.success || !result.obj) throw new Error(result?.msg || 'Request failed');
@@ -87,7 +90,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
   const disabled = busy || Boolean(status?.refreshing);
   const date = (value: string) =>
     value && !value.startsWith('0001-') ? new Date(value).toLocaleString(i18n.language) : '—';
-  const selected = settings && (settings.tspu || settings.gov);
+  const selected = settings && (settings.tspu || settings.gov || (settings.countries?.length ?? 0) > 0);
   const total = status?.sources.reduce((sum, source) => sum + source.ipv4 + source.ipv6, 0);
 
   return (
@@ -145,20 +148,20 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
           }>
             <div className="anti-dpi-sources">
               {status.sources.map((source) => {
-                const key = source.id === 'tspublock' ? 'tspu' : 'gov';
+                const key = source.id === 'tspublock' ? 'tspu' : source.id === 'govips' ? 'gov' : undefined;
                 return (
                   <div className="anti-dpi-source" key={source.id}>
                     <div className="anti-dpi-row">
                       <div>
-                        <Typography.Text strong>{source.id.toUpperCase()}</Typography.Text>
+                        <Typography.Text strong>{key ? source.id.toUpperCase() : 'GeoIP ' + source.id.slice(5).toUpperCase() + ' · IPv' + source.id[3]}</Typography.Text>
                         <div><Typography.Text type="secondary">{source.ipv4.toLocaleString(i18n.language)} IPv4 · {source.ipv6.toLocaleString(i18n.language)} IPv6</Typography.Text></div>
                       </div>
-                      <Switch aria-label={source.id.toUpperCase()} checked={settings[key]} disabled={disabled}
+                      {key && <Switch aria-label={source.id.toUpperCase()} checked={settings[key]} disabled={disabled}
                         onChange={(checked) => {
                           const next = { ...settings, [key]: checked };
-                          if (!next.tspu && !next.gov) next.auto = false;
+                          if (!next.tspu && !next.gov && !next.countries?.length) next.auto = false;
                           void mutate('/settings', next);
-                        }} />
+                        }} />}
                     </div>
                     <div className="anti-dpi-row">
                       <Typography.Text type="secondary">{l('Last update', 'Обновлено')}: {date(source.lastSuccess)}</Typography.Text>
@@ -178,6 +181,36 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
               })}
             </div>
           </Card>
+          <Card size="small" title={l('GeoIP (RST only)', 'GeoIP (только RST)')} extra={
+            <Button disabled={disabled} onClick={() => {
+              setGeoDraft((settings.countries ?? []).map((code) => code.toUpperCase()).join(', '));
+              setGeoAction(settings.geoAction ?? 'deny');
+              setGeoOpen(true);
+            }}>{l('Configure', 'Настроить')}</Button>
+          }>
+            <Space orientation="vertical" style={{ width: '100%' }}>
+              <Typography.Text>{(settings.countries ?? []).map((code) => code.toUpperCase()).join(', ') || l('Disabled', 'Отключено')}</Typography.Text>
+              <Typography.Text type="secondary">{settings.geoAction === 'allow' ? l('Countries excluded from RST matching', 'Страны исключены из RST-фильтрации') : l('Countries added to RST matching', 'Страны добавляются к RST-фильтрации')}</Typography.Text>
+              <Typography.Text type="secondary">{l('IPdeny IPv4/IPv6 data. Does not block ordinary traffic or identify a client’s physical location.', 'Данные IPdeny IPv4/IPv6. Не блокирует обычный трафик и не определяет физическое местоположение клиента.')}</Typography.Text>
+            </Space>
+          </Card>
+          <Modal open={geoOpen} title={l('GeoIP settings', 'Настройки GeoIP')} onCancel={() => !busy && setGeoOpen(false)}
+            confirmLoading={busy} onOk={async () => {
+              const countries = [...new Set(geoDraft.toLowerCase().split(/[\s,;]+/).filter(Boolean))];
+              if (countries.length > 4 || countries.some((code) => !/^[a-z]{2}$/.test(code))) {
+                setError(l('Enter up to four two-letter country codes.', 'Укажите до четырёх двухбуквенных кодов стран.'));
+                return;
+              }
+              const next = { ...settings, countries, geoAction, auto: countries.length > 0 || (settings.auto && (settings.tspu || settings.gov)) };
+              if (await mutate('/settings', next)) setGeoOpen(false);
+            }}>
+            <Space orientation="vertical" style={{ width: '100%' }}>
+              <Input aria-label={l('Country codes', 'Коды стран')} value={geoDraft} onChange={(e) => setGeoDraft(e.target.value)} placeholder="RU, DE, US" disabled={busy} />
+              <Select value={geoAction} onChange={setGeoAction} style={{ width: '100%' }} disabled={busy}
+                options={[{ value: 'deny', label: l('Include in RST matching', 'Добавить в RST-фильтрацию') }, { value: 'allow', label: l('Exclude from RST matching', 'Исключить из RST-фильтрации') }]} />
+              <Alert type="info" title={l('Up to 4 countries. New country lists are downloaded automatically. Until all required lists are ready, protection may be inactive.', 'До 4 стран. Новые списки загружаются автоматически. Пока обязательные списки не готовы, защита может быть неактивна.')} />
+            </Space>
+          </Modal>
           <Card size="small" title={l('Automation', 'Автоматизация')}>
             <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
               <div className="anti-dpi-row">

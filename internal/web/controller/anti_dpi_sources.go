@@ -24,10 +24,8 @@ func (a *SettingController) antiDPISourceSettings(c *gin.Context) {
 		jsonObj(c, nil, err)
 		return
 	}
-	if err := service.ReconcileAntiDPI(c.Request.Context()); err != nil {
-		jsonObj(c, nil, err)
-		return
-	}
+	// Settings are persisted; runtime errors are reported separately.
+	_ = service.ReconcileAntiDPI(c.Request.Context())
 	a.antiDPISourceStatus(c)
 }
 
