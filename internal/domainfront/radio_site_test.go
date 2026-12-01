@@ -13,7 +13,7 @@ func TestRadioSite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"<audio controls", "audio/mpeg", "&lt;script&gt;", "#101827", "a=1&amp;b=2"} {
+	for _, want := range []string{"<audio controls", "audio/mpeg", "&lt;script&gt;", "#101827", "#182437", "a=1&amp;b=2"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("missing %q in generated page", want)
 		}
