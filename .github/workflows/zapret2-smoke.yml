@@ -67,6 +67,28 @@ jobs:
           XUI_BIN_FOLDER: ${{ runner.temp }}/3x-ui-bin
           ZAPRET2_UPSTREAM_SMOKE: '1'
         run: go test ./internal/zapret2 -run 'TestOfficialNfqws2' -v -count=1
+      - name: Validate MTProto Lua after dropping root privileges
+        shell: bash
+        run: |
+          set -euo pipefail
+          smoke_root=$(mktemp -d /tmp/xui-zapret2-root-smoke.XXXXXX)
+          trap 'sudo rm -rf -- "$smoke_root"' EXIT
+          chmod 0755 "$smoke_root"
+          mkdir -m 0755 "$smoke_root/bin"
+          cp -a "$RUNNER_TEMP/3x-ui-bin/zapret2" "$smoke_root/bin/"
+          go test -c -o "$smoke_root/zapret2.test" ./internal/zapret2
+          sudo env XUI_BIN_FOLDER="$smoke_root/bin" ZAPRET2_UPSTREAM_SMOKE=1 \
+            "$smoke_root/zapret2.test" -test.v -test.run '^TestOfficialNfqws2MTProtoCandidates        run: go test ./internal/zapret2 ./internal/mtproto -count=1 -timeout=5m
+      - name: Validate kernel rules in isolated network namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y nftables util-linux
+          go test -c -o "$RUNNER_TEMP/mtproto-nft.test" ./internal/zapret2
+          host_netns=$(readlink /proc/self/ns/net)
+          sudo unshare --net -- env XUI_MTPROTO_KERNEL_TEST=1 XUI_MTPROTO_HOST_NETNS="$host_netns" "$RUNNER_TEMP/mtproto-nft.test" -test.v -test.run '^TestMTProtoKernelRules$' -test.timeout=1m
+ -test.timeout=1m
       - name: MTProto and Zapret2 regression tests
         run: go test ./internal/zapret2 ./internal/mtproto -count=1 -timeout=5m
       - name: Validate kernel rules in isolated network namespace
