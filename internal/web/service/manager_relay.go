@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -97,7 +99,7 @@ func (s *ManagerService) SaveRelay(owner int, in ManagerRelayInput) (*model.Mana
 func (s *ManagerService) EnqueueRelay(owner, id int, kind string) (*model.ManagerOperation, error) {
 	managerMu.Lock()
 	defer managerMu.Unlock()
-	if kind != "relay-install" && kind != "relay-uninstall" && kind != "relay-delete" {
+	if kind != "relay-install" && kind != "relay-uninstall" && kind != "relay-delete" && kind != "relay-health" {
 		return nil, fmt.Errorf("invalid operation")
 	}
 	db := database.GetDB()
@@ -105,11 +107,14 @@ func (s *ManagerService) EnqueueRelay(owner, id int, kind string) (*model.Manage
 	if err := db.Where("id = ? AND user_id = ?", id, owner).First(&r).Error; err != nil {
 		return nil, err
 	}
+	if kind == "relay-health" && !r.Installed {
+		return nil, fmt.Errorf("relay is not installed")
+	}
 	key := fmt.Sprintf("relay/%d", id)
 	var old model.ManagerOperation
 	if err := db.Where("active_key = ?", key).First(&old).Error; err == nil {
 		// A manual action takes precedence over a queued background check.
-		if old.Kind != "relay-health" {
+		if old.Kind != "relay-health" || kind == "relay-health" {
 			return &old, nil
 		}
 		if old.State != "queued" {
@@ -137,7 +142,11 @@ func (s *ManagerService) executeRelay(ctx context.Context, op *model.ManagerOper
 			op.Message = "Relay is not installed"
 			return nil
 		}
-		script, err := managerRelayHealthScript(r.ID)
+		ip, ports, err := managerRelayDesired(ctx, r, nil)
+		if err != nil {
+			return err
+		}
+		script, err := managerRelayHealthScript(r.ID, managerRelayFingerprint(ip, ports))
 		if err != nil {
 			return err
 		}
@@ -146,7 +155,12 @@ func (s *ManagerService) executeRelay(ctx context.Context, op *model.ManagerOper
 			if !errors.As(err, &status) || status.ExitStatus() != 42 {
 				return err // Transport or inspection failure is not proof of drift.
 			}
-			if err := s.applyRelay(ctx, r, true, nil); err != nil {
+			// Use the exact same desired snapshot as the check.
+			apply, err := managerRelayScript(r.ID, ip, ports, true)
+			if err != nil {
+				return err
+			}
+			if err := managerSSH(ctx, r, apply); err != nil {
 				return fmt.Errorf("relay recovery: %w", err)
 			}
 			op.Message = "Relay configuration restored"
@@ -222,26 +236,38 @@ func (s *ManagerService) updateRelayPorts(ctx context.Context, entries []model.M
 }
 
 func (s *ManagerService) applyRelay(ctx context.Context, r model.ManagerRelay, install bool, staging []model.ManagerEntry, excluded ...int) error {
-	db := database.GetDB()
-	var node model.Node
-	if err := db.First(&node, r.NodeID).Error; err != nil {
-		return err
-	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", node.Address)
+	ip, ports, err := managerRelayDesired(ctx, r, staging, excluded...)
 	if err != nil {
 		return err
 	}
+	script, err := managerRelayScript(r.ID, ip, ports, install)
+	if err != nil {
+		return err
+	}
+	return managerSSH(ctx, r, script)
+}
+
+func managerRelayDesired(ctx context.Context, r model.ManagerRelay, staging []model.ManagerEntry, excluded ...int) (netip.Addr, []int, error) {
+	db := database.GetDB()
+	var node model.Node
+	if err := db.First(&node, r.NodeID).Error; err != nil {
+		return netip.Addr{}, nil, err
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", node.Address)
+	if err != nil {
+		return netip.Addr{}, nil, err
+	}
 	if len(ips) == 0 {
-		return fmt.Errorf("node has no IP")
+		return netip.Addr{}, nil, fmt.Errorf("node has no IP")
 	}
 	ip := ips[0].Unmap()
 	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsPrivate() && !node.AllowPrivateAddress {
-		return fmt.Errorf("node destination is not allowed")
+		return netip.Addr{}, nil, fmt.Errorf("node destination is not allowed")
 	}
 	entries := slices.Clone(staging)
 	var subs []model.ManagerSubscription
 	if err := db.Where("user_id = ?", r.UserID).Find(&subs).Error; err != nil {
-		return err
+		return netip.Addr{}, nil, err
 	}
 	for _, sub := range subs {
 		if slices.Contains(excluded, sub.ID) {
@@ -258,19 +284,27 @@ func (s *ManagerService) applyRelay(ctx context.Context, r model.ManagerRelay, i
 	for _, e := range entries {
 		if e.RelayID == r.ID && e.ActiveInboundID > 0 {
 			var ib model.Inbound
-			if err := db.First(&ib, e.ActiveInboundID).Error; err != nil {
-				return err
+			if err := db.Where("user_id = ?", r.UserID).First(&ib, e.ActiveInboundID).Error; err != nil {
+				return netip.Addr{}, nil, err
 			}
 			ports = append(ports, ib.Port)
 		}
 	}
 	slices.Sort(ports)
 	ports = slices.Compact(ports)
-	script, err := managerRelayScript(r.ID, ip, ports, install)
-	if err != nil {
-		return err
+	return ip, ports, nil
+}
+
+func managerRelayFingerprint(ip netip.Addr, ports []int) string {
+	ports = slices.Clone(ports)
+	slices.Sort(ports)
+	ports = slices.Compact(ports)
+	h := sha256.New()
+	fmt.Fprintf(h, "relay-v2:%s", ip.Unmap())
+	for _, port := range ports {
+		fmt.Fprintf(h, ":%d", port)
 	}
-	return managerSSH(ctx, r, script)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func managerRelayScript(id int, ip netip.Addr, ports []int, install bool) (string, error) {
@@ -353,6 +387,7 @@ func managerRelayScript(id int, ip netip.Addr, ports []int, install bool) (strin
 	}
 	var rules strings.Builder
 	rules.WriteString("#!/bin/sh\nset -eu\n# XUI_RELAY_HEALTH_V1\n")
+	fmt.Fprintf(&rules, "# XUI_RELAY_CONFIG %s\n", managerRelayFingerprint(ip, ports))
 	// The check path never mutates rules or resets packet counters.
 	rules.WriteString("if [ \"$#\" -gt 0 ] && [ \"$1\" = --check ]; then\n")
 	fmt.Fprintf(&rules, "  %s -w 5 -t nat -S >/dev/null\n  %s -w 5 -t filter -S >/dev/null\n", cmd, cmd)
@@ -496,7 +531,6 @@ func (d *managerRelayDiagnostic) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-
 // Schedule checks in the existing Manager queue, sharing the same active key
 // and resource locks as manual relay operations and subscription rotation.
 // Called with managerMu held by schedule.
@@ -518,13 +552,16 @@ func (s *ManagerService) scheduleRelayHealth() {
 	}
 }
 
-func managerRelayHealthScript(id int) (string, error) {
+func managerRelayHealthScript(id int, expected string) (string, error) {
 	if id < 1 {
 		return "", fmt.Errorf("invalid relay ID")
 	}
+	if decoded, err := hex.DecodeString(expected); err != nil || len(decoded) != sha256.Size {
+		return "", fmt.Errorf("invalid relay configuration fingerprint")
+	}
 	path := fmt.Sprintf("/etc/3x-ui-manager/relay-%d.sh", id)
 	unit := fmt.Sprintf("3x-ui-manager-relay-%d.service", id)
-	return fmt.Sprintf("set -eu\ncommand -v systemctl >/dev/null\ncommand -v flock >/dev/null\ninstall -d -m 700 /run/3x-ui-manager\nexec 9>/run/3x-ui-manager/relay.lock\nflock -w 10 9 || exit 1\n[ -x %s ] || exit 42\ngrep -Fq '# XUI_RELAY_HEALTH_V1' %s || exit 42\nsystemctl is-enabled --quiet %s || exit 42\nsystemctl is-active --quiet %s || exit 42\n%s --check\n", path, path, unit, unit, path), nil
+	return fmt.Sprintf("set -eu\ncommand -v systemctl >/dev/null\ncommand -v flock >/dev/null\ninstall -d -m 700 /run/3x-ui-manager\nexec 9>/run/3x-ui-manager/relay.lock\nflock -w 10 9 || exit 1\n[ -x %s ] || exit 42\ngrep -Fxq '# XUI_RELAY_HEALTH_V1' %s || exit 42\ngrep -Fxq '# XUI_RELAY_CONFIG %s' %s || exit 42\nsystemctl is-enabled --quiet %s || exit 42\nsystemctl is-active --quiet %s || exit 42\n%s --check\n", path, path, expected, path, unit, unit, path), nil
 }
 
 // managerRelayNativeScript uses the same service and rollback path as legacy
@@ -562,6 +599,7 @@ func managerRelayNativeScript(id int, ip netip.Addr, ports []int, install bool, 
 		}
 	}
 	rules.WriteString("#!/bin/sh\nset -eu\n# XUI_RELAY_HEALTH_V1\n# XUI_RELAY_BACKEND_NFT\n")
+	fmt.Fprintf(&rules, "# XUI_RELAY_CONFIG %s\n", managerRelayFingerprint(ip, ports))
 	fmt.Fprintf(&rules, "# sysctl -w %s\n", sysctl)
 	rules.WriteString(managerRelayNFTCompatibility(ip, id))
 	rules.WriteString("relay_nft_compatible || { echo 'foreign nftables table present' >&2; exit 1; }\n")
@@ -574,7 +612,6 @@ func managerRelayNativeScript(id int, ip netip.Addr, ports []int, install bool, 
 	managerRelayDeploy(&b, id, path, unit, sysctl, rules.String(), cleanup)
 	return b.String()
 }
-
 
 // managerRelayNFTCompatibility deliberately shares the managed firewall's
 // table name. Its input-only hook does not control forwarded traffic.

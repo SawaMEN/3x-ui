@@ -102,11 +102,11 @@ func TestManagerRelayHealthReadOnly(t *testing.T) {
 			t.Fatalf("check mutates state: %q", fragment)
 		}
 	}
-	probe, err := managerRelayHealthScript(9)
+	probe, err := managerRelayHealthScript(9, managerRelayFingerprint(netip.MustParseAddr("203.0.113.5"), []int{443}))
 	if err != nil || !strings.Contains(probe, "relay-9.sh --check") || !strings.Contains(probe, "is-active --quiet") {
 		t.Fatalf("bad health probe: %v %s", err, probe)
 	}
-	if _, err := managerRelayHealthScript(0); err == nil {
+	if _, err := managerRelayHealthScript(0, ""); err == nil {
 		t.Fatal("accepted invalid relay ID")
 	}
 }
@@ -184,5 +184,29 @@ func TestManagerRelayFirewallCompatibility(t *testing.T) {
 				t.Fatalf("compatibility = %v, want %v", err == nil, tc.want)
 			}
 		})
+	}
+}
+
+
+func TestManagerRelayDesiredFingerprint(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.5")
+	ports := []int{8443, 443, 443}
+	digest := managerRelayFingerprint(ip, ports)
+	if len(digest) != 64 || ports[0] != 8443 || digest != managerRelayFingerprint(ip, []int{443, 8443}) {
+		t.Fatal("fingerprint must be canonical without modifying caller ports")
+	}
+	if digest == managerRelayFingerprint(ip, []int{443}) || digest == managerRelayFingerprint(netip.MustParseAddr("203.0.113.6"), ports) {
+		t.Fatal("desired configuration change was ignored")
+	}
+	script, err := managerRelayScript(9, ip, ports, true)
+	if err != nil || strings.Count(script, "# XUI_RELAY_CONFIG "+digest) != 3 {
+		t.Fatalf("all backend scripts must carry the desired fingerprint: %v", err)
+	}
+	probe, err := managerRelayHealthScript(9, digest)
+	if err != nil || !strings.Contains(probe, "grep -Fxq '# XUI_RELAY_CONFIG "+digest+"'") {
+		t.Fatalf("health probe misses desired state: %v", err)
+	}
+	if _, err := managerRelayHealthScript(9, "'; exit 0; #"); err == nil {
+		t.Fatal("invalid fingerprint accepted")
 	}
 }
