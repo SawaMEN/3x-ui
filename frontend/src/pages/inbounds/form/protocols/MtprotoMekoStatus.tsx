@@ -17,7 +17,7 @@ type MekoStatus = {
   desiredProfiles?: Record<number, string>;
   activeProfiles?: Record<number, string>;
   portBackends?: Record<number, string>;
-  provision?: { state: string; error?: string; retryAt?: string };
+  provision?: { state: string; error?: string };
 };
 
 export default function MtprotoMekoStatus() {
@@ -83,7 +83,13 @@ export default function MtprotoMekoStatus() {
     // while React is committing the inbound form.
     const timer = window.setTimeout(() => void refresh(), 0);
     const interval = window.setInterval(() => { if (!document.hidden) void refresh(); }, 15000);
-    return () => { window.clearTimeout(timer); window.clearInterval(interval); };
+    const componentChanged = () => void refresh();
+    window.addEventListener('zapret2:changed', componentChanged);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+      window.removeEventListener('zapret2:changed', componentChanged);
+    };
   }, [refresh]);
 
   const wanted = !!port && status?.ports?.includes(port);
@@ -95,24 +101,29 @@ export default function MtprotoMekoStatus() {
   const backend = port ? status?.portBackends?.[port] || status?.backend : status?.backend;
   const actualProfile = port ? status?.activeProfiles?.[port] : undefined;
   const provision = status?.provision;
+  const needsZapret2 = selectedProfile !== 'meko-v3';
+  const missingZapret2 = needsZapret2 && provision?.state === 'missing';
   let type: 'success' | 'warning' | 'error' | 'info' = 'info';
   let description = russian
     ? 'После сохранения прокси проверьте применение правил к выбранному TCP-порту.'
     : 'Save the inbound, then verify the firewall rules for this TCP port.';
-  if (error) {
+  if (missingZapret2) {
+    type = 'warning';
+    description = russian
+      ? 'Zapret2 не установлен. Откройте «Дополнительные настройки → Установка и обновление компонентов → Zapret2» и нажмите «Установить».'
+      : 'Zapret2 is not installed. Open Advanced settings → Installation and update of components → Zapret2 and click Install.';
+    if (selectedProfile === 'auto' && wanted && active && actualProfile === 'meko-v3') {
+      description += russian ? ' Сейчас работает резервный MEKO V3.' : ' MEKO V3 fallback is currently active.';
+    }
+  } else if (needsZapret2 && provision?.state === 'unsupported') {
+    type = 'warning';
+    description = (russian ? 'Zapret2 пока недоступен. ' : 'Zapret2 is not ready. ') + (provision.error || '');
+  } else if (error) {
     type = 'error';
     description = error;
   } else if (wanted && port && status?.desiredProfiles?.[port] && status.desiredProfiles[port] !== selectedProfile) {
     type = 'info';
     description = russian ? 'Сохраните новый профиль для применения.' : 'Save the new profile to apply it.';
-  } else if (wanted && selectedProfile !== 'meko-v3' && provision?.state === 'installing') {
-    type = 'info';
-    description = russian
-      ? 'Устанавливается официальный Zapret2. До завершения сохраняется прежний режим.'
-      : 'Installing official Zapret2. The previous mode stays active until completion.';
-  } else if (wanted && selectedProfile !== 'meko-v3' && (provision?.state === 'retry' || provision?.state === 'unsupported')) {
-    type = 'warning';
-    description = (russian ? 'Zapret2 пока недоступен. ' : 'Zapret2 is not ready. ') + (provision.error || '');
   } else if (message) {
     type = 'error';
     description = message;
@@ -167,7 +178,7 @@ export default function MtprotoMekoStatus() {
           <Button size="small" loading={loading} disabled={applying} onClick={() => void refresh()}>
             {russian ? 'Проверить' : 'Check'}
           </Button>
-          {wanted && (
+          {wanted && !missingZapret2 && (
             <Button
               size="small"
               loading={applying}

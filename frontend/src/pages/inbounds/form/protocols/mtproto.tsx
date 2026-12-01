@@ -272,8 +272,8 @@ export default function MtprotoFields({
                 label={ru ? 'Профиль защиты' : 'Protection profile'}
                 transform={{ input: (value) => value ?? 'meko-v3' }}
                 extra={ru
-                  ? 'Авто проверяет зависимости, устанавливает Zapret2 и использует v2 или резервный V3. Старые подключения сохраняют V3.'
-                  : 'Auto checks prerequisites, installs Zapret2 and uses v2 or the V3 fallback. Existing inbounds retain V3.'}
+                  ? 'Авто использует установленный Zapret2 v2 или резервный MEKO V3. Для установки Zapret2 откройте «Дополнительные настройки → Установка и обновление компонентов».'
+                  : 'Auto uses installed Zapret2 v2 or the MEKO V3 fallback. Install Zapret2 in Advanced settings → Installation and update of components.'}
               >
                 <Select options={[
                   { value: 'auto', label: ru ? 'Авто — рекомендуемый' : 'Auto — recommended' },

@@ -121,29 +121,16 @@ func GetStatus(ctx context.Context) (Status, error) {
 }
 
 func Update(ctx context.Context) (Status, error) {
-	return installOfficial(ctx, false)
+	return installOfficial(ctx)
 }
 
-// EnsureInstalled never upgrades an existing working distribution. Inbound
-// reconciliation may request it concurrently with a manual component update.
-func EnsureInstalled(ctx context.Context) error {
-	if Installed() {
-		return nil
-	}
-	_, err := installOfficial(ctx, true)
-	return err
-}
-
-func installOfficial(ctx context.Context, missingOnly bool) (Status, error) {
+func installOfficial(ctx context.Context) (Status, error) {
 	if !diagnosticsMu.TryLock() {
 		return Status{}, fmt.Errorf("cannot update zapret2 during strategy diagnostics")
 	}
 	defer diagnosticsMu.Unlock()
 	installMu.Lock()
 	defer installMu.Unlock()
-	if missingOnly && Installed() {
-		return Status{Installed: true, Supported: supported(), Binary: BinaryPath(), Source: "bol-van/zapret2"}, nil
-	}
 	if Running() || MTProtoRunning() {
 		return Status{}, fmt.Errorf("stop VPN and MTProto profiles using zapret2 before updating the component")
 	}

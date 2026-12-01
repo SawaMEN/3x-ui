@@ -162,20 +162,13 @@ func reconcileMekoProfiles(ctx context.Context, force bool) error {
 	ready := false
 	var dependencyErr error
 	if needsAdvanced {
-		status := zapret2.RequestMTProtoProvision()
-		if hostErr := zapret2.HostReadiness(); hostErr != nil {
-			dependencyErr = hostErr
-		} else if status.State == "installed" {
+		status := zapret2.MTProtoProvisionStatus()
+		if status.State == "installed" {
 			ready = true
 		} else if status.Error != "" {
 			dependencyErr = errors.New(status.Error)
 		} else {
 			dependencyErr = fmt.Errorf("Zapret2 component: %s", status.State)
-		}
-		// During a component download retain the existing kernel state.
-		// The caller still reconciles the legacy firewall independently.
-		if status.State == "installing" {
-			return nil
 		}
 	}
 	plans := make([]zapret2.MTProtoProfile, 0, len(desired))
