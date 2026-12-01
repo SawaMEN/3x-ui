@@ -254,7 +254,7 @@ func TestManagerRelayScriptOwnsOnlyExactPortsAndHidesSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []string{"-t nat -A XMGR_7D -p tcp", "-t nat -A XMGR_7S -p udp", "--dport 12345", "--dport 23456", "--dst-type LOCAL", "systemctl enable 3x-ui-manager-relay-7.service"} {
+	for _, v := range []string{"-A XMGR_7D -p tcp", "-A XMGR_7S -p udp", "--dport 12345", "--dport 23456", "--dst-type LOCAL", "systemctl enable 3x-ui-manager-relay-7.service"} {
 		if !strings.Contains(script, v) {
 			t.Fatalf("missing %s", v)
 		}

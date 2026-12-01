@@ -51,3 +51,28 @@ func TestManagerRelayDiagnosticBound(t *testing.T) {
 		t.Fatalf("diagnostic length: %d", d.Len())
 	}
 }
+
+func TestManagerRelayRestoreBatches(t *testing.T) {
+	for _, tc := range []struct{ ip, restore string }{
+		{"203.0.113.5", "iptables-restore"},
+		{"2001:db8::5", "ip6tables-restore"},
+	} {
+		script, err := managerRelayScript(9, netip.MustParseAddr(tc.ip), []int{443}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fragment := range []string{"*nat\n:XMGR_9D", "*filter\n:XMGR_9", tc.restore + " --wait 5 --noflush --test", tc.restore + " --wait 5 --noflush <", "Wants=network-online.target"} {
+			if !strings.Contains(script, fragment) {
+				t.Fatalf("missing %q", fragment)
+			}
+		}
+		validate := strings.LastIndex(script, "--noflush --test")
+		apply := strings.Index(script, "--noflush <")
+		if validate < 0 || apply < validate {
+			t.Fatal("both restore batches must be validated before applying")
+		}
+		if strings.Contains(script, "-t nat -F XMGR_9D\n") {
+			t.Fatal("live chain flush before applying restore batch")
+		}
+	}
+}

@@ -261,6 +261,7 @@ func managerRelayScript(id int, ip netip.Addr, ports []int, install bool) (strin
 	var b strings.Builder
 	b.WriteString("set -eu\ncommand -v " + cmd + " >/dev/null\ncommand -v systemctl >/dev/null\ncommand -v flock >/dev/null\ninstall -d -m 700 /run/3x-ui-manager\nexec 9>/run/3x-ui-manager/relay.lock\nflock -w 10 9 || { echo 'relay operation busy' >&2; exit 1; }\n")
 	if !install {
+		fmt.Fprintf(&b, "if [ -f %s ] && ! grep -Fq 'sysctl -w %s' %s; then echo 'relay address family changed; restore original node address before uninstalling' >&2; exit 1; fi\n", path, sysctl, path)
 		fmt.Fprintf(&b, "systemctl disable --now %s 2>/dev/null || true\n", unit)
 		for _, h := range hooks {
 			fmt.Fprintf(&b, "while %s -w -t %s -C %s -j %s 2>/dev/null; do %s -w -t %s -D %s -j %s; done\n", cmd, h.table, h.hook, h.chain, cmd, h.table, h.hook, h.chain)
@@ -284,20 +285,38 @@ func managerRelayScript(id int, ip netip.Addr, ports []int, install bool) (strin
 			}
 		}
 	}
-	var rules strings.Builder
-	rules.WriteString("#!/bin/sh\nset -eu\nsysctl -w " + sysctl + " >/dev/null\n")
-	for _, h := range hooks {
-		fmt.Fprintf(&rules, "%s -w -t %s -N %s 2>/dev/null || %s -w -t %s -L %s >/dev/null\n%s -w -t %s -F %s\n", cmd, h.table, h.chain, cmd, h.table, h.chain, cmd, h.table, h.chain)
-	}
+	// Replace only our chains in restore batches. A table is committed as a
+	// unit, so there is no interval with an empty live relay chain.
+	var nat, filter strings.Builder
+	fmt.Fprintf(&nat, "*nat\n:%sD - [0:0]\n:%sS - [0:0]\n-F %sD\n-F %sS\n", chain, chain, chain, chain)
+	fmt.Fprintf(&filter, "*filter\n:%s - [0:0]\n-F %s\n", chain, chain)
 	for _, port := range ports {
 		for _, proto := range []string{"tcp", "udp"} {
-			fmt.Fprintf(&rules, "%s -w -t nat -A %sD -p %s -m addrtype --dst-type LOCAL --dport %d -j DNAT --to-destination %s\n", cmd, chain, proto, port, ip)
-			fmt.Fprintf(&rules, "%s -w -t nat -A %sS -p %s -d %s --dport %d -m conntrack --ctstate DNAT -j MASQUERADE\n", cmd, chain, proto, ip, port)
-			fmt.Fprintf(&rules, "%s -w -A %s -p %s -d %s --dport %d -m conntrack --ctstate DNAT --ctdir ORIGINAL --ctorigdstport %d -j ACCEPT\n%s -w -A %s -p %s -s %s --sport %d -m conntrack --ctstate DNAT --ctdir REPLY --ctorigdstport %d -j ACCEPT\n", cmd, chain, proto, ip, port, port, cmd, chain, proto, ip, port, port)
+			fmt.Fprintf(&nat, "-A %sD -p %s -m addrtype --dst-type LOCAL --dport %d -j DNAT --to-destination %s\n", chain, proto, port, ip)
+			fmt.Fprintf(&nat, "-A %sS -p %s -d %s --dport %d -m conntrack --ctstate DNAT -j MASQUERADE\n", chain, proto, ip, port)
+			fmt.Fprintf(&filter, "-A %s -p %s -d %s --dport %d -m conntrack --ctstate DNAT --ctdir ORIGINAL --ctorigdstport %d -j ACCEPT\n-A %s -p %s -s %s --sport %d -m conntrack --ctstate DNAT --ctdir REPLY --ctorigdstport %d -j ACCEPT\n", chain, proto, ip, port, port, chain, proto, ip, port, port)
 		}
 	}
+	var rules strings.Builder
+	rules.WriteString("#!/bin/sh\nset -eu\n")
+	fmt.Fprintf(&rules, "# sysctl -w %s\ncommand -v %s-restore >/dev/null\n", sysctl, cmd)
+	rules.WriteString("umask 077\nwork=$(mktemp -d /run/3x-ui-relay.XXXXXX)\ntrap 'rm -rf \"$work\"' 0\ntrap 'exit 1' HUP INT TERM\n")
+	fmt.Fprintf(&rules, "cat > \"$work/nat\" <<'XUI_NAT'\n%sXUI_NAT\ncat > \"$work/filter\" <<'XUI_FILTER'\n%sXUI_FILTER\n", nat.String(), filter.String())
 	for _, h := range hooks {
-		fmt.Fprintf(&rules, "%s -w -t %s -C %s -j %s 2>/dev/null || %s -w -t %s -I %s 1 -j %s\n", cmd, h.table, h.hook, h.chain, cmd, h.table, h.hook, h.chain)
+		fmt.Fprintf(&rules, "if ! %s -w 5 -t %s -C %s -j %s 2>/dev/null; then printf '%%s\\n' '-I %s 1 -j %s' >> \"$work/%s\"; fi\n", cmd, h.table, h.hook, h.chain, h.hook, h.chain, h.table)
+	}
+	rules.WriteString("printf 'COMMIT\\n' >> \"$work/nat\"\nprintf 'COMMIT\\n' >> \"$work/filter\"\n")
+	// Validate both tables before the first live change. Filter goes first:
+	// a failed filter restore must not expose any new DNAT destination.
+	for _, table := range []string{"filter", "nat"} {
+		fmt.Fprintf(&rules, "%s-restore --wait 5 --noflush --test < \"$work/%s\"\n", cmd, table)
+	}
+	fmt.Fprintf(&rules, "sysctl -w %s >/dev/null\n", sysctl)
+	for _, table := range []string{"filter", "nat"} {
+		fmt.Fprintf(&rules, "%s-restore --wait 5 --noflush < \"$work/%s\"\n", cmd, table)
+	}
+	for _, h := range hooks {
+		fmt.Fprintf(&rules, "%s -w 5 -t %s -C %s -j %s\n", cmd, h.table, h.hook, h.chain)
 	}
 	// Stage files and keep a private snapshot of the previous service.
 	// Rollback never flushes the host firewall or restores unrelated rules.
@@ -312,7 +331,7 @@ func managerRelayScript(id int, ip netip.Addr, ports []int, install bool) (strin
 	}
 	b.WriteString("    rm -f \"$script\" \"$unitfile\" || ok=0\n    systemctl daemon-reload || ok=0\n  fi\n  if [ \"$ok\" -eq 1 ]; then rm -rf \"$backup\"; echo 'relay rollback completed' >&2; else echo \"relay rollback incomplete; backup: $backup\" >&2; fi\n  exit \"$rc\"\n}\ntrap rollback 0\ntrap 'exit 129' HUP\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\n")
 	fmt.Fprintf(&b, "cat > \"$backup/new-script\" <<'XUI_RULES'\n%sXUI_RULES\nchmod 700 \"$backup/new-script\"\n", rules.String())
-	fmt.Fprintf(&b, "cat > \"$backup/new-unit\" <<'XUI_UNIT'\n[Unit]\nDescription=3x-ui manager relay %d\nAfter=network-online.target\n[Service]\nType=oneshot\nExecStart=%s\nRemainAfterExit=yes\n[Install]\nWantedBy=multi-user.target\nXUI_UNIT\n", id, path)
+	fmt.Fprintf(&b, "cat > \"$backup/new-unit\" <<'XUI_UNIT'\n[Unit]\nDescription=3x-ui manager relay %d\nWants=network-online.target\nAfter=network-online.target\nStartLimitIntervalSec=120\nStartLimitBurst=3\n[Service]\nType=oneshot\nExecStart=%s\nRemainAfterExit=yes\nTimeoutStartSec=30\n[Install]\nWantedBy=multi-user.target\nXUI_UNIT\n", id, path)
 	b.WriteString("sh -n \"$backup/new-script\"\ninstall -m 700 \"$backup/new-script\" \"$script\"\ninstall -m 644 \"$backup/new-unit\" \"$unitfile\"\nsystemctl daemon-reload\n")
 	fmt.Fprintf(&b, "if ! systemctl restart %s; then journalctl -u %s -n 12 --no-pager -o cat >&2 || :; exit 1; fi\nsystemctl enable %s\n", unit, unit, unit)
 	return b.String(), nil
