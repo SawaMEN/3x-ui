@@ -239,8 +239,16 @@ func (s *ManagerService) applyRelay(ctx context.Context, r model.ManagerRelay, i
 }
 
 func managerRelayScript(id int, ip netip.Addr, ports []int, install bool) (string, error) {
-	if id < 1 || !ip.IsValid() {
+	if id < 1 || !ip.IsValid() || ip.Zone() != "" || ip.IsUnspecified() || ip.IsLoopback() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
 		return "", fmt.Errorf("invalid relay destination")
+	}
+	ports = slices.Clone(ports)
+	slices.Sort(ports)
+	ports = slices.Compact(ports)
+	for _, port := range ports {
+		if port < 1 || port > 65535 {
+			return "", fmt.Errorf("invalid port")
+		}
 	}
 	cmd, sysctl := "iptables", "net.ipv4.ip_forward=1"
 	if ip.Is6() {
@@ -251,7 +259,7 @@ func managerRelayScript(id int, ip netip.Addr, ports []int, install bool) (strin
 	unit := fmt.Sprintf("3x-ui-manager-relay-%d.service", id)
 	hooks := []struct{ table, hook, chain string }{{"nat", "PREROUTING", chain + "D"}, {"nat", "POSTROUTING", chain + "S"}, {"filter", "FORWARD", chain}}
 	var b strings.Builder
-	b.WriteString("set -eu\ncommand -v " + cmd + " >/dev/null\ncommand -v systemctl >/dev/null\n")
+	b.WriteString("set -eu\ncommand -v " + cmd + " >/dev/null\ncommand -v systemctl >/dev/null\ncommand -v flock >/dev/null\ninstall -d -m 700 /run/3x-ui-manager\nexec 9>/run/3x-ui-manager/relay.lock\nflock -w 10 9 || { echo 'relay operation busy' >&2; exit 1; }\n")
 	if !install {
 		fmt.Fprintf(&b, "systemctl disable --now %s 2>/dev/null || true\n", unit)
 		for _, h := range hooks {
@@ -261,26 +269,52 @@ func managerRelayScript(id int, ip netip.Addr, ports []int, install bool) (strin
 		fmt.Fprintf(&b, "rm -f %s /etc/systemd/system/%s\nsystemctl daemon-reload\n", path, unit)
 		return b.String(), nil
 	}
+	// Reject local socket and other managed relay collisions before changing rules.
+	if len(ports) > 0 {
+		b.WriteString("command -v ss >/dev/null || { echo 'iproute2 (ss) is required for relay port checks' >&2; exit 1; }\ncommand -v awk >/dev/null\n")
+		fmt.Fprintf(&b, "nat_rules=$(%s -w -t nat -S)\n", cmd)
+		for _, port := range ports {
+			for _, proto := range []string{"tcp", "udp"} {
+				flag := "-ltn"
+				if proto == "udp" {
+					flag = "-lun"
+				}
+				fmt.Fprintf(&b, "listeners=$(ss -H %s 'sport = :%d')\n[ -z \"$listeners\" ] || { echo 'relay port %d/%s is occupied by a local listener' >&2; exit 1; }\n", flag, port, port, proto)
+				fmt.Fprintf(&b, "if printf '%%s\\n' \"$nat_rules\" | awk -v own='%sD' -v port='%d' -v proto='%s' '$1 == \"-A\" && $2 ~ /^XMGR_[0-9]+D$/ && $2 != own { p = d = 0; for (i=3;i<NF;i++) { if ($i==\"-p\" && $(i+1)==proto) p=1; if ($i==\"--dport\" && $(i+1)==port) d=1 } if (p && d) found=1 } END { exit !found }'; then echo 'relay port %d/%s is owned by another relay' >&2; exit 1; fi\n", chain, port, proto, port, proto)
+			}
+		}
+	}
 	var rules strings.Builder
 	rules.WriteString("#!/bin/sh\nset -eu\nsysctl -w " + sysctl + " >/dev/null\n")
 	for _, h := range hooks {
 		fmt.Fprintf(&rules, "%s -w -t %s -N %s 2>/dev/null || %s -w -t %s -L %s >/dev/null\n%s -w -t %s -F %s\n", cmd, h.table, h.chain, cmd, h.table, h.chain, cmd, h.table, h.chain)
 	}
 	for _, port := range ports {
-		if port < 1 || port > 65535 {
-			return "", fmt.Errorf("invalid port")
-		}
 		for _, proto := range []string{"tcp", "udp"} {
 			fmt.Fprintf(&rules, "%s -w -t nat -A %sD -p %s -m addrtype --dst-type LOCAL --dport %d -j DNAT --to-destination %s\n", cmd, chain, proto, port, ip)
 			fmt.Fprintf(&rules, "%s -w -t nat -A %sS -p %s -d %s --dport %d -m conntrack --ctstate DNAT -j MASQUERADE\n", cmd, chain, proto, ip, port)
-			fmt.Fprintf(&rules, "%s -w -A %s -p %s -d %s --dport %d -j ACCEPT\n%s -w -A %s -p %s -s %s --sport %d -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n", cmd, chain, proto, ip, port, cmd, chain, proto, ip, port)
+			fmt.Fprintf(&rules, "%s -w -A %s -p %s -d %s --dport %d -m conntrack --ctstate DNAT --ctdir ORIGINAL --ctorigdstport %d -j ACCEPT\n%s -w -A %s -p %s -s %s --sport %d -m conntrack --ctstate DNAT --ctdir REPLY --ctorigdstport %d -j ACCEPT\n", cmd, chain, proto, ip, port, port, cmd, chain, proto, ip, port, port)
 		}
 	}
 	for _, h := range hooks {
 		fmt.Fprintf(&rules, "%s -w -t %s -C %s -j %s 2>/dev/null || %s -w -t %s -I %s 1 -j %s\n", cmd, h.table, h.hook, h.chain, cmd, h.table, h.hook, h.chain)
 	}
-	fmt.Fprintf(&b, "install -d -m 700 /etc/3x-ui-manager\ncat > %s <<'XUI_RULES'\n%sXUI_RULES\nchmod 700 %s\n", path, rules.String(), path)
-	fmt.Fprintf(&b, "cat > /etc/systemd/system/%s <<'XUI_UNIT'\n[Unit]\nDescription=3x-ui manager relay %d\nAfter=network-online.target\n[Service]\nType=oneshot\nExecStart=%s\nRemainAfterExit=yes\n[Install]\nWantedBy=multi-user.target\nXUI_UNIT\nsystemctl daemon-reload\nsystemctl enable %s\nsystemctl restart %s\n", unit, id, path, unit, unit)
+	// Stage files and keep a private snapshot of the previous service.
+	// Rollback never flushes the host firewall or restores unrelated rules.
+	b.WriteString("install -d -m 700 /etc/3x-ui-manager\numask 077\n")
+	fmt.Fprintf(&b, "script=%s\nunit=%s\nunitfile=/etc/systemd/system/%s\n", path, unit, unit)
+	fmt.Fprintf(&b, "if [ -f \"$script\" ] && ! grep -Fq 'sysctl -w %s' \"$script\"; then echo 'relay address family changed; uninstall before changing family' >&2; exit 1; fi\n", sysctl)
+	b.WriteString("backup=$(mktemp -d /etc/3x-ui-manager/.relay-backup.XXXXXX)\nold=0\nwas_enabled=0\nif [ -e \"$script\" ] || [ -e \"$unitfile\" ]; then\n  if [ ! -f \"$script\" ] || [ ! -f \"$unitfile\" ]; then echo 'incomplete relay installation; uninstall before retrying' >&2; rm -rf \"$backup\"; exit 1; fi\n  cp -p \"$script\" \"$backup/script\"\n  cp -p \"$unitfile\" \"$backup/unit\"\n  old=1\n  if systemctl is-enabled --quiet \"$unit\"; then was_enabled=1; fi\nfi\n")
+	b.WriteString("rollback() {\n  rc=$?\n  trap - 0 HUP INT TERM\n  if [ \"$rc\" -eq 0 ]; then rm -rf \"$backup\"; exit 0; fi\n  ok=1\n  echo 'relay apply failed; restoring previous configuration' >&2\n  if [ \"$old\" -eq 1 ]; then\n    cp -p \"$backup/script\" \"$script\" || ok=0\n    cp -p \"$backup/unit\" \"$unitfile\" || ok=0\n    systemctl daemon-reload || ok=0\n    if [ \"$ok\" -eq 1 ]; then systemctl restart \"$unit\" || ok=0; fi\n    if [ \"$was_enabled\" -eq 1 ]; then systemctl enable \"$unit\" || ok=0; else systemctl disable \"$unit\" || ok=0; fi\n  else\n    systemctl disable --now \"$unit\" 2>/dev/null || :\n")
+	for _, h := range hooks {
+		fmt.Fprintf(&b, "    while %s -w -t %s -C %s -j %s 2>/dev/null; do %s -w -t %s -D %s -j %s || { ok=0; break; }; done\n", cmd, h.table, h.hook, h.chain, cmd, h.table, h.hook, h.chain)
+		fmt.Fprintf(&b, "    if %s -w -t %s -L %s >/dev/null 2>&1; then %s -w -t %s -F %s && %s -w -t %s -X %s || ok=0; fi\n", cmd, h.table, h.chain, cmd, h.table, h.chain, cmd, h.table, h.chain)
+	}
+	b.WriteString("    rm -f \"$script\" \"$unitfile\" || ok=0\n    systemctl daemon-reload || ok=0\n  fi\n  if [ \"$ok\" -eq 1 ]; then rm -rf \"$backup\"; echo 'relay rollback completed' >&2; else echo \"relay rollback incomplete; backup: $backup\" >&2; fi\n  exit \"$rc\"\n}\ntrap rollback 0\ntrap 'exit 129' HUP\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\n")
+	fmt.Fprintf(&b, "cat > \"$backup/new-script\" <<'XUI_RULES'\n%sXUI_RULES\nchmod 700 \"$backup/new-script\"\n", rules.String())
+	fmt.Fprintf(&b, "cat > \"$backup/new-unit\" <<'XUI_UNIT'\n[Unit]\nDescription=3x-ui manager relay %d\nAfter=network-online.target\n[Service]\nType=oneshot\nExecStart=%s\nRemainAfterExit=yes\n[Install]\nWantedBy=multi-user.target\nXUI_UNIT\n", id, path)
+	b.WriteString("sh -n \"$backup/new-script\"\ninstall -m 700 \"$backup/new-script\" \"$script\"\ninstall -m 644 \"$backup/new-unit\" \"$unitfile\"\nsystemctl daemon-reload\n")
+	fmt.Fprintf(&b, "if ! systemctl restart %s; then journalctl -u %s -n 12 --no-pager -o cat >&2 || :; exit 1; fi\nsystemctl enable %s\n", unit, unit, unit)
 	return b.String(), nil
 }
 
@@ -336,9 +370,29 @@ func managerSSH(parent context.Context, r model.ManagerRelay, script string) err
 	defer session.Close()
 	session.Stdin = strings.NewReader(script)
 	session.Stdout = io.Discard
-	session.Stderr = io.Discard
+	var diagnostic managerRelayDiagnostic
+	session.Stderr = &diagnostic
 	if err := session.Run("sh -s"); err != nil {
+		if detail := strings.TrimSpace(diagnostic.String()); detail != "" {
+			return fmt.Errorf("relay command failed: %w: %s", err, detail)
+		}
 		return fmt.Errorf("relay command failed: %w", err)
 	}
 	return nil
+}
+
+// managerRelayDiagnostic bounds remote stderr so a noisy host cannot grow memory.
+type managerRelayDiagnostic struct {
+	strings.Builder
+}
+
+func (d *managerRelayDiagnostic) Write(p []byte) (int, error) {
+	const limit = 4096
+	if remaining := limit - d.Len(); remaining > 0 {
+		if remaining > len(p) {
+			remaining = len(p)
+		}
+		_, _ = d.Builder.Write(p[:remaining])
+	}
+	return len(p), nil
 }
