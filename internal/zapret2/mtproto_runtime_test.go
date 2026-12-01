@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 	"strings"
 	"testing"
@@ -62,4 +63,35 @@ func TestMTProtoKernelRules(t *testing.T) {
 	apply(mtprotoFirewallBatch(true,nil))
 	if strings.Contains(run("list","tables"),mtprotoTable){t.Fatal("owned table remains")}
 	if run("-s","list","table","inet","mtproto_admin_test")!=before{t.Fatal("administrator table changed")}
+}
+
+// Exercise the same staging helpers used for the real worker and upstream smoke test.
+func TestMTProtoStagePermissions(t *testing.T) {
+	stage, err := newMTProtoStage(t.TempDir())
+	if err != nil { t.Fatal(err) }
+	path := filepath.Join(stage, "34271.lua")
+	if err := writeMTProtoLua(path, "-- generated profile"); err != nil { t.Fatal(err) }
+	for _, tc := range []struct{ path string; mode os.FileMode }{{stage, 0o711}, {path, 0o644}} {
+		info, err := os.Stat(tc.path)
+		if err != nil { t.Fatal(err) }
+		if info.Mode().Perm() != tc.mode { t.Fatalf("%s: mode %o, want %o", tc.path, info.Mode().Perm(), tc.mode) }
+	}
+}
+
+func TestMTProtoConntrackAccounting(t *testing.T) {
+	for _, initial := range []string{"0\n", "1\n", "invalid\n"} {
+		path := filepath.Join(t.TempDir(), "nf_conntrack_acct")
+		if err := os.WriteFile(path, []byte(initial), 0o600); err != nil { t.Fatal(err) }
+		err := ensureMTProtoConntrackAccounting(path)
+		if initial == "invalid\n" {
+			if err == nil { t.Fatal("unexpected value accepted") }
+			continue
+		}
+		if err != nil { t.Fatal(err) }
+		raw, err := os.ReadFile(path)
+		if err != nil || string(raw) != "1\n" { t.Fatalf("accounting not enabled: %q, %v", raw, err) }
+	}
+	if err := ensureMTProtoConntrackAccounting(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("missing sysctl accepted")
+	}
 }

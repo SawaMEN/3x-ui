@@ -59,12 +59,20 @@ func TestOfficialNfqws2MTProtoCandidates(t *testing.T) {
 	}
 	for _, profile := range []string{MTProtoProfileV2, MTProtoProfileV3} {
 		t.Run(profile, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "profile.lua")
+			stage, err := newMTProtoStage(Directory())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(stage) })
+			path, err := filepath.Abs(filepath.Join(stage, "profile.lua"))
+			if err != nil {
+				t.Fatal(err)
+			}
 			c, err := PrepareMTProtoProfile(MTProtoProfile{Profile: profile, Ports: []int{8443}}, MTProtoQueueStart, path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(path, []byte(c.Lua), 0o600); err != nil {
+			if err := writeMTProtoLua(path, c.Lua); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

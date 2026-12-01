@@ -43,6 +43,7 @@ type TelemtMekoConfig struct {
 	Mark            string                  `json:"mark"`
 	DesiredProfiles map[int]string          `json:"desiredProfiles,omitempty"`
 	ActiveProfiles  map[int]string          `json:"activeProfiles,omitempty"`
+	PortBackends    map[int]string          `json:"portBackends,omitempty"`
 	Provision       zapret2.ProvisionStatus `json:"provision"`
 }
 
@@ -223,12 +224,13 @@ func (TelemtService) GetMekoConfig() TelemtMekoConfig {
 		cfg.StatusError = err.Error()
 	}
 	mergeMekoProfileStatus(&cfg)
-	mekoApplyError.RLock()
-	if cfg.StatusError == "" {
-		cfg.StatusError = mekoApplyError.message
-	}
-	mekoApplyError.RUnlock()
+	// A fresh, fully verified snapshot supersedes historical apply errors.
 	cfg.Healthy = cfg.StatusError == "" && (cfg.Enabled && cfg.Applied && sameMekoPorts(cfg.Ports, cfg.AppliedPorts) && sameMekoPorts(cfg.Ports, cfg.VerifiedPorts) || !cfg.Enabled && !cfg.Applied && len(cfg.AppliedPorts) == 0)
+	if !cfg.Healthy && cfg.StatusError == "" {
+		mekoApplyError.RLock()
+		cfg.StatusError = mekoApplyError.message
+		mekoApplyError.RUnlock()
+	}
 	if cfg.Ports == nil {
 		cfg.Ports = []int{}
 	}
@@ -252,9 +254,11 @@ func mergeMekoProfileStatus(cfg *TelemtMekoConfig) {
 	cfg.DesiredProfiles = desired
 	cfg.Provision = zapret2.MTProtoProvisionStatus()
 	cfg.ActiveProfiles = make(map[int]string)
+	cfg.PortBackends = make(map[int]string)
 	verified := make(map[int]bool)
 	for _, p := range cfg.AppliedPorts {
 		cfg.ActiveProfiles[p] = "meko-v3"
+		cfg.PortBackends[p] = cfg.Backend
 	}
 	for _, p := range cfg.VerifiedPorts {
 		verified[p] = desired[p] == "meko-v3" || desired[p] == "auto"
@@ -262,9 +266,16 @@ func mergeMekoProfileStatus(cfg *TelemtMekoConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	for port, profile := range zapret2.MTProtoVerifiedProfiles(ctx) {
+		// Overlapping legacy and advanced rules are not a verified profile.
+		_, overlap := cfg.ActiveProfiles[port]
 		cfg.ActiveProfiles[port] = profile
-		verified[port] = desired[port] == profile || (desired[port] == "auto" && profile == zapret2.MTProtoProfileV2)
-		cfg.Backend = "nftables"
+		cfg.PortBackends[port] = "nftables"
+		verified[port] = !overlap && (desired[port] == profile || (desired[port] == "auto" && profile == zapret2.MTProtoProfileV2))
+		if cfg.Backend == "" || cfg.Backend == "none" {
+			cfg.Backend = "nftables"
+		} else if cfg.Backend != "nftables" {
+			cfg.Backend = "mixed"
+		}
 		cfg.Applied = true
 	}
 	cfg.Ports = nil

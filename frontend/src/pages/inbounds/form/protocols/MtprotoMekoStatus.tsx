@@ -16,6 +16,7 @@ type MekoStatus = {
   verifiedPorts: number[];
   desiredProfiles?: Record<number, string>;
   activeProfiles?: Record<number, string>;
+  portBackends?: Record<number, string>;
   provision?: { state: string; error?: string; retryAt?: string };
 };
 
@@ -62,7 +63,7 @@ export default function MtprotoMekoStatus() {
         return;
       }
       setStatus(response.obj);
-      setError(response.obj.statusError || '');
+      setError('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -82,16 +83,19 @@ export default function MtprotoMekoStatus() {
   const active =
     !!port &&
     status?.appliedPorts?.includes(port) &&
-    status?.verifiedPorts?.includes(port) &&
-    status?.applied;
-  const message = error || status?.statusError;
+    status?.verifiedPorts?.includes(port);
+  const message = error || (!active ? status?.statusError : undefined);
+  const backend = port ? status?.portBackends?.[port] || status?.backend : status?.backend;
   const actualProfile = port ? status?.activeProfiles?.[port] : undefined;
   const provision = status?.provision;
   let type: 'success' | 'warning' | 'error' | 'info' = 'info';
   let description = russian
     ? 'После сохранения прокси проверьте применение правил к выбранному TCP-порту.'
     : 'Save the inbound, then verify the firewall rules for this TCP port.';
-  if (wanted && port && status?.desiredProfiles?.[port] && status.desiredProfiles[port] !== selectedProfile) {
+  if (error) {
+    type = 'error';
+    description = error;
+  } else if (wanted && port && status?.desiredProfiles?.[port] && status.desiredProfiles[port] !== selectedProfile) {
     type = 'info';
     description = russian ? 'Сохраните новый профиль для применения.' : 'Save the new profile to apply it.';
   } else if (wanted && selectedProfile !== 'meko-v3' && provision?.state === 'installing') {
@@ -115,18 +119,18 @@ export default function MtprotoMekoStatus() {
     description = russian
       ? `Активен прежний профиль: ${actualProfile}. Новый профиль не подтверждён.`
       : `Previous profile active: ${actualProfile}. The new profile is not confirmed.`;
-  } else if (wanted && active && status?.healthy) {
+  } else if (wanted && active && !error) {
     // The iptables fallback handles IPv4 only. It must not look like full
     // dual-stack protection when the host also exposes the MTProto port on IPv6.
-    type = status.backend === 'iptables' ? 'warning' : 'success';
+    type = backend === 'iptables' ? 'warning' : 'success';
     description =
-      status.backend === 'iptables'
+      backend === 'iptables'
         ? russian
           ? `MEKO применён к TCP-порту ${port} только для IPv4 (iptables). Для IPv6 нужен nftables.`
           : `MEKO applies to TCP port ${port} on IPv4 only (iptables). Install nftables for IPv6.`
         : russian
-          ? `Профиль ${actualProfile || selectedProfile} применён к TCP-порту ${port}. Firewall: ${status.backend || 'неизвестно'}.`
-          : `Profile ${actualProfile || selectedProfile} applied to TCP port ${port}. Firewall: ${status.backend || 'unknown'}.`;
+          ? `Профиль ${actualProfile || selectedProfile} применён к TCP-порту ${port}. Firewall: ${backend || 'неизвестно'}.`
+          : `Profile ${actualProfile || selectedProfile} applied to TCP port ${port}. Firewall: ${backend || 'unknown'}.`;
   } else if (wanted) {
     type = 'warning';
     const incomplete =

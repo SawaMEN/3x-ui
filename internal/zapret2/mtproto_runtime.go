@@ -123,6 +123,68 @@ func stopMTProtoWorkers(workers []mtprotoWorker){
 	for _,w:=range workers{stopInstance(w.instance)}
 }
 
+// The generated Lua contains only profile logic and numeric settings, no secrets.
+// nfqws2 drops root privileges even during --dry-run. Keep the staging
+// directory root-owned and non-writable to workers, but allow traversal.
+func newMTProtoStage(root string) (string, error) {
+	stage, err := os.MkdirTemp(root, ".mtproto-stage-")
+	if err != nil {
+		return "", err
+	}
+	if err := os.Chmod(stage, 0o711); err != nil {
+		_ = os.RemoveAll(stage)
+		return "", fmt.Errorf("allow unprivileged Lua traversal: %w", err)
+	}
+	return stage, nil
+}
+
+func writeMTProtoLua(path, lua string) error {
+	if err := os.WriteFile(path, []byte(lua), 0o600); err != nil {
+		return err
+	}
+	// Explicit chmod also works with a restrictive panel umask.
+	return os.Chmod(path, 0o644)
+}
+
+const conntrackAccountingPath = "/proc/sys/net/netfilter/nf_conntrack_acct"
+
+// EnsureMTProtoConntrackAccounting is only called for explicitly requested
+// Zapret2 V3. It enables the kernel's packet counters in the current network
+// namespace, without modifying persistent sysctl files or flushing connections.
+func EnsureMTProtoConntrackAccounting() error {
+	return ensureMTProtoConntrackAccounting(conntrackAccountingPath)
+}
+
+func ensureMTProtoConntrackAccounting(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("Zapret2 v3: read nf_conntrack_acct: %w", err)
+	}
+	switch strings.TrimSpace(string(raw)) {
+	case "1":
+		return nil
+	case "0":
+		f, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			return fmt.Errorf("Zapret2 v3: enable nf_conntrack_acct: %w", err)
+		}
+		_, writeErr := f.WriteString("1\n")
+		if err := errors.Join(writeErr, f.Close()); err != nil {
+			return fmt.Errorf("Zapret2 v3: enable nf_conntrack_acct: %w", err)
+		}
+	default:
+		return fmt.Errorf("Zapret2 v3: unexpected nf_conntrack_acct value %q", strings.TrimSpace(string(raw)))
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("Zapret2 v3: verify nf_conntrack_acct: %w", err)
+	}
+	if strings.TrimSpace(string(raw)) != "1" {
+		return errors.New("Zapret2 v3: kernel did not enable nf_conntrack_acct")
+	}
+	return nil
+}
+
 func startMTProtoWorker(ctx context.Context,c MTProtoCandidate,port,queue int)(mtprotoWorker,error){
 	var empty mtprotoWorker
 	root,err:=filepath.Abs(Directory())
@@ -220,14 +282,14 @@ func ReconcileMTProtoProfiles(ctx context.Context, helper string, plans []MTProt
 		mtprotoState.plans=nil
 		mtprotoState.stage=""
 	}()
-	if reflect.DeepEqual(plans,mtprotoState.plans) && len(plans)>0 && exists && mtprotoWorkersHealthy(ctx,mtprotoState.workers){return nil}
 	if len(plans)>0 && !Installed(){return errors.New("install Zapret2 using the existing component manager first")}
 	for _,p:=range plans {
 		if p.Profile==MTProtoProfileV3{
-			raw,err:=os.ReadFile("/proc/sys/net/netfilter/nf_conntrack_acct")
-			if err!=nil || strings.TrimSpace(string(raw))!="1"{return errors.New("MTProto Zapret2 v3 requires conntrack packet accounting (nf_conntrack_acct=1)")}
+			if err := EnsureMTProtoConntrackAccounting(); err != nil { return err }
+			break
 		}
 	}
+	if reflect.DeepEqual(plans,mtprotoState.plans) && len(plans)>0 && exists && mtprotoWorkersHealthy(ctx,mtprotoState.workers){return nil}
 	var fresh []mtprotoWorker
 	stage:=""
 	committed:=false
@@ -236,14 +298,14 @@ func ReconcileMTProtoProfiles(ctx context.Context, helper string, plans []MTProt
 	if len(plans)>0{
 		root,absErr:=filepath.Abs(Directory())
 		if absErr!=nil{return absErr}
-		stage,err=os.MkdirTemp(root,".mtproto-stage-")
+		stage,err=newMTProtoStage(root)
 		if err!=nil{return err}
 		for i,p:=range plans{
 			port,queue:=p.Ports[0],MTProtoQueueStart+bank*32+i
 			lua:=filepath.Join(stage,fmt.Sprintf("%d.lua",port))
 			c,err:=PrepareMTProtoProfile(p,queue,lua)
 			if err!=nil{return err}
-			if err=os.WriteFile(lua,[]byte(c.Lua),0o600);err!=nil{return err}
+			if err=writeMTProtoLua(lua,c.Lua);err!=nil{return err}
 			w,err:=startMTProtoWorker(ctx,c,port,queue)
 			if err!=nil{return err}
 			fresh=append(fresh,w)

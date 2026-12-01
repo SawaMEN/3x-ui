@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -125,6 +126,15 @@ var profileRetry struct {
 	err  error
 }
 
+func availableMekoPorts(plans []zapret2.MTProtoProfile) []int {
+	ports := make([]int, 0, len(plans))
+	for _, p := range plans {
+		ports = append(ports, p.Ports[0])
+	}
+	sort.Ints(ports)
+	return ports
+}
+
 func ReconcileMekoProfiles(ctx context.Context) error {
 	profileRetry.Lock()
 	defer profileRetry.Unlock()
@@ -170,9 +180,8 @@ func ReconcileMekoProfiles(ctx context.Context) error {
 			continue
 		}
 		if profile == zapret2.MTProtoProfileV3 {
-			raw, readErr := os.ReadFile("/proc/sys/net/netfilter/nf_conntrack_acct")
-			if readErr != nil || strings.TrimSpace(string(raw)) != "1" {
-				unavailable = append(unavailable, fmt.Errorf("MTProto port %d: Zapret2 v3 requires nf_conntrack_acct=1", port))
+			if accountingErr := zapret2.EnsureMTProtoConntrackAccounting(); accountingErr != nil {
+				unavailable = append(unavailable, fmt.Errorf("MTProto port %d: %w", port, accountingErr))
 				continue
 			}
 		}
@@ -182,8 +191,8 @@ func ReconcileMekoProfiles(ctx context.Context) error {
 	keyData, _ := json.Marshal(struct {
 		Desired     map[int]string
 		Ready       bool
-		Unavailable int
-	}{desired, ready, len(unavailable)})
+		Available []int
+	}{desired, ready, availableMekoPorts(plans)})
 	key := string(keyData)
 	if profileRetry.key == key && profileRetry.err != nil && time.Now().Before(profileRetry.next) {
 		return errors.Join(profileRetry.err, errors.Join(unavailable...))

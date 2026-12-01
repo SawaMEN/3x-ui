@@ -477,7 +477,7 @@ limiter_matches_policy() {
 status() {
     local installed=false backend=none rules="" mark_rules="" port
     local -a applied_ports=() verified_ports=()
-    local verified_all=true i
+    local verified_all=true shared_verified=true i
     local -A desired_rates=() desired_bursts=() desired_ios_rates=() desired_ios_bursts=()
     normalize_limits || return 2
     load_port_policies
@@ -500,14 +500,14 @@ status() {
         ' | sort -n)
         # A detached regular chain can contain all expected rules while
         # protecting no traffic. Require our base-chain hook and priority.
-        grep -Eq 'type filter hook input priority (-10|filter - 10); policy accept;' <<< "$rules" || verified_all=false
+        grep -Eq 'type filter hook input priority (-10|filter - 10); policy accept;' <<< "$rules" || shared_verified=false
         # All iOS signature offsets and RETURN must occur on the same rule.
         # nft may normalize masks and flag order when listing rules.
         if ! grep -F 'tcp dport @ports' <<< "$rules" |
              grep -E '@th,96,32 & 0x0*fffff == 0x0*2ffff|@th,108,20 0x0*2ffff' | grep -F '@th,160,16' |
              grep -F '@th,192,16' | grep -F '@th,224,24' | grep -F '@th,320,32' |
              grep -Eq 'counter( packets [0-9]+ bytes [0-9]+)? return'; then
-            verified_all=false
+            shared_verified=false
         fi
         for port in "${applied_ports[@]}"; do
             # Verify the actual IPv4 AND IPv6 reject rules for this port.
@@ -529,7 +529,7 @@ status() {
                 verified_all=false
             fi
         done
-        if [[ "$verified_all" == true && ${#applied_ports[@]} -gt 0 ]]; then
+        if [[ "$shared_verified" == true && "$verified_all" == true && ${#applied_ports[@]} -gt 0 ]]; then
             installed=true
         fi
     elif type -P iptables >/dev/null 2>&1 &&
@@ -537,7 +537,7 @@ status() {
         backend=iptables
         if ! jump_is_first_unique filter INPUT "$FILTER_CHAIN" ||
            ! jump_is_first_unique mangle PREROUTING "$MARK_CHAIN"; then
-            verified_all=false
+            shared_verified=false
         fi
         rules="$(iptables -t filter -S "$FILTER_CHAIN" 2>/dev/null || true)"
         mark_rules="$(iptables -t mangle -S "$MARK_CHAIN" 2>/dev/null || true)"
@@ -561,11 +561,14 @@ status() {
                 verified_all=false
             fi
         done
-        if [[ "$verified_all" == true && ${#applied_ports[@]} -gt 0 ]]; then
+        if [[ "$shared_verified" == true && "$verified_all" == true && ${#applied_ports[@]} -gt 0 ]]; then
             installed=true
         fi
     fi
 
+    if [[ "$shared_verified" != true ]]; then
+        verified_ports=()
+    fi
     if [[ ! -v TELEMT_PORTS ]]; then
         if (( ${#ports[@]} > 0 )); then ENABLED=1; else ENABLED=0; fi
     fi

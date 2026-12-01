@@ -249,6 +249,12 @@ func installOfficial(ctx context.Context, missingOnly bool) (Status, error) {
 			return Status{}, err
 		}
 	}
+	// nfqws2 validates Lua after dropping privileges. The download stays
+	// private (0600); only traversal of the root-owned staging directory
+	// is needed to read the extracted, non-secret upstream Lua libraries.
+	if err := os.Chmod(stage, 0o711); err != nil {
+		return Status{}, fmt.Errorf("allow staged Zapret2 validation: %w", err)
+	}
 	// Validate the installed binary and Lua library before replacing the old distribution.
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
