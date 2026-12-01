@@ -136,6 +136,16 @@ func availableMekoPorts(plans []zapret2.MTProtoProfile) []int {
 }
 
 func ReconcileMekoProfiles(ctx context.Context) error {
+	return reconcileMekoProfiles(ctx, false)
+}
+
+// ReconcileMekoProfilesNow bypasses the periodic failure cooldown for an
+// explicit user retry, while retaining the same reconciliation lock.
+func ReconcileMekoProfilesNow(ctx context.Context) error {
+	return reconcileMekoProfiles(ctx, true)
+}
+
+func reconcileMekoProfiles(ctx context.Context, force bool) error {
 	profileRetry.Lock()
 	defer profileRetry.Unlock()
 	desired, err := DesiredMekoProfiles()
@@ -194,7 +204,7 @@ func ReconcileMekoProfiles(ctx context.Context) error {
 		Available []int
 	}{desired, ready, availableMekoPorts(plans)})
 	key := string(keyData)
-	if profileRetry.key == key && profileRetry.err != nil && time.Now().Before(profileRetry.next) {
+	if !force && profileRetry.key == key && profileRetry.err != nil && time.Now().Before(profileRetry.next) {
 		return errors.Join(profileRetry.err, errors.Join(unavailable...))
 	}
 	err = zapret2.ReconcileMTProtoProfiles(ctx, mekoHelperPath, plans)

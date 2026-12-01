@@ -343,7 +343,7 @@ func (a *TelemtController) saveMekoConfig(c *gin.Context) {
 // Force an immediate apply and verify actual firewall state after a user
 // changes MEKO settings, without waiting for the periodic MTProto poll.
 func (a *TelemtController) reconcileMeko(c *gin.Context) {
-	if err := a.service.RefreshMekoFix(); err != nil {
+	if err := a.service.RetryMekoFix(); err != nil {
 		jsonMsg(c, "MEKO firewall rules could not be applied", err)
 		return
 	}

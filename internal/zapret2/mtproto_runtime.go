@@ -52,11 +52,35 @@ func MTProtoVerifiedProfiles(ctx context.Context) map[int]string {
 	mtprotoState.Lock()
 	defer mtprotoState.Unlock()
 	result := make(map[int]string)
-	if len(mtprotoState.workers) == 0 || !mtprotoWorkersHealthy(ctx, mtprotoState.workers) {
+	if len(mtprotoState.workers) == 0 {
 		return result
 	}
-	for _, w := range mtprotoState.workers {
-		result[w.port] = w.profile
+	out, err := exec.CommandContext(ctx, "nft", "-n", "list", "table", "inet", mtprotoTable).CombinedOutput()
+	if err != nil {
+		return result
+	}
+	return verifiedMTProtoWorkers(string(out), mtprotoState.workers)
+}
+
+func verifiedMTProtoWorkers(rules string, workers []mtprotoWorker) map[int]string {
+	result := make(map[int]string)
+	// Verify the entire firewall layout first, then evaluate each process
+	// independently. A dead worker must not hide another healthy port.
+	if !verifyMTProtoRules(rules, workers) {
+		return result
+	}
+	for _, w := range workers {
+		select {
+		case <-w.done:
+		default:
+			if w.profile == MTProtoProfileV3 {
+				raw, err := os.ReadFile(conntrackAccountingPath)
+				if err != nil || strings.TrimSpace(string(raw)) != "1" {
+					continue
+				}
+			}
+			result[w.port] = w.profile
+		}
 	}
 	return result
 }

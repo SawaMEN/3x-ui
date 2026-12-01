@@ -95,3 +95,17 @@ func TestMTProtoConntrackAccounting(t *testing.T) {
 		t.Fatal("missing sysctl accepted")
 	}
 }
+
+func TestMTProtoVerifiedWorkersAreIndependent(t *testing.T) {
+	dead := make(chan struct{})
+	close(dead)
+	workers := []mtprotoWorker{
+		{instance: &instance{done: dead}, port: 443, queue: 2500, profile: MTProtoProfileV2},
+		{instance: &instance{done: make(chan struct{})}, port: 8443, queue: 2501, profile: MTProtoProfileV2},
+	}
+	rules := "hook input\ntcp dport 443 counter queue num 2500 bypass\ntcp dport 8443 counter queue num 2501 bypass\nhook output\ntcp sport 443 counter queue num 2500 bypass\ntcp sport 8443 counter queue num 2501 bypass\n"
+	got := verifiedMTProtoWorkers(rules, workers)
+	if len(got) != 1 || got[8443] != MTProtoProfileV2 {
+		t.Fatalf("unexpected verified ports: %v", got)
+	}
+}

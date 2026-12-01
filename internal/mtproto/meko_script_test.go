@@ -267,8 +267,8 @@ esac
 		if err != nil {
 			t.Fatalf("damaged firewall status: %v: %s", err, out)
 		}
-		if !strings.Contains(string(out), "installed=false") {
-			t.Fatalf("%s incorrectly reported healthy firewall: %s", damage, out)
+		if !strings.Contains(string(out), "installed=false") || !strings.Contains(string(out), "verified_ports=\n") {
+			t.Fatalf("%s incorrectly reported verified firewall ports: %s", damage, out)
 		}
 	}
 

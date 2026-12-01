@@ -464,7 +464,17 @@ func desiredMekoPolicyFingerprint(cfg TelemtMekoConfig) string {
 // currently generated from MTProto inbounds. It is intentionally a no-op when
 // the configured and applied port sets already match, so the hashlimit buckets
 // are not reset by every MTProto traffic polling cycle.
-func (TelemtService) RefreshMekoFix() (applyErr error) {
+func (TelemtService) RefreshMekoFix() error {
+	return refreshMekoFix(false)
+}
+
+func (TelemtService) RetryMekoFix() error {
+	return refreshMekoFix(true)
+}
+
+func refreshMekoFix(force bool) (applyErr error) {
+	mekoApplyState.Lock()
+	defer mekoApplyState.Unlock()
 	defer func() {
 		mekoApplyError.Lock()
 		if applyErr != nil {
@@ -474,11 +484,13 @@ func (TelemtService) RefreshMekoFix() (applyErr error) {
 		}
 		mekoApplyError.Unlock()
 	}()
-	mekoApplyState.Lock()
-	defer mekoApplyState.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	if err := mtproto.ReconcileMekoProfiles(ctx); err != nil {
+	reconcile := mtproto.ReconcileMekoProfiles
+	if force {
+		reconcile = mtproto.ReconcileMekoProfilesNow
+	}
+	if err := reconcile(ctx); err != nil {
 		// If initial activation failed, keep the old V3 fallback reconciled.
 		cfg := TelemtService{}.GetMekoConfig()
 		_, fallbackErr := runTelemtMekoScript("reconcile", cfg)
@@ -508,7 +520,7 @@ func (TelemtService) RefreshMekoFix() (applyErr error) {
 	if !cfg.Applied && len(cfg.Ports) == 0 {
 		return nil
 	}
-	if cfg.Healthy && sameMekoPorts(cfg.Ports, cfg.VerifiedPorts) &&
+	if !force && cfg.Healthy && sameMekoPorts(cfg.Ports, cfg.VerifiedPorts) &&
 		mekoApplyState.fingerprint == fingerprint {
 		return nil
 	}

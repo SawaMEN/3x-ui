@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Space } from 'antd';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
@@ -30,8 +30,11 @@ export default function MtprotoMekoStatus() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
+  const requestInFlight = useRef(false);
 
   const refresh = useCallback(async () => {
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
     setLoading(true);
     try {
       const response = (await HttpUtil.get('/panel/api/telemt/meko/config', undefined, {
@@ -46,11 +49,14 @@ export default function MtprotoMekoStatus() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      requestInFlight.current = false;
       setLoading(false);
     }
   }, []);
 
   const applyNow = useCallback(async () => {
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
     setApplying(true);
     try {
       const response = (await HttpUtil.post('/panel/api/telemt/meko/reconcile', {})) as {
@@ -67,6 +73,7 @@ export default function MtprotoMekoStatus() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      requestInFlight.current = false;
       setApplying(false);
     }
   }, []);
@@ -84,7 +91,7 @@ export default function MtprotoMekoStatus() {
     !!port &&
     status?.appliedPorts?.includes(port) &&
     status?.verifiedPorts?.includes(port);
-  const message = error || (!active ? status?.statusError : undefined);
+  const message = !active ? status?.statusError : undefined;
   const backend = port ? status?.portBackends?.[port] || status?.backend : status?.backend;
   const actualProfile = port ? status?.activeProfiles?.[port] : undefined;
   const provision = status?.provision;
@@ -117,8 +124,8 @@ export default function MtprotoMekoStatus() {
   } else if (wanted && port && actualProfile && selectedProfile !== 'auto' && actualProfile !== selectedProfile) {
     type = 'warning';
     description = russian
-      ? `Активен прежний профиль: ${actualProfile}. Новый профиль не подтверждён.`
-      : `Previous profile active: ${actualProfile}. The new profile is not confirmed.`;
+      ? `Обнаружены правила прежнего профиля: ${actualProfile}. Новый профиль не подтверждён.`
+      : `Previous profile rules detected: ${actualProfile}. The new profile is not confirmed.`;
   } else if (wanted && active && !error) {
     // The iptables fallback handles IPv4 only. It must not look like full
     // dual-stack protection when the host also exposes the MTProto port on IPv6.
