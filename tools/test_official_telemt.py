@@ -116,19 +116,29 @@ fi
 
 class TelemtUpdaterTests(unittest.TestCase):
     def test_bad_checksum_or_binary_version_preserves_running_proxy(self):
-        for failure in ("checksum", "version"):
+        for failure in ("checksum", "version", "checksum_other_file"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as path:
                 root = Path(path)
                 served = root / "served"
                 served.mkdir()
                 asset = served / "telemt-x86_64-linux-musl.tar.gz"
                 with tarfile.open(asset, "w:gz") as tar:
-                    payload = b"#!/bin/sh\necho telemt 3.5.13\n"
+                    payload = b"#!/bin/sh\necho telemt 3.5.14\n" if failure == "checksum_other_file" else b"#!/bin/sh\necho telemt 3.5.13\n"
                     info = tarfile.TarInfo("telemt")
                     info.size = len(payload)
                     tar.addfile(info, io.BytesIO(payload))
                 digest = hashlib.sha256(asset.read_bytes()).hexdigest()
-                (served / (asset.name + ".sha256")).write_text((("0" * 64) if failure == "checksum" else digest) + "  " + asset.name + "\n")
+                checksum_name = asset.name
+                if failure == "checksum_other_file":
+                    # A valid checksum for an unrelated file must not approve
+                    # the downloaded archive, even if its version is correct.
+                    download = root / "download"
+                    download.mkdir()
+                    unrelated = download / "unrelated"
+                    unrelated.write_bytes(b"not the release archive")
+                    digest = hashlib.sha256(unrelated.read_bytes()).hexdigest()
+                    checksum_name = unrelated.name
+                (served / (asset.name + ".sha256")).write_text((("0" * 64) if failure == "checksum" else digest) + "  " + checksum_name + "\n")
                 old_binary = root / "telemt"
                 old = "#!/bin/sh\necho telemt 3.5.14+3xui.1\n"
                 old_binary.write_text(old)
@@ -154,7 +164,7 @@ class TelemtUpdaterTests(unittest.TestCase):
                     env=dict(os.environ, PATH=str(bin) + ":" + os.environ["PATH"],
                              SERVED=str(served), SERVICE_LOG=str(root / "service-log")))
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                if failure == "checksum":
+                if failure.startswith("checksum"):
                     self.assertIn("FAILED", result.stdout + result.stderr)
                 else:
                     self.assertIn("binary version mismatch", result.stderr)
