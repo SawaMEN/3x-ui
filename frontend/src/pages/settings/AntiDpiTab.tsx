@@ -6,7 +6,7 @@ import { HttpUtil } from '@/utils';
 import AntiDpiPolicyCard, { type Policy, type PolicyState } from './AntiDpiPolicyCard';
 import './AntiDpiTab.css';
 
-type Settings = { auto: boolean; intervalHours: number; tspu: boolean; gov: boolean; countries: string[]; geoAction: 'allow' | 'deny' };
+type Settings = { auto: boolean; intervalHours: number; tspu: boolean; gov: boolean; countries: string[]; geoAction: 'allow' | 'deny'; geoNew?: boolean };
 type Source = {
   id: string;
   url: string;
@@ -21,7 +21,7 @@ type Source = {
   nextAttempt?: string;
 };
 type Mode = 'off' | 'observe' | 'filter';
-type Runtime = { mode: Mode; actual: Mode | 'unknown'; backend: string; packets: number; bytes: number; error?: string; warning?: string; ipv4: boolean; ipv6: boolean; lastCheck: string; lastSuccess: string; generation?: string };
+type Runtime = { mode: Mode; actual: Mode | 'unknown'; backend: string; packets: number; bytes: number; error?: string; warning?: string; ipv4: boolean; ipv6: boolean; lastCheck: string; lastSuccess: string; generation?: string; geoActive?: boolean; geoPackets?: number; geoBytes?: number };
 type Status = { settings: Settings; sources: Source[]; refreshing: boolean; runtime: Runtime; policy: PolicyState; eligiblePorts: number[] };
 
 const api = '/panel/api/setting/anti-dpi/sources';
@@ -38,6 +38,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
   const [geoOpen, setGeoOpen] = useState(false);
   const [geoDraft, setGeoDraft] = useState('');
   const [geoAction, setGeoAction] = useState<'allow' | 'deny'>('deny');
+  const [geoNew, setGeoNew] = useState(false);
 
   useEffect(() => {
     if (!active || busy) return;
@@ -191,18 +192,20 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
               })}
             </div>
           </Card>
-          <Card size="small" title={l('GeoIP (RST only)', 'GeoIP (только RST)')} extra={
+          <Card size="small" title={l('GeoIP', 'GeoIP')} extra={
             <Button disabled={disabled} onClick={() => {
               setGeoError('');
               setGeoDraft((settings.countries ?? []).map((code) => code.toUpperCase()).join(', '));
               setGeoAction(settings.geoAction ?? 'deny');
+              setGeoNew(Boolean(settings.geoNew));
               setGeoOpen(true);
             }}>{l('Configure', 'Настроить')}</Button>
           }>
             <Space orientation="vertical" style={{ width: '100%' }}>
               <Typography.Text>{(settings.countries ?? []).map((code) => code.toUpperCase()).join(', ') || l('Disabled', 'Отключено')}</Typography.Text>
+              {settings.geoNew && <Typography.Text>{l('New TCP connections', 'Новые TCP-соединения')}: {runtime?.geoActive ? modeName(runtime.actual) : l('Inactive', 'Неактивно')} · {runtime?.geoPackets ?? 0} {l('packets', 'пакетов')}</Typography.Text>}
               <Typography.Text type="secondary">{settings.geoAction === 'allow' ? l('Countries excluded from RST matching', 'Страны исключены из RST-фильтрации') : l('Countries added to RST matching', 'Страны добавляются к RST-фильтрации')}</Typography.Text>
-              <Typography.Text type="secondary">{l('IPdeny IPv4/IPv6 data. Does not block ordinary traffic or identify a client’s physical location.', 'Данные IPdeny IPv4/IPv6. Не блокирует обычный трафик и не определяет физическое местоположение клиента.')}</Typography.Text>
+              <Typography.Text type="secondary">{l('IPdeny IPv4/IPv6 data. Country location is approximate.', 'Данные IPdeny IPv4/IPv6. Геолокация приблизительна.')}</Typography.Text>
             </Space>
           </Card>
           <Modal open={geoOpen} title={l('GeoIP settings', 'Настройки GeoIP')} onCancel={() => !busy && setGeoOpen(false)}
@@ -212,14 +215,23 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
                 setGeoError(l('Enter up to four two-letter country codes.', 'Укажите до четырёх двухбуквенных кодов стран.'));
                 return;
               }
-              const next = { ...settings, countries, geoAction, auto: countries.length > 0 || (settings.auto && (settings.tspu || settings.gov)) };
+              if (geoNew && countries.length > 0 && geoAction === 'deny' && !status.policy?.current.ports.length) {
+                setGeoError(l('Select explicit inbound ports in Scope and exceptions first.', 'Сначала выберите конкретные порты в разделе области действия и исключений.'));
+                return;
+              }
+              const next = { ...settings, countries, geoAction, geoNew: geoNew && countries.length > 0 && geoAction === 'deny', auto: countries.length > 0 || (settings.auto && (settings.tspu || settings.gov)) };
               if (await mutate('/settings', next)) setGeoOpen(false);
             }}>
             <Space orientation="vertical" style={{ width: '100%' }}>
               {geoError && <Alert type="error" title={geoError} />}
               <Input aria-label={l('Country codes', 'Коды стран')} value={geoDraft} onChange={(e) => { setGeoDraft(e.target.value); setGeoError(''); }} placeholder="RU, DE, US" disabled={busy} />
-              <Select value={geoAction} onChange={setGeoAction} style={{ width: '100%' }} disabled={busy}
+              <Select value={geoAction} onChange={(action: 'allow' | 'deny') => { setGeoAction(action); if (action === 'allow') setGeoNew(false); }} style={{ width: '100%' }} disabled={busy}
                 options={[{ value: 'deny', label: l('Include in RST matching', 'Добавить в RST-фильтрацию') }, { value: 'allow', label: l('Exclude from RST matching', 'Исключить из RST-фильтрации') }]} />
+              <div className="anti-dpi-row">
+                <Typography.Text>{l('Also restrict new TCP connections', 'Ограничивать новые TCP-соединения')}</Typography.Text>
+                <Switch checked={geoNew} disabled={busy || geoAction !== 'deny'} onChange={setGeoNew} />
+              </div>
+              {geoNew && <Alert type="warning" title={l('In filtering mode, new TCP connections from selected countries will be dropped only on explicitly selected inbounds. Existing connections are not affected by this rule.', 'В режиме фильтрации новые TCP-соединения из выбранных стран будут отклоняться только на явно выбранных портах. Это правило не разрывает существующие соединения.')} />}
               <Alert type="info" title={l('Up to 4 countries. New country lists are downloaded automatically. Until all required lists are ready, protection may be inactive.', 'До 4 стран. Новые списки загружаются автоматически. Пока обязательные списки не готовы, защита может быть неактивна.')} />
             </Space>
           </Modal>

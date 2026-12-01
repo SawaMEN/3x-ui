@@ -59,6 +59,9 @@ type antiDPILegacyState struct {
 	mode string
 	packets uint64
 	bytes uint64
+	geoPackets uint64
+	geoBytes uint64
+	geoRules []bool
 }
 
 func legacyHookRule() string {
@@ -97,7 +100,8 @@ func parseAntiDPILegacyState(raw string, family int) (antiDPILegacyState, error)
 		}
 		comment := legacyRuleComment(args)
 		parts := strings.Split(comment, ":")
-		if len(parts) != 3 || parts[0]+":" != antidpi.NFTOwner || len(parts[1]) != 64 || (parts[2] != "observe" && parts[2] != "filter") {
+		geo := len(parts) == 4 && parts[3] == "geo"
+		if (len(parts) != 3 && !geo) || parts[0]+":" != antidpi.NFTOwner || len(parts[1]) != 64 || (parts[2] != "observe" && parts[2] != "filter") {
 			return state, fmt.Errorf("foreign Anti-DPI chain rule")
 		}
 		if _, err := hex.DecodeString(parts[1]); err != nil { return state, err }
@@ -116,6 +120,10 @@ func parseAntiDPILegacyState(raw string, family int) (antiDPILegacyState, error)
 			if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != value { return state, fmt.Errorf("invalid legacy port") }
 		}
 		prefix := "-A "+antidpi.LegacyChain+" ! -i lo -p tcp -m tcp --tcp-flags RST RST -m multiport --dports "+ports+" -m set --match-set "+deny+" src"
+		if geo {
+			deny = antidpi.LegacyGeoSetName(state.hash, family)
+			prefix = "-A "+antidpi.LegacyChain+" ! -i lo -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m multiport --dports "+ports+" -m conntrack --ctstate NEW -m set --match-set "+deny+" src"
+		}
 		suffix := " -m comment --comment "+comment
 		if state.mode == "filter" { suffix += " -j DROP" }
 		if !slices.Equal(args, strings.Fields(prefix+suffix)) && !slices.Equal(args, strings.Fields(prefix+" -m set ! --match-set "+allow+" src"+suffix)) {
@@ -124,6 +132,7 @@ func parseAntiDPILegacyState(raw string, family int) (antiDPILegacyState, error)
 		if !slices.Contains(state.sets, deny) { state.sets = append(state.sets, deny) }
 		if slices.Contains(args, allow) && !slices.Contains(state.sets, allow) { state.sets = append(state.sets, allow) }
 		state.rules = append(state.rules, strings.Join(args, " "))
+		state.geoRules = append(state.geoRules, geo)
 	}
 	if state.present != (state.hookPosition != 0) || state.present != (len(state.rules) != 0) {
 		return state, fmt.Errorf("incomplete or foreign Anti-DPI chain")
@@ -144,7 +153,11 @@ func inspectAntiDPILegacyFamily(ctx context.Context, binary string, family int, 
 		if len(fields) < 2 { continue }
 		p, pe := strconv.ParseUint(fields[0], 10, 64)
 		b, be := strconv.ParseUint(fields[1], 10, 64)
-		if pe == nil && be == nil { state.packets += p; state.bytes += b; count++ }
+		if pe == nil && be == nil {
+			if count >= len(state.geoRules) { return state, fmt.Errorf("unexpected legacy counter") }
+			if state.geoRules[count] { state.geoPackets += p; state.geoBytes += b } else { state.packets += p; state.bytes += b }
+			count++
+		}
 	}
 	if count != len(state.rules) { return state, fmt.Errorf("legacy counters do not match rules") }
 	return state, nil
@@ -312,6 +325,9 @@ func getAntiDPILegacyRuntime(ctx context.Context) (AntiDPIRuntime, error) {
 		}
 		state.Packets += s.packets
 		state.Bytes += s.bytes
+		state.GeoPackets += s.geoPackets
+		state.GeoBytes += s.geoBytes
+		state.GeoActive = state.GeoActive || slices.Contains(s.geoRules, true)
 	}
 	return state, nil
 }

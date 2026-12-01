@@ -66,6 +66,9 @@ type AntiDPIRuntime struct {
 	Bytes uint64 `json:"bytes"`
 	Error string `json:"error,omitempty"`
 	Warning string `json:"warning,omitempty"`
+	GeoPackets uint64 `json:"geoPackets"`
+	GeoBytes uint64 `json:"geoBytes"`
+	GeoActive bool `json:"geoActive"`
 	IPv4 bool `json:"ipv4"`
 	IPv6 bool `json:"ipv6"`
 	LastCheck time.Time `json:"lastCheck"`
@@ -121,6 +124,7 @@ func antiDPIPlan(mode string, policy antidpi.Policy) (antidpi.NFTPlan, error) {
 	plan.Ports = antidpi.RestrictPorts(antiDPIPorts(rules), policy.Ports)
 	settings, err := readAntiDPISourceSettings()
 	if err != nil { return plan, err }
+	if settings.GeoNew && len(policy.Ports) == 0 { return plan, fmt.Errorf("GeoIP new connections require explicitly selected inbound ports") }
 	for _, source := range allAntiDPISources(settings) {
 		if !antiDPISourceEnabled(settings, source.ID) { continue }
 		cache, err := readAntiDPICache(source.ID)
@@ -130,6 +134,7 @@ func antiDPIPlan(mode string, policy antidpi.Policy) (antidpi.NFTPlan, error) {
 			plan.Allow = append(plan.Allow, cache.Entries...)
 		} else {
 			plan.Networks = append(plan.Networks, cache.Entries...)
+			if settings.GeoNew && antidpi.CountrySourceFamily(source.ID) != 0 { plan.GeoNew = append(plan.GeoNew, cache.Entries...) }
 		}
 		if len(plan.Networks) > 2*antidpi.MaxSourceEntries+antidpi.MaxPolicyEntries || len(plan.Allow) > 2*antidpi.MaxSourceEntries+antidpi.MaxPolicyEntries {
 			return plan, fmt.Errorf("combined source limit exceeded")
@@ -144,7 +149,7 @@ func parseAntiDPINFTState(raw string) (AntiDPIRuntime, error) {
 	state := AntiDPIRuntime{Backend: "nftables", Actual: "unknown", present: true}
 	var doc struct { Nftables []map[string]json.RawMessage `json:"nftables"` }
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil { return state, err }
-	count := 0
+	count, geoCount := 0, 0
 	chainSeen, tableSeen := false, false
 	sets := map[string]bool{}
 	for _, item := range doc.Nftables {
@@ -164,7 +169,7 @@ func parseAntiDPINFTState(raw string) (AntiDPIRuntime, error) {
 		if raw, ok := item["set"]; ok {
 			var set struct { Family, Table, Name, Type string }
 			if err := json.Unmarshal(raw, &set); err != nil || set.Family != "inet" || set.Table != antidpi.NFTTable || sets[set.Name] ||
-				!(((set.Name == "networks4" || set.Name == "allow4") && set.Type == "ipv4_addr") || ((set.Name == "networks6" || set.Name == "allow6") && set.Type == "ipv6_addr")) {
+				!(((set.Name == "networks4" || set.Name == "allow4" || set.Name == "geo4") && set.Type == "ipv4_addr") || ((set.Name == "networks6" || set.Name == "allow6" || set.Name == "geo6") && set.Type == "ipv6_addr")) {
 				return state, fmt.Errorf("unexpected Anti-DPI set")
 			}
 			sets[set.Name] = true
@@ -180,31 +185,42 @@ func parseAntiDPINFTState(raw string) (AntiDPIRuntime, error) {
 			var rule struct { Family, Table, Chain, Comment string; Expr []map[string]json.RawMessage }
 			if err := json.Unmarshal(raw, &rule); err != nil { return state, err }
 			parts := strings.Split(rule.Comment, ":")
-			if rule.Family != "inet" || rule.Table != antidpi.NFTTable || rule.Chain != antidpi.NFTChain || len(parts) != 3 || parts[0]+":" != antidpi.NFTOwner || len(parts[1]) != 64 || (parts[2] != "observe" && parts[2] != "filter") {
+			geo := len(parts) == 4 && parts[3] == "geo"
+			if rule.Family != "inet" || rule.Table != antidpi.NFTTable || rule.Chain != antidpi.NFTChain || (len(parts) != 3 && !geo) || parts[0]+":" != antidpi.NFTOwner || len(parts[1]) != 64 || (parts[2] != "observe" && parts[2] != "filter") {
 				return state, fmt.Errorf("unrecognized rule in Anti-DPI table")
 			}
 			if _, err := hex.DecodeString(parts[1]); err != nil { return state, err }
-			if count != 0 && (state.hash != parts[1] || state.Actual != parts[2]) { return state, fmt.Errorf("inconsistent Anti-DPI generation") }
+			if count+geoCount != 0 && (state.hash != parts[1] || state.Actual != parts[2]) { return state, fmt.Errorf("inconsistent Anti-DPI generation") }
 			hasDrop, hasCounter := false, false
 			for _, expr := range rule.Expr {
 				if _, ok := expr["drop"]; ok { hasDrop = true }
 				if v, ok := expr["counter"]; ok {
 					var c struct { Packets, Bytes uint64 }
 					if err := json.Unmarshal(v, &c); err != nil { return state, err }
-					state.Packets += c.Packets
-					state.Bytes += c.Bytes
+					if geo {
+						state.GeoPackets += c.Packets
+						state.GeoBytes += c.Bytes
+					} else {
+						state.Packets += c.Packets
+						state.Bytes += c.Bytes
+					}
 					hasCounter = true
 				}
 			}
 			if !hasCounter || hasDrop != (parts[2] == "filter") { return state, fmt.Errorf("unexpected Anti-DPI verdict or counter") }
 			state.hash, state.Actual = parts[1], parts[2]
-			count++
+			if geo { geoCount++ } else { count++ }
 		}
 	}
 	networkSets := 0
 	state.IPv4, state.IPv6 = sets["networks4"], sets["networks6"]
 	if state.IPv4 { networkSets++ }
 	if state.IPv6 { networkSets++ }
+	expectedGeo := 0
+	if sets["geo4"] { expectedGeo++ }
+	if sets["geo6"] { expectedGeo++ }
+	state.GeoActive = geoCount > 0
+	if geoCount != expectedGeo || (sets["geo4"] && !state.IPv4) || (sets["geo6"] && !state.IPv6) { return state, fmt.Errorf("unrecognized GeoIP layout") }
 	if !tableSeen || !chainSeen || count < 1 || count > 2 || count != networkSets || (sets["allow4"] && !sets["networks4"]) || (sets["allow6"] && !sets["networks6"]) { return state, fmt.Errorf("unrecognized Anti-DPI table layout") }
 	return state, nil
 }

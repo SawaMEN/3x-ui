@@ -28,6 +28,7 @@ type AntiDPISourceSettings struct {
 	Gov bool `json:"gov"`
 	Countries []string `json:"countries"`
 	GeoAction string `json:"geoAction"`
+	GeoNew bool `json:"geoNew"`
 }
 
 type antiDPICache struct {
@@ -84,6 +85,7 @@ func normalizeAntiDPISettings(settings AntiDPISourceSettings) (AntiDPISourceSett
 	if err != nil { return settings, err }
 	if settings.GeoAction == "" { settings.GeoAction = "deny" }
 	if settings.GeoAction != "deny" && settings.GeoAction != "allow" { return settings, fmt.Errorf("invalid GeoIP action") }
+	if settings.GeoNew && (settings.GeoAction != "deny" || len(settings.Countries) == 0) { return settings, fmt.Errorf("GeoIP new connections require a nonempty country deny list") }
 	if settings.IntervalHours < 1 || settings.IntervalHours > 168 {
 		return settings, fmt.Errorf("update interval must be 1..168 hours")
 	}
@@ -96,6 +98,11 @@ func normalizeAntiDPISettings(settings AntiDPISourceSettings) (AntiDPISourceSett
 func SaveAntiDPISourceSettings(settings AntiDPISourceSettings) error {
 	settings, err := normalizeAntiDPISettings(settings)
 	if err != nil { return err }
+	if settings.GeoNew {
+		policy, err := readAntiDPIPolicy()
+		if err != nil { return err }
+		if len(policy.Current.Ports) == 0 { return fmt.Errorf("select inbound ports explicitly before enabling GeoIP new connections") }
+	}
 	antiDPISettingsMu.Lock()
 	defer antiDPISettingsMu.Unlock()
 	raw, err := json.Marshal(settings)

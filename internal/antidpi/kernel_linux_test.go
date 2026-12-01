@@ -43,6 +43,7 @@ func kernelPlan() NFTPlan {
 		Mode: "observe", Ports: []int{443, 8443},
 		Networks: []string{"192.0.2.0/24", "192.0.2.0/25", "2001:db8::/32"},
 		Allow: []string{"192.0.2.1", "2001:db8::1"},
+		GeoNew: []string{"192.0.2.0/24", "2001:db8::/32"},
 	}
 }
 
@@ -61,7 +62,7 @@ func TestKernelNFTLifecycle(t *testing.T) {
 		kernelCommand(t, script, "nft", "-c", "-f", "-")
 		kernelCommand(t, script, "nft", "-f", "-")
 		out := kernelCommand(t, "", "nft", "-j", "-t", "list", "table", "inet", NFTTable)
-		if !strings.Contains(out, NFTOwner+hash+":"+mode) {
+		if !strings.Contains(out, NFTOwner+hash+":"+mode+":geo") {
 			t.Fatal("missing generation marker")
 		}
 	}

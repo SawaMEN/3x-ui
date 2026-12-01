@@ -17,6 +17,7 @@ type NFTPlan struct {
 	Ports []int
 	Networks []string
 	Allow []string
+	GeoNew []string
 }
 
 // NFTScript builds a single transaction using validated values only. It never
@@ -56,7 +57,17 @@ func NFTScript(plan NFTPlan, replace bool) (string, string, error) {
 	for _, entry := range allow {
 		if strings.ContainsRune(entry, ':') { exceptions[1] = append(exceptions[1], entry) } else { exceptions[0] = append(exceptions[0], entry) }
 	}
+	geo, err := normalizeNetworks(plan.GeoNew, 2*MaxSourceEntries+MaxPolicyEntries)
+	if err != nil { return "", "", err }
+	var geoFamilies [2][]string
+	for _, entry := range geo {
+		i := 0
+		if strings.ContainsRune(entry, ':') { i = 1 }
+		if len(families[i]) == 0 { return "", "", fmt.Errorf("GeoIP requires a validated matching family") }
+		geoFamilies[i] = append(geoFamilies[i], entry)
+	}
 	hash := SourceHash([]string{"nft-v2", plan.Mode, strings.Join(portText, ","), strings.Join(families[0], ","), strings.Join(families[1], ","), strings.Join(exceptions[0], ","), strings.Join(exceptions[1], ",")})
+	if len(geo) != 0 { hash = SourceHash([]string{"nft-geo-v1", hash, strings.Join(geo, ",")}) }
 	var out strings.Builder
 	if replace { fmt.Fprintf(&out, "delete table inet %s\n", NFTTable) }
 	fmt.Fprintf(&out, "table inet %s {\n", NFTTable)
@@ -65,6 +76,9 @@ func NFTScript(plan NFTPlan, replace bool) (string, string, error) {
 		family := "ipv4"
 		if i == 1 { family = "ipv6" }
 		fmt.Fprintf(&out, " set networks%d { type %s_addr; flags interval; auto-merge; elements = { %s }; }\n", 4+2*i, family, strings.Join(entries, ", "))
+		if len(geoFamilies[i]) != 0 {
+			fmt.Fprintf(&out, " set geo%d { type %s_addr; flags interval; auto-merge; elements = { %s }; }\n", 4+2*i, family, strings.Join(geoFamilies[i], ", "))
+		}
 		if len(exceptions[i]) != 0 {
 			fmt.Fprintf(&out, " set allow%d { type %s_addr; flags interval; auto-merge; elements = { %s }; }\n", 4+2*i, family, strings.Join(exceptions[i], ", "))
 		}
@@ -80,6 +94,9 @@ func NFTScript(plan NFTPlan, replace bool) (string, string, error) {
 		exception := ""
 		if len(exceptions[i]) != 0 { exception = fmt.Sprintf(" %s saddr != @allow%d", family, 4+2*i) }
 		fmt.Fprintf(&out, "  iifname != \"lo\" %s saddr @%s%s tcp dport { %s } tcp flags & rst == rst counter%s comment \"%s%s:%s\"\n", family, set, exception, strings.Join(portText, ", "), verdict, NFTOwner, hash, plan.Mode)
+		if len(geoFamilies[i]) != 0 {
+			fmt.Fprintf(&out, "  iifname != \"lo\" %s saddr @geo%d%s tcp dport { %s } ct state new tcp flags & (syn | ack | fin | rst) == syn counter%s comment \"%s%s:%s:geo\"\n", family, 4+2*i, exception, strings.Join(portText, ", "), verdict, NFTOwner, hash, plan.Mode)
+		}
 	}
 	out.WriteString(" }\n}\n")
 	return out.String(), hash, nil
