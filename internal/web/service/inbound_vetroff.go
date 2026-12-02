@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -122,6 +123,12 @@ func resolveVetroffTLS(ib *model.Inbound, settings *externalvpn.Settings) error 
 		}
 		settings.Hostname, settings.Certificate, settings.PrivateKey = name, candidate.CertFile, candidate.KeyFile
 		return nil
+	}
+	if host != "" {
+		if managed, err := ResolveLocalTLSCertificate(context.Background(), host, false); err == nil {
+			settings.Hostname, settings.Certificate, settings.PrivateKey = managed.Domain, managed.CertFile, managed.KeyFile
+			return nil
+		}
 	}
 	return fmt.Errorf("VetroffProxy: no valid matching panel/domain TLS certificate; configure HTTPS or select custom certificate paths")
 }

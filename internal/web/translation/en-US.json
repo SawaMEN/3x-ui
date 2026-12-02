@@ -932,6 +932,33 @@
         "pingtunnelCongestion": "Congestion control",
         "pingtunnelNoCongestion": "Disabled",
         "vetroffOptions": {
+          "absoluteTLSPath": "Enter an absolute path on the server.",
+          "tlsSource": "TLS certificate",
+          "managedTLS": "Choose automatically",
+          "manualTLS": "Use certificate files",
+          "tlsName": "TLS domain (SNI)",
+          "certificate": "Certificate file (PEM)",
+          "privateKey": "Private key file (PEM)",
+          "cluster": "Multi-server and Bond",
+          "link": "Connection link",
+          "linkHint": "Paste a vetroff:// link. The panel configures the local SOCKS5 bridge automatically.",
+          "advanced": "Advanced settings",
+          "udpMode": {
+            "off": "Off",
+            "on": "UDP",
+            "stream": "UDP streaming"
+          },
+          "http3TransportHint": "Open the UDP port for HTTP/3.",
+          "transportNames": {
+            "h2-connect": "HTTP/2 CONNECT (recommended)",
+            "h2-post": "HTTP/2 POST",
+            "h3-connect": "HTTP/3 CONNECT",
+            "h3-post": "HTTP/3 POST",
+            "wss": "WebSocket (TLS)",
+            "xhttp-stream-one": "XHTTP Stream One",
+            "xhttp-stream-up": "XHTTP Stream Up",
+            "xhttp-packet-up": "XHTTP Packet Up"
+          },
           "adaptivePadding": "Adaptive padding",
           "adaptiveFragmentation": "Adaptive record fragmentation",
           "trafficShaping": "Limit adaptive padding overhead",
@@ -991,7 +1018,7 @@
           "nativeQuota": "Native quotas are enforced by VetroffProxy and survive restart. They are separate from panel traffic counters. Entries below override the default policy for the named inbound client.",
           "addPolicy": "Override one user policy"
         },
-        "vetroffHint": "VetroffProxy binary release. Automatic mode reuses a valid matching panel/domain TLS certificate and generates transport, user and profile settings. Raw/base64 subscriptions carry vetroff:// profiles. Client apps must support this protocol; stock Clash/sing-box formats cannot represent it. Panel traffic counters and limits remain unsupported.",
+        "vetroffHint": "Choose a transport and add clients. Automatic TLS uses a matching certificate from the panel or a configured domain.",
         "trusttunnelHint": "TCP and UDP use the configured port. A self-signed TLS certificate is generated unless certificate paths are supplied. Add accounts in Clients.",
         "trusttunnelHostname": "TLS hostname",
         "trusttunnelHostnameHint": "The name verified by the client during TLS. For a self-signed certificate, the panel embeds it in the tt://? link. Do not include a scheme or port.",

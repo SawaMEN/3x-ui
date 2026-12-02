@@ -58,13 +58,19 @@ func TestVetroffManagedOutboundProfileValidation(t *testing.T) {
 		t.Fatalf("valid Vetroff profile rejected: %v", err)
 	}
 	testCases := map[string]string{
-		"bad scheme":        "https://vpn.example.com",
-		"bad version":       vetroffOutboundTestLink(strings.Replace(valid, `"v":1`, `"v":2`, 1)),
-		"plaintext server":  vetroffOutboundTestLink(strings.Replace(valid, "https://", "http://", 1)),
-		"duplicate field":   vetroffOutboundTestLink(strings.Replace(valid, `"v":1`, `"v":1,"v":1`, 1)),
-		"unknown field":     vetroffOutboundTestLink(strings.Replace(valid, `"v":1`, `"v":1,"skip_tls_verify":true`, 1)),
-		"no password":       vetroffOutboundTestLink(strings.Replace(valid, `"password":"a-unique-secret"`, `"password":""`, 1)),
-		"invalid transport": vetroffOutboundTestLink(strings.Replace(valid, `"h2-connect"`, `"unknown"`, 1)),
+		"bad scheme":           "https://vpn.example.com",
+		"bad version":          vetroffOutboundTestLink(strings.Replace(valid, `"v":1`, `"v":2`, 1)),
+		"plaintext server":     vetroffOutboundTestLink(strings.Replace(valid, "https://", "http://", 1)),
+		"duplicate field":      vetroffOutboundTestLink(strings.Replace(valid, `"v":1`, `"v":1,"v":1`, 1)),
+		"unknown field":        vetroffOutboundTestLink(strings.Replace(valid, `"v":1`, `"v":1,"skip_tls_verify":true`, 1)),
+		"no password":          vetroffOutboundTestLink(strings.Replace(valid, `"password":"a-unique-secret"`, `"password":""`, 1)),
+		"invalid transport":    vetroffOutboundTestLink(strings.Replace(valid, `"h2-connect"`, `"unknown"`, 1)),
+		"noncanonical field":   vetroffOutboundTestLink(strings.Replace(valid, `"servers"`, `"Servers"`, 1)),
+		"invalid username":     vetroffOutboundTestLink(strings.Replace(valid, `"alice"`, `"alice admin"`, 1)),
+		"null protocol policy": vetroffOutboundTestLink(strings.Replace(valid, `"v":1`, `"v":1,"protocol_policy":null`, 1)),
+		"invalid SNI":          vetroffOutboundTestLink(strings.Replace(valid, `"v":1`, `"v":1,"sni":"127.0.0.1"`, 1)),
+		"XHTTP field on H2":    vetroffOutboundTestLink(strings.Replace(valid, `"v":1`, `"v":1,"xhttp_path":"/proxy/"`, 1)),
+		"repeated origin":      vetroffOutboundTestLink(strings.Replace(valid, `:443"`, `:443", "https://VPN.example.com"`, 1)),
 	}
 	for name, candidate := range testCases {
 		t.Run(name, func(t *testing.T) {

@@ -45,12 +45,25 @@ export const TrustTunnelInboundSettingsSchema = z
   });
 export type TrustTunnelInboundSettings = z.infer<typeof TrustTunnelInboundSettingsSchema>;
 
-export const VetroffInboundSettingsSchema = z.object({
-  hostname: z.string().trim().default(''),
-  certificate: z.string().trim().default(''),
-  privateKey: z.string().trim().default(''),
-  vetroff: VetroffOptionsSchema.optional(),
-  clients: z.array(NaiveClientSchema).max(1024).default([]),
-});
+export const VetroffInboundSettingsSchema = z
+  .object({
+    hostname: z.string().trim().default(''),
+    certificate: z.string().trim().default(''),
+    privateKey: z.string().trim().default(''),
+    vetroff: VetroffOptionsSchema.optional(),
+    clients: z.array(NaiveClientSchema).max(1024).default([]),
+  })
+  .superRefine((settings, ctx) => {
+    if (settings.vetroff?.autoTLS !== false) return;
+    for (const field of ['certificate', 'privateKey'] as const) {
+      if (!settings[field].startsWith('/')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [field],
+          message: 'pages.inbounds.form.vetroffOptions.absoluteTLSPath',
+        });
+      }
+    }
+  });
 
 export type VetroffInboundSettings = z.infer<typeof VetroffInboundSettingsSchema>;
