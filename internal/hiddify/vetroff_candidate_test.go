@@ -26,7 +26,7 @@ func TestVetrOFFCandidatePanelContract(t *testing.T) {
 	}
 	p := singbox.NewProcessWithOptions(cfg, singbox.ProcessOptions{
 		Binary: binary, RunCommand: "srun", VersionPrefix: "VetrOFF-Core ",
-		RequiredVersion: "0.1.0", RequiredTags: requiredBuildTags,
+		RequiredVersion: "0.1.1", RequiredTags: requiredBuildTags,
 		RequiredAnyTags: []string{"with_purego", "with_musl"},
 		Name: "VetrOFF-Core", MASQUE: true,
 	}, true)
