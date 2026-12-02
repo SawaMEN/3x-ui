@@ -817,16 +817,14 @@ export default function SingBoxPage() {
   ): Promise<boolean> => {
     try {
       const next: ConfigMap = { ...draft };
-      if (asObjectArray(next.outbounds).some((item) => item.type === 'masque')) {
+      if (asObjectArray(next.endpoints).some((item) => item.type === 'warp')) {
         const experimental = asObject(next.experimental);
-        next.experimental = {
-          ...experimental,
-          cache_file: {
-            ...asObject(experimental.cache_file),
-            enabled: true,
-            store_masque_config: true,
-          },
-        };
+        const cache = { ...asObject(experimental.cache_file) };
+        cache.enabled = true;
+        cache.store_warp_config ??= cache.store_masque_config ?? true;
+        if (!asObjectArray(next.outbounds).some((item) => item.type === 'masque'))
+          delete cache.store_masque_config;
+        next.experimental = { ...experimental, cache_file: cache };
       }
       delete next.inbounds;
       delete next.services;
@@ -1411,7 +1409,7 @@ export default function SingBoxPage() {
                 const type = asString(row.type);
                 if (['selector', 'urltest', 'balancer'].includes(type))
                   return asStringArray(row.outbounds).length + ' outbound в группе';
-                if (type === 'masque') return 'Cloudflare WARP';
+                if (type === 'warp' || type === 'masque') return 'Cloudflare WARP';
                 if (row.server)
                   return asString(row.server) + (row.server_port ? ':' + row.server_port : '');
                 return 'Локальный';
@@ -1422,7 +1420,7 @@ export default function SingBoxPage() {
               width: 100,
               align: 'center',
               render: (_: unknown, row: JsonObject) =>
-                row.type === 'masque' ? (
+                row.type === 'warp' && row.mode === 'masque' ? (
                   <Tag
                     color="green"
                     title={
@@ -1431,7 +1429,11 @@ export default function SingBoxPage() {
                         : 'MASQUE поверх HTTP/3 и QUIC/TLS'
                     }
                   >
-                    {row.use_http2 ? 'H2/TLS' : 'H3/TLS'}
+                    {asObject(row.masque).vhttp === 'h2'
+                      ? 'H2/TLS'
+                      : asObject(row.masque).vhttp === 'h3'
+                        ? 'H3/TLS'
+                        : 'Авто'}
                   </Tag>
                 ) : asBoolean(asObject(row.tls).enabled) ? (
                   <Tag color="green">TLS</Tag>

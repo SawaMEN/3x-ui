@@ -1,6 +1,7 @@
 import { HttpUtil } from '@/utils';
 import type { ConfigObject } from './simple-settings';
 import { uniqueTag } from './share-links';
+import { migrateLegacyWARP } from './masque-settings';
 
 // Audited against the stable kernel's include/registry.go at 3827d3a871dd.
 // Native JSON remains open-ended so new releases do not require a panel update.
@@ -35,7 +36,6 @@ export const nativeOutboundTypes = [
   'xray',
   'dnstt',
   'gooserelay',
-  'masque',
   'trusttunnel',
   'hysteria',
   'hysteria2',
@@ -75,7 +75,6 @@ export const nativeServerTypes = [
   'hysteria2',
   'tuic',
   'wireguard_legacy',
-  'warp',
   'masque-client',
   'openvpn-client',
   'openconnect',
@@ -97,7 +96,7 @@ export async function importNativeConnections(raw: string): Promise<ConfigObject
   const list = [...(result.obj.outbounds || []), ...(result.obj.endpoints || [])];
   if (!list.length || list.some((item) => !item || typeof item.type !== 'string'))
     throw new Error('Импорт не содержит подключений.');
-  return list;
+  return list.map(migrateLegacyWARP);
 }
 
 export function renameImportedConnections(

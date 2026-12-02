@@ -9,15 +9,20 @@ export default function MasqueConnectionFields({
   value: ConfigObject;
   onChange: (next: ConfigObject) => void;
 }) {
-  const warp = value.type === 'masque',
+  const warp = value.type === 'warp' && value.mode === 'masque',
+    masque = object(value.masque),
     tls = object(value.tls),
     profile = object(value.profile);
   const patch = (key: string, next: unknown) => onChange({ ...value, [key]: next });
-  const text = (key: string, secret = false, placeholder?: string) => {
+  const patchMasque = (key: string, next: unknown) =>
+    patch('masque', { ...masque, [key]: next });
+  const text = (key: string, secret = false, placeholder?: string, nested = false) => {
+    const source = nested ? masque : value;
     const props = {
-      value: typeof value[key] === 'string' ? (value[key] as string) : '',
+      value: typeof source[key] === 'string' ? (source[key] as string) : '',
       placeholder,
-      onChange: (e: React.ChangeEvent<HTMLInputElement>) => patch(key, e.target.value),
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+        (nested ? patchMasque : patch)(key, e.target.value),
     };
     return secret ? <Input.Password {...props} /> : <Input {...props} />;
   };
@@ -39,18 +44,19 @@ export default function MasqueConnectionFields({
             <Col xs={24} sm={12}>
               <Form.Item label="Транспорт WARP">
                 <Select
-                  value={value.use_http2 ? 2 : 3}
+                  value={String(masque.vhttp || 'auto')}
                   options={[
-                    { value: 3, label: 'HTTP/3 — QUIC / UDP' },
-                    { value: 2, label: 'HTTP/2 — TLS / TCP' },
+                    { value: 'auto', label: 'Автоматически' },
+                    { value: 'h3', label: 'HTTP/3 — QUIC / UDP' },
+                    { value: 'h2', label: 'HTTP/2 — TLS / TCP' },
                   ]}
-                  onChange={(next) => patch('use_http2', next === 2)}
+                  onChange={(next) => patchMasque('vhttp', next)}
                 />
               </Form.Item>
             </Col>
             <Col xs={24} sm={12}>
               <Form.Item label="Подключаться по IPv6">
-                <Switch checked={!!value.use_ipv6} onChange={(next) => patch('use_ipv6', next)} />
+                <Switch checked={!!masque.use_ipv6} onChange={(next) => patchMasque('use_ipv6', next)} />
               </Form.Item>
             </Col>
             <Col xs={24}>
@@ -64,12 +70,12 @@ export default function MasqueConnectionFields({
             </Col>
             <Col xs={24} sm={12}>
               <Form.Item label="Задержка переподключения">
-                {text('reconnect_delay', false, '5s')}
+                {text('reconnect_delay', false, '5s', true)}
               </Form.Item>
             </Col>
             <Col xs={24} sm={12}>
               <Form.Item label="UDP keepalive">
-                {text('udp_keepalive_period', false, '30s')}
+                {text('udp_keepalive_period', false, '30s', true)}
               </Form.Item>
             </Col>
           </>

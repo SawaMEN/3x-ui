@@ -156,7 +156,6 @@ export function dedicatedFields(type: string): Set<string> {
       'hysteria2',
       'tuic',
       'wireguard_legacy',
-      'warp',
       'masque-client',
       'openvpn-client',
       'openconnect',

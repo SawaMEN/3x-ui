@@ -147,7 +147,7 @@ export function outboundDefaults(type: string, tag: string, group: string[] = []
   const base = { type, tag };
   if (type === 'zapret2') return { ...base, settings: Zapret2OutboundSettingsSchema.parse({}) };
   if (type === 'masque-client') return masqueClientDefaults(tag);
-  if (type === 'masque') return warpMasqueDefaults(tag);
+  if (type === 'warp' || type === 'masque') return warpMasqueDefaults(tag);
   if (type === 'selector') return { ...base, outbounds: group };
   if (type === 'balancer') return { ...base, outbounds: group, strategy: 'round-robin' };
   if (type === 'urltest')

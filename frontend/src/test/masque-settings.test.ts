@@ -7,18 +7,18 @@ describe('MASQUE native configuration', () => {
   it('creates Cloudflare WARP with native MASQUE defaults in the protocol editor', () => {
     const warp = warpMasqueDefaults('warp-masque');
     expect(warp).toEqual({
-      type: 'masque',
+      type: 'warp',
       tag: 'warp-masque',
-      use_http2: false,
-      use_ipv6: false,
+      mode: 'masque',
       profile: { recreate: false },
+      masque: { enabled: true, vhttp: 'auto', use_ipv6: false },
     });
-    expect(outboundDefaults('masque', 'warp-masque')).toEqual(warp);
+    expect(outboundDefaults('warp', 'warp-masque')).toEqual(warp);
     expect(outboundErrors(warp, [])).toEqual([]);
     expect(outboundErrors(warp, ['warp-masque'])).toContain(
       'Это название уже используется другим подключением или туннелем.',
     );
-    expect(outboundProtocolLabel('masque')).toBe('Cloudflare WARP (MASQUE)');
+    expect(outboundProtocolLabel('warp')).toBe('Cloudflare WARP (MASQUE)');
     expect(outboundProtocolLabel('masque-client')).toBe('MASQUE Client (CONNECT-IP)');
   });
   it('prevents saving an incomplete CONNECT-IP client', () => {

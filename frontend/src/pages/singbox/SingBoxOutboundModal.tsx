@@ -67,6 +67,7 @@ import ProtocolOptionFields from './ProtocolOptionFields';
 import nativeFields from './native-outbound-fields.json';
 import { patchOption, type OptionSchema } from './protocol-option-model';
 import MasqueConnectionFields from './MasqueConnectionFields';
+import { migrateLegacyWARP } from './masque-settings';
 import { snellHelp } from './snell-help';
 import Zapret2Fields from './Zapret2Fields';
 import './SingBoxOutboundModal.css';
@@ -178,7 +179,7 @@ export default function SingBoxOutboundModal({
     if (!open) return;
     const initial = normalizeNativeFingerprint(
       value
-        ? structuredClone(value)
+        ? migrateLegacyWARP(structuredClone(value))
         : outboundDefaults(
             initialType,
             uniqueTag(initialType === 'selector' ? 'group' : 'proxy', tagsRef.current),
@@ -202,11 +203,12 @@ export default function SingBoxOutboundModal({
     tls = object(draft.tls),
     reality = object(tls.reality),
     transport = object(draft.transport);
+  const warpMasque = type === 'warp' && draft.mode === 'masque';
   const group = ['selector', 'urltest', 'balancer'].includes(type),
     remote = !group && !['direct', 'block', 'zapret2'].includes(type);
   const availableTags = existingTags.filter((t) => t !== text(value?.tag));
   const update = (next: ConfigObject) => {
-    const normalized = normalizeNativeFingerprint(next);
+    const normalized = normalizeNativeFingerprint(migrateLegacyWARP(next));
     setDraft(normalized);
     setJson(JSON.stringify(normalized, null, 2));
     setJsonError('');
@@ -282,7 +284,7 @@ export default function SingBoxOutboundModal({
       update(renamed[0]);
       setInvalidOptions([]);
       setOptionsRevision((revision) => revision + 1);
-      setAdditional(renamed.slice(1).map(normalizeNativeFingerprint));
+      setAdditional(renamed.slice(1).map(migrateLegacyWARP).map(normalizeNativeFingerprint));
       setExportedLink('');
       savedProtocols.current = {};
       setImported(true);
@@ -302,7 +304,7 @@ export default function SingBoxOutboundModal({
         title={
           type === 'pingtunnel'
             ? 'PingTunnel: несовместимость с сервером 3.x'
-            : type === 'masque'
+            : warpMasque
               ? 'Cloudflare WARP через MASQUE'
               : type === 'snell'
                 ? 'Snell: данные берутся с сервера'
@@ -311,14 +313,14 @@ export default function SingBoxOutboundModal({
         description={
           type === 'pingtunnel'
             ? 'Встроенный PingTunnel-outbound модифицированного sing-box использует старый протокол с key/encryption_key и НЕ подключится к PingTunnel 3.x из этой панели. Для подключения используйте клиентский JSON, экспортированный в подписке, и отдельный PingTunnel 3.x. Настройка здесь предназначена только для старых совместимых серверов.'
-            : type === 'masque'
-              ? 'Устройство WARP регистрируется ядром sing-box при первом запуске. Выберите HTTP/3 или HTTP/2, сохраните подключение и примените настройки ядра. Кэш регистрации включается автоматически — свой MASQUE-сервер и отдельные ключи не нужны.'
+            : warpMasque
+              ? 'Устройство WARP регистрируется ядром sing-box при первом запуске. Выберите автоматический режим, HTTP/3 или HTTP/2, сохраните подключение и примените настройки ядра. Кэш регистрации включается автоматически — свой MASQUE-сервер и отдельные ключи не нужны.'
               : type === 'snell'
                 ? 'Импортируйте подписку или укажите PSK с сервера. User key нужен только для многопользовательского сервера. Версия v6 и необязательные настройки выбраны автоматически. Случайные клиентские ключи Snell не создаются.'
                 : 'Импортируйте ссылку — адрес, ключи и настройки заполнятся сами. Необязательные параметры выбирает ядро. Недостающие учётные данные создаются автоматически; существующие сохраняются. Новые данные нужно указать и на удалённом сервере.'
         }
         action={
-          type === 'masque' || type === 'snell' || type === 'pingtunnel' ? undefined : (
+          warpMasque || type === 'snell' || type === 'pingtunnel' ? undefined : (
             <Button
               disabled={!!jsonError || invalidOptions.length > 0}
               onClick={() =>
@@ -335,7 +337,7 @@ export default function SingBoxOutboundModal({
           )
         }
       />
-      {type !== 'masque' && type !== 'snell' && type !== 'pingtunnel' && (
+      {!warpMasque && type !== 'snell' && type !== 'pingtunnel' && (
         <Space wrap style={{ marginBottom: 16 }}>
           <Button
             disabled={!!jsonError || invalidOptions.length > 0}
@@ -415,7 +417,7 @@ export default function SingBoxOutboundModal({
               // Editing and manually named/imported profiles keep their names.
               if (!value && autoTagRef.current && text(draft.tag) === autoTagRef.current) {
                 const nextTag = uniqueTag(
-                  next === 'masque' ? 'warp-masque' : 'proxy',
+                  next === 'warp' ? 'warp-masque' : 'proxy',
                   availableTags,
                 );
                 changed.tag = nextTag;
@@ -720,7 +722,7 @@ export default function SingBoxOutboundModal({
             />
           </Field>
         )}
-        {['masque', 'masque-client'].includes(type) && (
+        {(warpMasque || type === 'masque-client') && (
           <Col span={24}>
             <MasqueConnectionFields value={draft} onChange={update} />
           </Col>
@@ -1144,7 +1146,7 @@ export default function SingBoxOutboundModal({
           <Tag color="blue">{type ? outboundProtocolLabel(type) : 'Протокол'}</Tag>
           <span>
             {text(draft.server) ||
-              (type === 'masque'
+              (warpMasque
                 ? 'Cloudflare WARP · регистрация в sing-box'
                 : group
                   ? 'Группа подключений'
@@ -1156,7 +1158,7 @@ export default function SingBoxOutboundModal({
         </Space>
         <Space>
           <span>
-            {type === 'masque'
+            {warpMasque
               ? draft.use_http2
                 ? 'HTTP/2 · TCP/TLS'
                 : 'HTTP/3 · QUIC/TLS'

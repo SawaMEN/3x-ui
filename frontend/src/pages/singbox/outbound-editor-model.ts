@@ -1,11 +1,12 @@
 import { nativeOutboundTypes, nativeServerTypes } from './native-import';
 import { outboundDefaults, type ConfigObject } from './simple-settings';
+import { migrateLegacyWARP } from './masque-settings';
 export const outboundProtocols = nativeOutboundTypes;
 
 // The native core's "masque" outbound is Cloudflare WARP. The separate
 // "masque-client" CONNECT-IP endpoint connects to a user-operated server.
 export function outboundProtocolLabel(protocol: string): string {
-  if (protocol === 'masque') return 'Cloudflare WARP (MASQUE)';
+  if (protocol === 'warp' || protocol === 'masque') return 'Cloudflare WARP (MASQUE)';
   if (protocol === 'masque-client') return 'MASQUE Client (CONNECT-IP)';
   return protocol;
 }
@@ -142,5 +143,5 @@ export function parseOutboundJson(raw: string): ConfigObject {
   if (!v || typeof v !== 'object' || Array.isArray(v))
     throw new Error('JSON должен содержать одно исходящее подключение.');
   if (!text(object(v).type)) throw new Error('В JSON отсутствует поле type.');
-  return v as ConfigObject;
+  return migrateLegacyWARP(v as ConfigObject);
 }

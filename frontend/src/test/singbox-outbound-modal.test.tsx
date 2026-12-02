@@ -62,11 +62,11 @@ describe('native outbound modal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Добавить подключение' }));
     expect(onSave).toHaveBeenCalledWith(
       {
-        type: 'masque',
+        type: 'warp',
         tag: 'warp-masque-2',
-        use_http2: false,
-        use_ipv6: false,
+        mode: 'masque',
         profile: { recreate: false },
+        masque: { enabled: true, vhttp: 'auto', use_ipv6: false },
       },
       [],
     );
@@ -91,7 +91,16 @@ describe('native outbound modal', () => {
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
-    expect(onSave).toHaveBeenCalledWith(warp, []);
+    expect(onSave).toHaveBeenCalledWith(
+      {
+        type: 'warp',
+        tag: 'my-warp',
+        mode: 'masque',
+        profile: warp.profile,
+        masque: { enabled: true, vhttp: 'h2', use_ipv6: false, reconnect_delay: '5s' },
+      },
+      [],
+    );
   });
   it('opens the subscription form for a pasted URL without sending it to the URI decoder', () => {
     const onSubscriptionURL = vi.fn();

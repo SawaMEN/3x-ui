@@ -15,15 +15,44 @@ export function masqueClientDefaults(tag: string): ConfigObject {
   };
 }
 
-// This native outbound is Cloudflare WARP, not a generic MASQUE client.
-// The core registers the Cloudflare device on startup and persists its profile
-// via experimental.cache_file.store_masque_config.
+// WARP registration is handled by the native VetrOFF endpoint.
 export function warpMasqueDefaults(tag: string): ConfigObject {
   return {
-    type: 'masque',
+    type: 'warp',
     tag,
-    use_http2: false,
-    use_ipv6: false,
+    mode: 'masque',
     profile: { recreate: false },
+    masque: { enabled: true, vhttp: 'auto', use_ipv6: false },
   };
+}
+
+export function migrateLegacyWARP(value: ConfigObject): ConfigObject {
+  if (
+    value.type !== 'masque' ||
+    value.device != null ||
+    !value.profile ||
+    typeof value.profile !== 'object' ||
+    Array.isArray(value.profile)
+  )
+    return value;
+  const next = { ...value };
+  const masque: ConfigObject = {
+    enabled: true,
+    vhttp: value.vhttp || (value.use_http2 === true ? 'h2' : 'auto'),
+  };
+  for (const key of [
+    'tls',
+    'use_ipv6',
+    'udp_keepalive_period',
+    'udp_initial_packet_size',
+    'reconnect_delay',
+    'server_name',
+  ]) {
+    if (key in next) masque[key] = next[key];
+    delete next[key];
+  }
+  delete next.use_http2;
+  delete next.vhttp;
+  delete next.device;
+  return { ...next, type: 'warp', mode: 'masque', masque };
 }
