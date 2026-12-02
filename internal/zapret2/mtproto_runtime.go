@@ -186,7 +186,40 @@ const conntrackAccountingPath = "/proc/sys/net/netfilter/nf_conntrack_acct"
 // Zapret2 V3. It enables the kernel's packet counters in the current network
 // namespace, without modifying persistent sysctl files or flushing connections.
 func EnsureMTProtoConntrackAccounting() error {
+	if err := ensureMTProtoConntrackModule(conntrackAccountingPath, loadMTProtoConntrackModules); err != nil {
+		return err
+	}
 	return ensureMTProtoConntrackAccounting(conntrackAccountingPath)
+}
+
+// A fresh Linux host may not expose the sysctl until conntrack is loaded.
+// Never install packages, change persistent sysctl files, or unload modules.
+func ensureMTProtoConntrackModule(path string, load func() error) error {
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("Zapret2 v3: check conntrack availability: %w", err)
+	}
+	loadErr := load()
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("Zapret2 v3: conntrack unavailable: %w", errors.Join(err, loadErr))
+	}
+	return nil
+}
+
+func loadMTProtoConntrackModules() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var result error
+	for _, module := range []string{"nf_conntrack", "nf_conntrack_netlink"} {
+		if _, err := os.Stat(conntrackAccountingPath); err == nil {
+			return nil
+		}
+		if out, err := exec.CommandContext(ctx, "modprobe", module).CombinedOutput(); err != nil {
+			result = errors.Join(result, fmt.Errorf("modprobe %s: %w: %s", module, err, strings.TrimSpace(string(out))))
+		}
+	}
+	return result
 }
 
 func ensureMTProtoConntrackAccounting(path string) error {
