@@ -7,12 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -55,10 +54,10 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	for fields.More() {
 		key, err := fields.Token()
 		name, ok := key.(string)
-		if err != nil || !ok || seen[strings.ToLower(name)] {
+		if err != nil || !ok || name != strings.ToLower(name) || seen[name] {
 			return fmt.Errorf("%s", bad)
 		}
-		seen[strings.ToLower(name)] = true
+		seen[name] = true
 		var value json.RawMessage
 		if fields.Decode(&value) != nil {
 			return fmt.Errorf("%s", bad)
@@ -94,7 +93,7 @@ func validateVetroffOutbound(s OutboundSettings) error {
 		ProbeKey              string   `json:"probe_key"`
 		ConnectTimeout        string   `json:"connect_timeout"`
 		AttemptTimeout        string   `json:"attempt_timeout"`
-		ProtocolPolicy        string   `json:"protocol_policy"`
+		ProtocolPolicy        *string  `json:"protocol_policy"`
 		XHTTPPath             string   `json:"xhttp_path"`
 		XHTTPHost             string   `json:"xhttp_host"`
 	}
@@ -103,7 +102,14 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	if decoder.Decode(&profile) != nil || decoder.Decode(&extra) != io.EOF {
 		return fmt.Errorf("%s", bad)
 	}
-	if err := validateVetroffExtensions(profile.Padding, profile.AdaptivePadding, profile.AdaptiveFragmentation, profile.TrafficShaping, profile.TimingJitter, profile.ProbeKey, profile.ProtocolPolicy); err != nil {
+	policy := ""
+	if seen["protocol_policy"] {
+		if profile.ProtocolPolicy == nil || (*profile.ProtocolPolicy != "builtin" && *profile.ProtocolPolicy != "strict") {
+			return fmt.Errorf("%s", bad)
+		}
+		policy = *profile.ProtocolPolicy
+	}
+	if err := validateVetroffExtensions(profile.Padding, profile.AdaptivePadding, profile.AdaptiveFragmentation, profile.TrafficShaping, profile.TimingJitter, profile.ProbeKey, policy); err != nil {
 		return err
 	}
 	switch s.BrowserProfile {
@@ -115,30 +121,15 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	default:
 		return fmt.Errorf("invalid VetroffProxy browser profile")
 	}
-	if profile.Version != 1 || len(profile.Servers) == 0 || len(profile.Servers) > 8 || profile.Username == "" || profile.Password == "" {
+	if profile.Version != 1 || len(profile.Servers) == 0 || len(profile.Servers) > 8 ||
+		len(profile.Username) == 0 || len(profile.Username) > 256 ||
+		strings.ContainsRune(profile.Username, ':') ||
+		strings.IndexFunc(profile.Username, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 ||
+		len(profile.Password) == 0 || len(profile.Password) > 1024 {
 		return fmt.Errorf("%s", bad)
 	}
-	origins := make(map[string]bool)
-	for _, server := range profile.Servers {
-		u, err := url.Parse(server)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
-			u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || (u.Path != "" && u.Path != "/") {
-			return fmt.Errorf("%s", bad)
-		}
-		if port := u.Port(); port != "" {
-			n, err := strconv.Atoi(port)
-			if err != nil || n < 1 || n > 65535 {
-				return fmt.Errorf("%s", bad)
-			}
-		}
-		origin := strings.ToLower(u.Hostname())
-		if u.Port() != "" && u.Port() != "443" {
-			origin += ":" + u.Port()
-		}
-		if origins[origin] {
-			return fmt.Errorf("%s", bad)
-		}
-		origins[origin] = true
+	if _, err := vetroffServers(profile.Servers[0], profile.Servers[1:]); err != nil {
+		return fmt.Errorf("%s", bad)
 	}
 	switch profile.Transport {
 	case "", "h2-connect", "h2-post", "h3-connect", "h3-post", "wss", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up":
@@ -155,11 +146,6 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	default:
 		return fmt.Errorf("%s", bad)
 	}
-	switch profile.ProtocolPolicy {
-	case "", "builtin", "strict":
-	default:
-		return fmt.Errorf("%s", bad)
-	}
 	switch profile.Balance {
 	case "", "failover", "round-robin", "least-active", "adaptive":
 	default:
@@ -171,29 +157,35 @@ func validateVetroffOutbound(s OutboundSettings) error {
 		return fmt.Errorf("%s", bad)
 	}
 	if (strings.HasPrefix(profile.Transport, "h3-") && profile.TLSBackend == "nss") ||
-		(profile.ProtocolPolicy == "strict" && (profile.Bond || profile.Discover)) ||
+		(policy == "strict" && (profile.Bond || profile.Discover)) ||
 		(profile.Discover && (!profile.Bond || len(profile.Servers) != 1)) ||
 		(profile.Bond && (!profile.Discover && len(profile.Servers) < 2 || profile.Padding || profile.AdaptivePadding || profile.Balance == "adaptive" || s.EnableUDP)) {
 		return fmt.Errorf("%s", bad)
 	}
-	if profile.Pin != "" {
-		if !strings.HasPrefix(profile.Pin, "sha256/") {
-			return fmt.Errorf("%s", bad)
-		}
-		pin, err := base64.StdEncoding.Strict().DecodeString(strings.TrimPrefix(profile.Pin, "sha256/"))
-		if err != nil || len(pin) != 32 {
+	if !vetroffPin(profile.Pin) || (profile.SNI != "" && !vetroffSNI(profile.SNI)) {
+		return fmt.Errorf("%s", bad)
+	}
+	if profile.XHTTPHost != "" || profile.XHTTPPath != "" {
+		if !strings.HasPrefix(profile.Transport, "xhttp-") || validateVetroffXHTTP(profile.XHTTPPath, profile.XHTTPHost) != nil {
 			return fmt.Errorf("%s", bad)
 		}
 	}
+	minAttempt := time.Nanosecond
+	if profile.Bond {
+		minAttempt = 100 * time.Millisecond
+	}
 	for _, item := range []struct {
-		value string
-		max   time.Duration
-	}{{profile.ConnectTimeout, 2 * time.Minute}, {profile.AttemptTimeout, 30 * time.Second}} {
+		value    string
+		min, max time.Duration
+	}{
+		{profile.ConnectTimeout, time.Nanosecond, 2 * time.Minute},
+		{profile.AttemptTimeout, minAttempt, 30 * time.Second},
+	} {
 		if item.value == "" {
 			continue
 		}
 		duration, err := time.ParseDuration(item.value)
-		if err != nil || duration <= 0 || duration > item.max {
+		if err != nil || duration < item.min || duration > item.max {
 			return fmt.Errorf("%s", bad)
 		}
 	}

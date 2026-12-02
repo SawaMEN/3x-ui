@@ -163,7 +163,7 @@ func vetroffPin(pin string) bool {
 		return false
 	}
 	raw, err := base64.StdEncoding.Strict().DecodeString(strings.TrimPrefix(pin, "sha256/"))
-	return err == nil && len(raw) == 32
+	return err == nil && len(raw) == 32 && "sha256/"+base64.StdEncoding.EncodeToString(raw) == pin
 }
 
 func validateVetroffOptions(inst Instance) error {
@@ -202,29 +202,8 @@ func validateVetroffOptions(inst Instance) error {
 			return fmt.Errorf("VetroffProxy file paths must be absolute")
 		}
 	}
-	if v.XHTTPPath != "" {
-		path := strings.TrimSuffix(v.XHTTPPath, "/")
-		if len(v.XHTTPPath) > 256 || !strings.HasPrefix(path, "/") || path == "" {
-			return fmt.Errorf("invalid XHTTP path")
-		}
-		for _, part := range strings.Split(path[1:], "/") {
-			if part == "" || part == "." || part == ".." {
-				return fmt.Errorf("invalid XHTTP path")
-			}
-			for _, c := range part {
-				if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && !strings.ContainsRune("-_.~", c) {
-					return fmt.Errorf("invalid XHTTP path")
-				}
-			}
-		}
-	}
-	if v.XHTTPHost != "" {
-		if len(v.XHTTPHost) > 259 || strings.ContainsAny(v.XHTTPHost, " \r\n\t\\%") {
-			return fmt.Errorf("invalid XHTTP Host")
-		}
-		if _, err := vetroffOrigin("https://" + v.XHTTPHost); err != nil {
-			return err
-		}
+	if err := validateVetroffXHTTP(v.XHTTPPath, v.XHTTPHost); err != nil {
+		return err
 	}
 	if !vetroffPin(v.Pin) || !vetroffPin(v.BondPin) {
 		return fmt.Errorf("invalid VetroffProxy SPKI pin")
@@ -327,6 +306,46 @@ func validateVetroffOptions(inst Instance) error {
 				return fmt.Errorf("user policy must name one unique inbound client")
 			}
 			overrides[p.Email] = true
+		}
+	}
+	return nil
+}
+
+func validateVetroffXHTTP(path, host string) error {
+	if path != "" {
+		route := strings.TrimSuffix(path, "/")
+		if len(route) >= 256 || !strings.HasPrefix(route, "/") {
+			return fmt.Errorf("invalid XHTTP path")
+		}
+		for _, part := range strings.Split(route[1:], "/") {
+			if part == "" || part == "." || part == ".." {
+				return fmt.Errorf("invalid XHTTP path")
+			}
+			for _, c := range part {
+				if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && !strings.ContainsRune("-_.~", c) {
+					return fmt.Errorf("invalid XHTTP path")
+				}
+			}
+		}
+	}
+	if host != "" {
+		if len(host) > 259 || strings.HasSuffix(host, ":") || strings.ContainsAny(host, " \r\n\t\\%") {
+			return fmt.Errorf("invalid XHTTP Host")
+		}
+		u, err := url.Parse("https://" + host)
+		if err != nil || u.Host != host || u.ForceQuery {
+			return fmt.Errorf("invalid XHTTP Host")
+		}
+		name := u.Hostname()
+		if net.ParseIP(name) == nil && (strings.HasPrefix(host, "[") || !vetroffSNI(name)) ||
+			strings.Contains(name, ":") && !strings.HasPrefix(host, "[") {
+			return fmt.Errorf("invalid XHTTP Host")
+		}
+		if port := u.Port(); port != "" {
+			n, err := strconv.Atoi(port)
+			if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+				return fmt.Errorf("invalid XHTTP Host port")
+			}
 		}
 	}
 	return nil

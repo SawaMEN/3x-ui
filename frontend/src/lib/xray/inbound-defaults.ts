@@ -568,7 +568,7 @@ export function createDefaultInboundSettings(protocol: string): AnyInboundSettin
         hostname: '',
         certificate: '',
         privateKey: '',
-        vetroff: VetroffOptionsSchema.parse({}),
+        vetroff: VetroffOptionsSchema.parse({ http3: false }),
         clients: [],
       };
     case 'trusttunnel':

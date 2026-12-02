@@ -1,4 +1,4 @@
-import { Alert, Button, Form, Input, InputNumber, Select, Space, Switch } from 'antd';
+import { Alert, Button, Collapse, Form, Input, InputNumber, Select, Space } from 'antd';
 import { useTranslation } from 'react-i18next';
 import OpenFluxOutboundEditor from './OpenFluxOutboundEditor';
 import { InstallVPNButton } from '@/pages/inbounds/form/protocols/additional-vpn';
@@ -18,6 +18,7 @@ export default function AdditionalOutboundEditor({
     return null;
   }
   const protocol = raw?.protocol;
+  const vetroffLabel = (key: string) => t(`pages.inbounds.form.vetroffOptions.${key}`);
   if (!['fptn', 'openflux', 'vetroff', 'snell', 'singbox:snell'].includes(String(protocol)))
     return null;
   const settings = (raw.settings ?? {}) as Record<string, unknown>;
@@ -29,7 +30,7 @@ export default function AdditionalOutboundEditor({
     onChange(JSON.stringify({ ...raw, settings: { ...settings, ...values } }, null, 2));
   return (
     <Space orientation="vertical" style={{ width: '100%' }}>
-      {!isSnell && protocol !== 'openflux' && (
+      {!isSnell && protocol !== 'openflux' && protocol !== 'vetroff' && (
         <Alert type="info" showIcon description={t('pages.inbounds.form.vpnOutboundHint')} />
       )}
       {protocol === 'fptn' ? (
@@ -72,56 +73,69 @@ export default function AdditionalOutboundEditor({
       ) : protocol === 'vetroff' ? (
         <>
           <InstallVPNButton protocol="vetroff" />
-          <Alert
-            type="info"
-            showIcon
-            description={
-              'VetroffProxy client: вставьте vetroff:// ссылку от входящего подключения. ' +
-              'Локальный SOCKS5 будет автоматически добавлен к маршрутизации Xray или sing-box.'
-            }
-          />
-          <Form.Item label="VetroffProxy connection (vetroff://)">
+          <Form.Item label={vetroffLabel('link')} extra={vetroffLabel('linkHint')}>
             <Input.TextArea
               rows={3}
               value={String(settings.link ?? '')}
               onChange={(e) => update({ link: e.target.value.trim() })}
               placeholder="vetroff://..."
               autoComplete="off"
+              spellCheck={false}
             />
           </Form.Item>
-          <Form.Item label={t('pages.inbounds.form.vetroffOptions.caCert')}>
-            <Input
-              value={String(settings.caCert ?? '')}
-              onChange={(e) => update({ caCert: e.target.value })}
-              placeholder="/etc/ssl/vetroff/ca.pem"
-            />
-          </Form.Item>
-          <Form.Item label={t('pages.inbounds.form.vetroffOptions.browserProfile')}>
-            <Select
-              value={String(settings.browserProfile || 'none')}
-              onChange={(value) => update({ browserProfile: value === 'none' ? '' : value })}
-              options={[
-                { value: 'none', label: t('pages.inbounds.form.vetroffOptions.automatic') },
-                { value: 'firefox-158', label: 'Firefox 158 (NSS, HTTP/2)' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="UDP ASSOCIATE">
-            <Switch
-              checked={settings.enableUDP === true}
-              onChange={(enableUDP) =>
-                update({ enableUDP, udpStream: enableUDP ? settings.udpStream === true : false })
-              }
-            />
-          </Form.Item>
-          {settings.enableUDP === true && (
-            <Form.Item label="UDP streaming">
-              <Switch
-                checked={settings.udpStream === true}
-                onChange={(udpStream) => update({ udpStream })}
-              />
-            </Form.Item>
-          )}
+          <Collapse
+            ghost
+            items={[
+              {
+                key: 'vetroff-outbound',
+                label: vetroffLabel('advanced'),
+                children: (
+                  <>
+                    <Form.Item label={vetroffLabel('enableUDP')}>
+                      <Select
+                        value={
+                          settings.enableUDP === true
+                            ? settings.udpStream === true
+                              ? 'stream'
+                              : 'on'
+                            : 'off'
+                        }
+                        options={['off', 'on', 'stream'].map((value) => ({
+                          value,
+                          label: vetroffLabel(`udpMode.${value}`),
+                        }))}
+                        onChange={(mode) =>
+                          update({
+                            enableUDP: mode !== 'off',
+                            udpStream: mode === 'stream',
+                          })
+                        }
+                      />
+                    </Form.Item>
+                    <Form.Item label={vetroffLabel('caCert')}>
+                      <Input
+                        value={String(settings.caCert ?? '')}
+                        onChange={(e) => update({ caCert: e.target.value })}
+                        placeholder="/etc/ssl/vetroff/ca.pem"
+                      />
+                    </Form.Item>
+                    <Form.Item label={vetroffLabel('browserProfile')}>
+                      <Select
+                        value={String(settings.browserProfile || 'none')}
+                        onChange={(value) =>
+                          update({ browserProfile: value === 'none' ? '' : value })
+                        }
+                        options={[
+                          { value: 'none', label: vetroffLabel('automatic') },
+                          { value: 'firefox-158', label: 'Firefox 158 (NSS, HTTP/2)' },
+                        ]}
+                      />
+                    </Form.Item>
+                  </>
+                ),
+              },
+            ]}
+          />
         </>
       ) : protocol === 'openflux' ? (
         <>
