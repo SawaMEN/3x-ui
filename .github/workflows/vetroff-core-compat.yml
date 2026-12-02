@@ -1,0 +1,42 @@
+name: VetrOFF-Core migration compatibility
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/vetroff-core-compat.yml'
+      - 'internal/hiddify/**'
+      - 'internal/singbox/**'
+      - 'go.mod'
+      - 'go.sum'
+  push:
+    branches: ['migration/vetroff-core-0.1.0']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Fetch and authenticate pinned candidate
+        id: download
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vetroff-candidate"
+          mkdir -p "$dir"
+          curl --fail --location --retry 3 --max-time 300 \
+            https://github.com/SawaMEN/VetrOFF-Core/releases/download/v0.1.0/vetroff-core-linux-amd64 \
+            -o "$dir/vetroff-core-linux-amd64"
+          echo "91304ba50f33047ace4075881a156a08d269e8fd810951e21311f5fcb2c62e92  $dir/vetroff-core-linux-amd64" | sha256sum -c -
+          chmod 0755 "$dir/vetroff-core-linux-amd64"
+          echo "VETROFF_TEST_BINARY=$dir/vetroff-core-linux-amd64" >> "$GITHUB_ENV"
+          echo "SINGBOX_TEST_BINARY=$dir/vetroff-core-linux-amd64" >> "$GITHUB_ENV"
+      - name: Check candidate identity and required panel capabilities
+        run: go test ./internal/hiddify -run '^TestVetrOFFCandidatePanelContract$' -count=1 -v -timeout=5m
+      - name: Check native configuration matrix independently
+        if: always() && steps.download.outcome == 'success'
+        run: go test ./internal/singbox -run '^Test(NativeOutboundBinaryMatrix|MASQUEBinaryConfig|WARPMASQUEBinaryConfig)$' -count=1 -v -timeout=5m
