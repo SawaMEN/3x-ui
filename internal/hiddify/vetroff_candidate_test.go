@@ -24,16 +24,27 @@ func TestVetrOFFCandidatePanelContract(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(`{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p := singbox.NewProcessWithOptions(cfg, singbox.ProcessOptions{
-		Binary: binary, RunCommand: "srun", VersionPrefix: "VetrOFF-Core ",
-		RequiredVersion: "0.1.1", RequiredTags: requiredBuildTags,
-		RequiredAnyTags: []string{"with_purego", "with_musl"},
-		Name: "VetrOFF-Core", MASQUE: true,
-	}, true)
+	p := newVetrOFFCandidateProcess(cfg, binary)
 	if _, err := p.Version(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.Validate(ctx); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func candidateVersion() string {
+	if version := os.Getenv("VETROFF_TEST_VERSION"); version != "" {
+		return version
+	}
+	return "0.1.1"
+}
+
+func newVetrOFFCandidateProcess(cfg, binary string) *singbox.Process {
+	return singbox.NewProcessWithOptions(cfg, singbox.ProcessOptions{
+		Binary: binary, RunCommand: "srun", VersionPrefix: "VetrOFF-Core ",
+		RequiredVersion: candidateVersion(), RequiredTags: requiredBuildTags,
+		RequiredAnyTags: []string{"with_purego", "with_musl"},
+		Name: "VetrOFF-Core", MASQUE: true,
+	}, true)
 }

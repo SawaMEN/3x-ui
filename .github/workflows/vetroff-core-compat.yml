@@ -49,3 +49,9 @@ jobs:
       - name: Check translated protocol transport configurations independently
         if: always() && steps.download.outcome == 'success'
         run: go test ./internal/hiddify -run '^TestPinnedProtocolTransportMatrix$' -count=1 -v -timeout=5m
+      - name: Check new WARP endpoint schema independently
+        if: always() && steps.download.outcome == 'success'
+        run: go test ./internal/singbox -run '^TestVetrOFFWARPEndpointBinaryConfig$' -count=1 -v -timeout=5m
+      - name: Check runtime traffic accounting and lifecycle independently
+        if: always() && steps.download.outcome == 'success'
+        run: go test ./internal/hiddify -run '^TestVetrOFFCandidateRawRuntimeAndStatistics$' -count=1 -v -timeout=5m

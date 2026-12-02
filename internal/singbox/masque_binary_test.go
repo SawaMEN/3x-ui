@@ -98,3 +98,40 @@ func TestWARPMASQUEBinaryConfig(t *testing.T) {
 		}
 	}
 }
+
+// TestVetrOFFWARPEndpointBinaryConfig verifies the new registration schema.
+// It does not replace the legacy test or attempt live device enrollment.
+func TestVetrOFFWARPEndpointBinaryConfig(t *testing.T) {
+	binary := os.Getenv("VETROFF_TEST_BINARY")
+	if binary == "" {
+		t.Skip("set VETROFF_TEST_BINARY to test WARP endpoint configuration")
+	}
+	for _, version := range []string{"h2", "h3"} {
+		t.Run(version, func(t *testing.T) {
+			cfg := map[string]any{
+				"endpoints": []any{map[string]any{
+					"type": "warp", "tag": "warp-masque", "mode": "masque",
+					"profile": map[string]any{"recreate": false},
+					"masque": map[string]any{"enabled": true, "vhttp": version},
+				}},
+				"route": map[string]any{"final": "warp-masque"},
+				"experimental": map[string]any{"cache_file": map[string]any{
+					"enabled": true, "store_masque_config": true,
+				}},
+			}
+			data, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "warp.json")
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(binary, "check", "-c", path)
+			cmd.Dir = filepath.Dir(binary)
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("WARP endpoint %s: %v: %s", version, err, output)
+			}
+		})
+	}
+}

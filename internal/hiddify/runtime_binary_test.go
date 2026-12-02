@@ -22,9 +22,19 @@ import (
 // Entirely loopback: validates the real process/API contract without a public
 // IP lookup, VPN provider or privileged TUN device.
 func TestPinnedBinaryRawRuntimeAndStatistics(t *testing.T) {
-	binary := os.Getenv("HIDDIFY_RUNTIME_BINARY")
+	testRawRuntimeAndStatistics(t, os.Getenv("HIDDIFY_RUNTIME_BINARY"), func(path, _ string) *Runtime { return NewRuntime(path, true) })
+}
+
+func TestVetrOFFCandidateRawRuntimeAndStatistics(t *testing.T) {
+	testRawRuntimeAndStatistics(t, os.Getenv("VETROFF_TEST_BINARY"), func(path, binary string) *Runtime {
+		return &Runtime{Process: newVetrOFFCandidateProcess(path, binary)}
+	})
+}
+
+func testRawRuntimeAndStatistics(t *testing.T, binary string, newRuntime func(string, string) *Runtime) {
+	t.Helper()
 	if binary == "" {
-		t.Skip("set HIDDIFY_RUNTIME_BINARY to run the real loopback runtime test")
+		t.Skip("set HIDDIFY_RUNTIME_BINARY or VETROFF_TEST_BINARY to run the real loopback runtime test")
 	}
 	binary, err := filepath.Abs(binary)
 	if err != nil {
@@ -64,7 +74,7 @@ func TestPinnedBinaryRawRuntimeAndStatistics(t *testing.T) {
 	if err := os.WriteFile(configPath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := NewRuntime(configPath, true)
+	r := newRuntime(configPath, binary)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
