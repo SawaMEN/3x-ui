@@ -354,9 +354,35 @@ func normalizeSingBoxTemplate(raw string) (string, error) {
 			return "", fmt.Errorf("invalid native outbounds: %w", err)
 		}
 	}
+	if data, ok := obj["endpoints"]; ok {
+		if err := json.Unmarshal(data, &cfg.Endpoints); err != nil {
+			return "", fmt.Errorf("invalid native endpoints: %w", err)
+		}
+	}
+	if data, ok := obj["route"]; ok {
+		if err := json.Unmarshal(data, &cfg.Route); err != nil {
+			return "", fmt.Errorf("invalid native route: %w", err)
+		}
+	}
 	if data, ok := obj["experimental"]; ok {
 		if err := json.Unmarshal(data, &cfg.Experimental); err != nil {
 			return "", fmt.Errorf("invalid native experimental settings: %w", err)
+		}
+	}
+	migrated, err := migrateLegacyWARP(&cfg)
+	if err != nil {
+		return "", err
+	}
+	if migrated {
+		for key, value := range map[string]any{"outbounds": cfg.Outbounds, "endpoints": cfg.Endpoints, "route": cfg.Route} {
+			if key == "route" && cfg.Route == nil {
+				continue
+			}
+			data, err := json.Marshal(value)
+			if err != nil {
+				return "", err
+			}
+			obj[key] = data
 		}
 	}
 	if err := ensureWARPMASQUECache(&cfg); err != nil {

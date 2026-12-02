@@ -106,7 +106,7 @@ func TestVetrOFFWARPEndpointBinaryConfig(t *testing.T) {
 	if binary == "" {
 		t.Skip("set VETROFF_TEST_BINARY to test WARP endpoint configuration")
 	}
-	for _, version := range []string{"h2", "h3"} {
+	for _, version := range []string{"auto", "h2", "h3"} {
 		t.Run(version, func(t *testing.T) {
 			cfg := map[string]any{
 				"endpoints": []any{map[string]any{
@@ -116,7 +116,7 @@ func TestVetrOFFWARPEndpointBinaryConfig(t *testing.T) {
 				}},
 				"route": map[string]any{"final": "warp-masque"},
 				"experimental": map[string]any{"cache_file": map[string]any{
-					"enabled": true, "store_masque_config": true,
+					"enabled": true, "store_warp_config": true,
 				}},
 			}
 			data, err := json.Marshal(cfg)

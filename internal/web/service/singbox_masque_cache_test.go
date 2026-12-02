@@ -106,3 +106,51 @@ func TestWARPMASQUEUsesStableCachePathWhenUnspecified(t *testing.T) {
 		t.Fatal("cache path changed on repeated apply")
 	}
 }
+
+func TestLegacyWARPTemplateMigration(t *testing.T) {
+	raw := `{"outbounds":[{"type":"masque","tag":"old","profile":{"id":"device","private_key":"key","auth_token":"token","detour":"registration"},"use_http2":true,"unique_identifier":"stable","tls":{"record_fragment":true}},{"type":"direct"}],"endpoints":[{"type":"masque-client","tag":"private"}],"experimental":{"cache_file":{"store_masque_config":false,"cache_id":"old"}}}`
+	normalized, err := normalizeSingBoxTemplate(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg singbox.Config
+	if err := json.Unmarshal([]byte(normalized), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Outbounds) != 1 || cfg.Outbounds[0]["tag"] != "1" || len(cfg.Endpoints) != 2 || cfg.Route["final"] != "old" {
+		t.Fatalf("migration changed references: %#v", cfg)
+	}
+	warp := cfg.Endpoints[1]
+	if warp["type"] != "warp" || warp["mode"] != "masque" || warp["unique_identifier"] != "stable" || warp["profile"].(map[string]any)["auth_token"] != "token" || warp["masque"].(map[string]any)["vhttp"] != "h2" {
+		t.Fatalf("migration lost WARP settings: %#v", warp)
+	}
+	cache := cfg.Experimental["cache_file"].(map[string]any)
+	if cache["store_warp_config"] != false || cache["cache_id"] != "old" || cache["store_masque_config"] != nil {
+		t.Fatalf("migration lost cache policy: %#v", cache)
+	}
+	again, err := normalizeSingBoxTemplate(normalized)
+	if err != nil || again != normalized {
+		t.Fatalf("migration must be idempotent: %v", err)
+	}
+}
+
+func TestWARPDeviceMASQUEIsNotMigrated(t *testing.T) {
+	cfg := singbox.NewConfig()
+	cfg.Outbounds = append(cfg.Outbounds, map[string]any{"type": "masque", "tag": "device", "device": map[string]any{"private_key": "existing"}, "profile": map[string]any{}})
+	changed, err := migrateLegacyWARP(cfg)
+	if err != nil || changed || len(cfg.Endpoints) != 0 {
+		t.Fatalf("device-based MASQUE changed: %v %v", changed, err)
+	}
+}
+
+func TestNativeWARPCache(t *testing.T) {
+	cfg := singbox.NewConfig()
+	cfg.Endpoints = append(cfg.Endpoints, map[string]any{"type": "warp", "tag": "warp", "mode": "masque"})
+	if err := ensureWARPMASQUECache(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cache := cfg.Experimental["cache_file"].(map[string]any)
+	if cache["enabled"] != true || cache["store_warp_config"] != true || cache["store_masque_config"] != nil {
+		t.Fatalf("incorrect native cache settings: %#v", cache)
+	}
+}
