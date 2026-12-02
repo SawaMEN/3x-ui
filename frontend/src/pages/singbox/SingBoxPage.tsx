@@ -59,6 +59,7 @@ import { basicRuleTitle } from './native-routing-basic';
 import { putConnection, removeConnection } from './config-references';
 import { setDefaultDomainResolver } from './simple-settings';
 import { isNativeEndpoint } from './native-import';
+import { migrateLegacyWARPConfig } from './masque-settings';
 import SingBoxOutboundModal from './SingBoxOutboundModal';
 import OutboundSubscriptions from './OutboundSubscriptions';
 import RoutingCatalogTab from '@/pages/xray/routing/RoutingCatalogTab';
@@ -816,7 +817,7 @@ export default function SingBoxPage() {
     removal?: { removeTag: string; replacement: string },
   ): Promise<boolean> => {
     try {
-      const next: ConfigMap = { ...draft };
+      const next: ConfigMap = { ...migrateLegacyWARPConfig(draft) };
       if (asObjectArray(next.endpoints).some((item) => item.type === 'warp')) {
         const experimental = asObject(next.experimental);
         const cache = { ...asObject(experimental.cache_file) };

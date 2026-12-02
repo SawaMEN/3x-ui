@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { masqueClientDefaults, warpMasqueDefaults } from '@/pages/singbox/masque-settings';
+import { masqueClientDefaults, warpMasqueDefaults, migrateLegacyWARPConfig } from '@/pages/singbox/masque-settings';
 import { outboundProtocolLabel } from '@/pages/singbox/outbound-editor-model';
 import { outboundDefaults, outboundErrors } from '@/pages/singbox/simple-settings';
 
@@ -46,4 +46,32 @@ it.each([
   expect(
     outboundErrors({ ...masqueClientDefaults('proxy'), server: 'vpn.example.com', ...patch }, []),
   ).not.toEqual([]);
+});
+
+it('migrates old WARP JSON without changing registration, routing or generic MASQUE', () => {
+  const profile = { id: 'existing', auth_token: 'token', recreate: false };
+  const old = {
+    outbounds: [
+      { type: 'masque', profile, use_http2: true, unique_identifier: 'stable' },
+      { type: 'direct' },
+    ],
+    endpoints: [{ type: 'masque-client', tag: 'private' }],
+  };
+  const migrated = migrateLegacyWARPConfig(old);
+  expect(migrated).toEqual({
+    outbounds: [{ type: 'direct', tag: '1' }],
+    endpoints: [
+      { type: 'masque-client', tag: 'private' },
+      {
+        type: 'warp',
+        tag: '0',
+        mode: 'masque',
+        profile,
+        unique_identifier: 'stable',
+        masque: { enabled: true, vhttp: 'h2' },
+      },
+    ],
+    route: { final: '0' },
+  });
+  expect(migrateLegacyWARPConfig(migrated)).toBe(migrated);
 });

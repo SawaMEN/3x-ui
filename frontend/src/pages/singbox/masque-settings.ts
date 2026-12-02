@@ -56,3 +56,31 @@ export function migrateLegacyWARP(value: ConfigObject): ConfigObject {
   delete next.device;
   return { ...next, type: 'warp', mode: 'masque', masque };
 }
+
+/** Canonicalize whole JSON templates before submitting or updating the local snapshot. */
+export function migrateLegacyWARPConfig(config: ConfigObject): ConfigObject {
+  if (!Array.isArray(config.outbounds)) return config;
+  const rows = config.outbounds as ConfigObject[];
+  const converted = rows.map(migrateLegacyWARP);
+  if (!converted.some((row, i) => row !== rows[i])) return config;
+  const outbounds: ConfigObject[] = [];
+  const endpoints = Array.isArray(config.endpoints)
+    ? [...(config.endpoints as ConfigObject[])]
+    : [];
+  const route: ConfigObject =
+    config.route && typeof config.route === 'object' && !Array.isArray(config.route)
+      ? { ...(config.route as ConfigObject) }
+      : {};
+  const used = new Set(endpoints.map((row) => row.tag).filter(Boolean));
+  converted.forEach((row, i) => {
+    const tagged = { ...row, tag: row.tag || String(i) };
+    if (used.has(tagged.tag)) throw new Error('Повторяющийся тег: ' + String(tagged.tag));
+    used.add(tagged.tag);
+    if (row === rows[i]) outbounds.push(tagged);
+    else {
+      endpoints.push(tagged);
+      if (i === 0 && !route.final) route.final = tagged.tag;
+    }
+  });
+  return { ...config, outbounds, endpoints, ...(Object.keys(route).length ? { route } : {}) };
+}
