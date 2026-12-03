@@ -30,4 +30,5 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq nftables iproute2
-          sudo bash tools/trusttunnel/test-redirect-netns.sh "$RUNNER_TEMP/trusttunnel.nft"
+          go test -c ./internal/externalvpn -o "$RUNNER_TEMP/trusttunnel.test"
+          sudo bash tools/trusttunnel/test-redirect-netns.sh "$RUNNER_TEMP/trusttunnel.nft" "$RUNNER_TEMP/trusttunnel.test"

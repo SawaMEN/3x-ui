@@ -2,6 +2,7 @@
 # Test only disposable network namespaces, never the runner's firewall.
 set -euo pipefail
 rules=$(realpath "$1")
+testbin=$(realpath "$2")
 server="xui-tt-server-$$"
 client="xui-tt-client-$$"
 work=$(mktemp -d)
@@ -24,7 +25,7 @@ ip -n "$client" addr add 192.0.2.2/24 dev tt-c
 ip -n "$server" link set tt-s up
 ip -n "$client" link set tt-c up
 ip netns exec "$server" nft -c -f "$rules"
-ip netns exec "$server" nft -f "$rules"
+ip netns exec "$server" env XUI_TEST_TRUSTTUNNEL_NFT=apply "$testbin" -test.run '^TestTrustTunnelNFTNamespace$' -test.v
 ip netns exec "$server" nft list table ip xui_tt_42
 cat > "$work/server.py" <<'PY'
 import selectors
@@ -87,5 +88,8 @@ try:
 except (TimeoutError, ConnectionRefusedError):
     pass
 PY
-ip netns exec "$server" nft delete table ip xui_tt_42
+kill "$pid"
+wait "$pid" || true
+pid=""
+ip netns exec "$server" env XUI_TEST_TRUSTTUNNEL_NFT=remove "$testbin" -test.run '^TestTrustTunnelNFTNamespace$' -test.v
 echo "UDP redirect, reverse NAT, address isolation and internal TCP/UDP guard passed"

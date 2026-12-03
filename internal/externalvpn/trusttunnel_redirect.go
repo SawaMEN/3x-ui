@@ -73,6 +73,7 @@ func renderTrustTunnelRedirectRules(inst Instance) (string, error) {
 	port := plan.Instance.Port
 	var rules strings.Builder
 	fmt.Fprintf(&rules, "add table ip %s\n", plan.Table)
+	fmt.Fprintf(&rules, "add chain ip %s xui_trusttunnel_owner_v1\n", plan.Table)
 	fmt.Fprintf(&rules, "add chain ip %s redirect_udp { type nat hook prerouting priority dstnat; policy accept; }\n", plan.Table)
 	// Never redirect transit traffic or traffic addressed to another local IP
 	// when the operator selected one explicit public bind.
