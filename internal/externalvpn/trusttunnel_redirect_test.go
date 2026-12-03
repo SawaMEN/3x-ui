@@ -1,6 +1,7 @@
 package externalvpn
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -79,5 +80,25 @@ func TestTrustTunnelOfficialRedirectRejectsUnsupported(t *testing.T) {
 		if _, err := planTrustTunnelRedirect(inst); err == nil {
 			t.Errorf("accepted unsafe instance: %+v", inst)
 		}
+	}
+}
+
+
+// The privileged smoke test exports the exact production planner output,
+// rather than maintaining an independent handwritten nft fixture.
+func TestTrustTunnelExportRedirectRules(t *testing.T) {
+	path := os.Getenv("XUI_TEST_TRUSTTUNNEL_RULES")
+	if path == "" {
+		t.Skip("namespace smoke test only")
+	}
+	inst := redirectFixture()
+	inst.TrustTunnelQUICBind = "192.0.2.1:443"
+	inst.Settings.TrustTunnelQUICBind = inst.TrustTunnelQUICBind
+	rules, err := renderTrustTunnelRedirectRules(inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(rules), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

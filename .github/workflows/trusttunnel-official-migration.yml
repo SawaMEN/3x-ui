@@ -23,3 +23,11 @@ jobs:
           go-version-file: go.mod
       - name: Test redirect planning and existing sidecar contracts
         run: go test ./internal/externalvpn -count=1 -timeout=5m
+      - name: Export generated nftables rules
+        run: |
+          XUI_TEST_TRUSTTUNNEL_RULES="$RUNNER_TEMP/trusttunnel.nft" go test ./internal/externalvpn -run '^TestTrustTunnelExportRedirectRules$' -count=1 -v
+      - name: Verify real UDP redirect and direct-port guard in isolated network namespaces
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nftables iproute2
+          sudo bash tools/trusttunnel/test-redirect-netns.sh "$RUNNER_TEMP/trusttunnel.nft"
