@@ -7,6 +7,7 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
+	"github.com/SawaMEN/3x-ui/v3/internal/util/common"
 )
 
 // ReconcileVKTurnProxyClientPeers brings each managed client peer in the target
@@ -176,6 +177,19 @@ func (s *InboundService) applyVKTurnProxyInboundOnSave(oldInbound, inbound *mode
 	settings, err := s.getVKTurnProxySettings(inbound.Settings)
 	if err != nil {
 		return false, err
+	}
+	// Do not silently leave managed peers behind when changing a relay target.
+	// Remove the existing client bindings and save before moving to another target.
+	if oldInbound != nil && oldInbound.Protocol == model.VKTurnProxy {
+		oldSettings, err := s.getVKTurnProxySettings(oldInbound.Settings)
+		if err != nil {
+			return false, err
+		}
+		if oldSettings.Forward.Type == VKTurnProxyForwardWireGuardInbound && len(oldSettings.Clients) > 0 &&
+			(settings.Forward.Type != VKTurnProxyForwardWireGuardInbound ||
+				settings.Forward.WireGuardInboundID != oldSettings.Forward.WireGuardInboundID) {
+			return false, common.NewError("remove existing VK TURN clients and save before changing the forward target")
+		}
 	}
 	isWG := settings.Forward.Type == VKTurnProxyForwardWireGuardInbound
 	if err := s.validateVKTurnProxySettings(settings, isWG); err != nil {

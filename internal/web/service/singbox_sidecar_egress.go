@@ -113,17 +113,23 @@ func injectSingBoxSidecarEgress(cfg *singbox.Config, inbounds []*model.Inbound) 
 		}
 		// Terminate a local nested VPN on a dedicated copy of its listener.
 		// This keeps VK's own inbound tag, so routing it does not reroute the
-		// direct clients of the original WireGuard/Hysteria listener.
+		// direct clients of the original WireGuard/Hysteria/TUIC listener.
 		if settings.Forward.Type != VKTurnProxyForwardExternal {
 			id := settings.Forward.Hysteria2InboundID
 			listenerType := "hysteria2"
 			switch settings.Forward.Type {
+			case VKTurnProxyForwardHysteria2Inbound:
 			case VKTurnProxyForwardWireGuardInbound:
 				id = settings.Forward.WireGuardInboundID
 				listenerType = "wireguard"
 			case VKTurnProxyForwardTUICInbound:
 				id = settings.Forward.TUICInboundID
 				listenerType = "tuic"
+			default:
+				if err := blockVK(ib); err != nil {
+					return err
+				}
+				continue
 			}
 			var target *model.Inbound
 			for _, candidate := range inbounds {

@@ -86,10 +86,14 @@ func TestVKTurnLocalTargetsKeepIndependentRoutingIdentity(t *testing.T) {
 				targetField = "hysteria2InboundId"
 				forwardType = "hysteria2Inbound"
 				if kind == "tuic" {
+					target.Protocol = model.TUIC
 					targetField = "tuicInboundId"
 					forwardType = "tuicInbound"
 				}
 				cfg.Inbounds = []map[string]any{{"type": kind, "tag": "target", "listen_port": 51820, "users": []any{map[string]any{"name": "a", "password": "p"}}}}
+				if kind == "tuic" {
+					cfg.Inbounds[0]["users"] = []any{map[string]any{"name": "a", "uuid": "f1b1a3e4-62be-45a1-bec8-78980732eb7c", "password": "p"}}
+				}
 			}
 			ib := &model.Inbound{Id: 2, Enable: true, Protocol: model.VKTurnProxy, Tag: "vk", Port: 53000, Settings: fmt.Sprintf(`{"forward":{"type":%q,%q:1}}`, forwardType, targetField)}
 			if err := injectSingBoxSidecarEgress(cfg, []*model.Inbound{target, ib}); err != nil {

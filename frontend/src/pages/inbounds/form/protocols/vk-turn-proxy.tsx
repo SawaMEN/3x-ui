@@ -15,10 +15,7 @@ import {
   Space,
   Switch,
 } from 'antd';
-import {
-  MinusOutlined,
-  PlusOutlined,
-} from '@ant-design/icons';
+import { MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 
 import { RandomUtil } from '@/utils';
@@ -27,12 +24,27 @@ import { useInboundOptions } from '@/api/queries/useInboundOptions';
 import type { VkTurnProxyForward } from '@/schemas/protocols/inbound/vk-turn-proxy';
 
 // vk-turn-proxy is a standalone relay listener that decrypts client traffic
-// and forwards it to a WireGuard or Hysteria2 inbound, or a raw host:port.
+// and forwards it to a compatible UDP inbound or an external UDP endpoint.
 // The form is modeled closely on the wireguard inbound form: a field array for
 // the clients, each carrying an optional managed WG peer that the backend
 // auto-provisions on save.
 
 const WRAP_MODES = ['off', 'optional', 'required'] as const;
+
+function destinationSettings(value: string): VkTurnProxyForward {
+  const [protocol, rawId] = value.split(':');
+  const id = Number(rawId);
+  switch (protocol) {
+    case 'wireguard':
+      return { type: 'wireguardInbound', wireguardInboundId: id };
+    case 'hysteria':
+      return { type: 'hysteria2Inbound', hysteria2InboundId: id };
+    case 'tuic':
+      return { type: 'tuicInbound', tuicInboundId: id };
+    default:
+      return { type: 'external' };
+  }
+}
 
 // Peer allowedIPs are edited as one comma-separated
 // input, matching how upstream edits a client's allowedIPs. The transform keeps
@@ -100,54 +112,56 @@ function VkTurnClientRow({ index, onRemove }: { index: number; onRemove: () => v
       </FormField>
       <Collapse
         size="small"
-        items={[{
-          key: 'peer',
-          label: t('pages.inbounds.protocols.vkTurnProxy.advanced'),
-          children: (
-            <>
-      <FormField
-        name={['settings', 'clients', index, 'peerManaged']}
-        label={t('pages.inbounds.protocols.vkTurnProxy.peerManaged')}
-        valueProp="checked"
-      >
-        <Switch />
-      </FormField>
-      {managed ? (
-        <FormField
-          name={['settings', 'clients', index, 'peerPublicKey']}
-          label={t('pages.inbounds.protocols.vkTurnProxy.peerPublicKey')}
-        >
-          <Input disabled placeholder={t('pages.inbounds.protocols.vkTurnProxy.peerManagedHint')} />
-        </FormField>
-      ) : (
-        <>
-          <FormField
-            name={['settings', 'clients', index, 'peer', 'privateKey']}
-            label={t('pages.xray.wireguard.secretKey')}
-          >
-            <Input />
-          </FormField>
-          <FormField
-            name={['settings', 'clients', index, 'peer', 'publicKey']}
-            label={t('pages.xray.wireguard.publicKey')}
-          >
-            <Input />
-          </FormField>
-          <FormField name={['settings', 'clients', index, 'peer', 'preSharedKey']} label="PSK">
-            <Input />
-          </FormField>
-          <FormField
-            name={['settings', 'clients', index, 'peer', 'allowedIPs']}
-            label={t('pages.xray.wireguard.allowedIPs')}
-            transform={csvList}
-          >
-            <Input placeholder="10.0.0.2/32" />
-          </FormField>
-        </>
-      )}
-            </>
-          ),
-        }]}
+        items={[
+          {
+            key: 'peer',
+            label: t('pages.inbounds.protocols.vkTurnProxy.advanced'),
+            children: (
+              <>
+                  <FormField
+                    name={['settings', 'clients', index, 'peerManaged']}
+                    label={t('pages.inbounds.protocols.vkTurnProxy.peerManaged')}
+                    valueProp="checked"
+                  >
+                    <Switch />
+                  </FormField>
+                  {managed ? (
+                    <FormField
+                      name={['settings', 'clients', index, 'peerPublicKey']}
+                      label={t('pages.inbounds.protocols.vkTurnProxy.peerPublicKey')}
+                    >
+                      <Input disabled placeholder={t('pages.inbounds.protocols.vkTurnProxy.peerManagedHint')} />
+                    </FormField>
+                  ) : (
+                    <>
+                      <FormField
+                        name={['settings', 'clients', index, 'peer', 'privateKey']}
+                        label={t('pages.xray.wireguard.secretKey')}
+                      >
+                        <Input />
+                      </FormField>
+                      <FormField
+                        name={['settings', 'clients', index, 'peer', 'publicKey']}
+                        label={t('pages.xray.wireguard.publicKey')}
+                      >
+                        <Input />
+                      </FormField>
+                      <FormField name={['settings', 'clients', index, 'peer', 'preSharedKey']} label="PSK">
+                        <Input />
+                      </FormField>
+                      <FormField
+                        name={['settings', 'clients', index, 'peer', 'allowedIPs']}
+                        label={t('pages.xray.wireguard.allowedIPs')}
+                        transform={csvList}
+                      >
+                        <Input placeholder="10.0.0.2/32" />
+                      </FormField>
+                    </>
+                  )}
+              </>
+            ),
+          },
+        ]}
       />
     </div>
   );
@@ -176,47 +190,34 @@ export default function VkTurnProxyFields() {
       (o.nodeId ?? 0) === (nodeId ?? 0) &&
       ['wireguard', 'hysteria', 'tuic'].includes(o.protocol ?? ''),
   );
-  const targetValue = forwardType === 'wireguardInbound' && forward?.wireguardInboundId
-    ? `wireguard:${forward.wireguardInboundId}`
-    : forwardType === 'hysteria2Inbound' && forward?.hysteria2InboundId
-      ? `hysteria:${forward.hysteria2InboundId}`
-      : forwardType === 'tuicInbound' && forward?.tuicInboundId
-        ? `tuic:${forward.tuicInboundId}`
-        : forwardType === 'external' || forwardType === 'host' ? 'external' : undefined;
-
-  const selectTarget = (value: string) => {
-    const [protocol, rawId] = value.split(':');
-    const id = Number(rawId);
-    let next: VkTurnProxyForward;
-    switch (protocol) {
-      case 'wireguard': next = { type: 'wireguardInbound', wireguardInboundId: id }; break;
-      case 'hysteria': next = { type: 'hysteria2Inbound', hysteria2InboundId: id }; break;
-      case 'tuic': next = { type: 'tuicInbound', tuicInboundId: id }; break;
-      default: next = { type: 'external' }; break;
-    }
-    setValue('settings.forward', next, { shouldDirty: true, shouldValidate: true });
-  };
+  const targetValue =
+    forwardType === 'wireguardInbound' && forward?.wireguardInboundId
+      ? `wireguard:${forward.wireguardInboundId}`
+      : forwardType === 'hysteria2Inbound' && forward?.hysteria2InboundId
+        ? `hysteria:${forward.hysteria2InboundId}`
+        : forwardType === 'tuicInbound' && forward?.tuicInboundId
+          ? `tuic:${forward.tuicInboundId}`
+          : forwardType === 'external' || forwardType === 'host'
+            ? 'external'
+            : undefined;
 
   const enabledTargets = targets.filter((o) => o.enable !== false);
-  const automaticTarget = enabledTargets.length === 1
-    ? `${enabledTargets[0].protocol}:${enabledTargets[0].id}`
-    : undefined;
+  const automaticTarget =
+    enabledTargets.length === 1
+      ? `${enabledTargets[0].protocol}:${enabledTargets[0].id}`
+      : undefined;
   useEffect(() => {
     if (targetValue || !automaticTarget || fields.length > 0) return;
-    const [protocol, rawId] = automaticTarget.split(':');
-    const id = Number(rawId);
-    const next: VkTurnProxyForward = protocol === 'wireguard'
-      ? { type: 'wireguardInbound', wireguardInboundId: id }
-      : protocol === 'hysteria'
-        ? { type: 'hysteria2Inbound', hysteria2InboundId: id }
-        : { type: 'tuicInbound', tuicInboundId: id };
-    setValue('settings.forward', next, { shouldDirty: true, shouldValidate: true });
+    setValue('settings.forward', destinationSettings(automaticTarget), {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
   }, [automaticTarget, targetValue, fields.length, setValue]);
 
   const targetOptions = targets.map((o) => ({
     value: `${o.protocol}:${o.id}`,
     label: `${o.remark || o.tag || `#${o.id}`} — ${o.protocol === 'hysteria' ? 'Hysteria 2' : o.protocol === 'tuic' ? 'TUIC' : 'WireGuard'}${o.port ? ` (:${o.port})` : ''}`,
-    disabled: o.enable === false || (fields.length > 0 && o.protocol !== 'wireguard'),
+    disabled: o.enable === false || (fields.length > 0 && `${o.protocol}:${o.id}` !== targetValue),
   }));
   if (targetValue && targetValue !== 'external' && !targetOptions.some((o) => o.value === targetValue)) {
     targetOptions.push({ value: targetValue, label: targetValue, disabled: true });
@@ -267,7 +268,12 @@ export default function VkTurnProxyFields() {
       >
         <Select
           value={targetValue}
-          onChange={selectTarget}
+          onChange={(value) =>
+            setValue('settings.forward', destinationSettings(value), {
+              shouldDirty: true,
+              shouldValidate: true,
+            })
+          }
           options={targetOptions}
           placeholder={t('pages.inbounds.protocols.vkTurnProxy.selectDestination')}
           showSearch
@@ -288,8 +294,6 @@ export default function VkTurnProxyFields() {
         </>
       )}
 
-      <CascadeHint protocol="vk" />
-
       <Collapse
         size="small"
         style={{ marginBottom: 16 }}
@@ -299,6 +303,7 @@ export default function VkTurnProxyFields() {
             label: t('pages.inbounds.protocols.vkTurnProxy.advanced'),
             children: (
               <>
+                <CascadeHint protocol="vk" />
                 <FormField
                   name={['settings', 'link']}
                   label={t('pages.inbounds.protocols.vkTurnProxy.link')}
