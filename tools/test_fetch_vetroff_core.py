@@ -1,0 +1,81 @@
+import hashlib
+import importlib.util
+import io
+from pathlib import Path
+import struct
+import tarfile
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("vetroff", Path(__file__).with_name("fetch-vetroff-core.py"))
+core = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(core)
+
+
+def elf(machine=62, kind=3):
+    header = bytearray(b"\x7fELF\x02\x01" + b"\0" * 14)
+    struct.pack_into("<HH", header, 16, kind, machine)
+    return bytes(header)
+
+
+class VetrOFFArchiveTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.archive = self.root / "core.tar.gz"
+        self.payload = self.root / "payload"
+        self.payload.mkdir()
+        self.binary = "vetroff-core-linux-amd64"
+
+    def make_archive(self, machine=62, extra=None, bad_checksum=False):
+        files = {self.binary: elf(machine), "libcronet.so": elf(machine)}
+        files["SHA256SUMS"] = "".join(
+            f"{'0' * 64 if bad_checksum else hashlib.sha256(data).hexdigest()}  {name}\n"
+            for name, data in files.items()).encode()
+        with tarfile.open(self.archive, "w:gz") as package:
+            for name, data in files.items():
+                entry = tarfile.TarInfo(name)
+                entry.size = len(data)
+                package.addfile(entry, io.BytesIO(data))
+            if extra:
+                entry = tarfile.TarInfo(extra)
+                entry.type = tarfile.SYMTYPE
+                entry.linkname = "/etc/passwd"
+                package.addfile(entry)
+        return core.digest(self.archive)
+
+    def test_valid(self):
+        self.assertEqual(core.unpack(self.archive, self.payload, "amd64", self.make_archive()), self.binary)
+        self.assertTrue((self.payload / (self.binary + ".sha256")).is_file())
+
+    def test_wrong_digest(self):
+        self.make_archive()
+        with self.assertRaisesRegex(ValueError, "archive SHA-256"):
+            core.unpack(self.archive, self.payload, "amd64", "0" * 64)
+
+    def test_unsafe_extra(self):
+        with self.assertRaisesRegex(ValueError, "unsafe"):
+            core.unpack(self.archive, self.payload, "amd64", self.make_archive(extra="../escape"))
+
+    def test_wrong_architecture(self):
+        with self.assertRaisesRegex(ValueError, "ELF"):
+            core.unpack(self.archive, self.payload, "amd64", self.make_archive(machine=183))
+
+    def test_wrong_inner_checksum(self):
+        with self.assertRaisesRegex(ValueError, "Package checksum mismatch"):
+            core.unpack(self.archive, self.payload, "amd64", self.make_archive(bad_checksum=True))
+
+    def test_version_contract(self):
+        tags = ",".join(sorted(core.TAGS | {"with_purego"}))
+        core.verify_version("VetrOFF-Core 0.1.2\nTags: " + tags, "0.1.2")
+        with self.assertRaises(ValueError):
+            core.verify_version("VetrOFF-Core 0.1.2\nTags: with_purego", "0.1.2")
+
+    def test_refuse_live_destination(self):
+        with self.assertRaisesRegex(ValueError, "must not exist"):
+            core.stage("amd64", self.payload)
+
+
+if __name__ == "__main__":
+    unittest.main()

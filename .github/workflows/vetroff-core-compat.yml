@@ -5,6 +5,9 @@ on:
       - '.github/workflows/vetroff-core-compat.yml'
       - 'internal/hiddify/**'
       - 'internal/config/core_path*.go'
+      - 'tools/fetch-vetroff-core.py'
+      - 'tools/test_fetch_vetroff_core.py'
+      - 'deploy/vetroff/**'
       - 'internal/singbox/**'
       - 'internal/web/service/singbox*.go'
       - 'frontend/src/pages/singbox/**'
@@ -19,33 +22,36 @@ permissions:
   contents: read
 jobs:
   released-baseline:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - name: Test release staging security checks
+        run: python3 -m unittest discover -s tools -p test_fetch_vetroff_core.py
       - name: Fetch and authenticate pinned candidate
         id: download
         shell: bash
+        env:
+          CORE_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/vetroff-candidate"
-          mkdir -p "$dir"
-          archive="$dir/vetroff-core-linux-amd64.tar.gz"
-          curl --fail --location --retry 3 --max-time 300 \
-            https://github.com/SawaMEN/VetrOFF-Core/releases/download/v0.1.2/vetroff-core-linux-amd64.tar.gz \
-            -o "$archive"
-          echo "d01ad4b3b460a0eea6d428e702121cd37d57b2b6ef88dfe1d437f48e70b91c7a  $archive" | sha256sum -c -
-          tar -xzf "$archive" -C "$dir"
-          (cd "$dir" && sha256sum -c SHA256SUMS)
-          test -s "$dir/libcronet.so"
-          chmod 0755 "$dir/vetroff-core-linux-amd64"
-          echo "VETROFF_TEST_VERSION=0.1.2" >> "$GITHUB_ENV"
-          echo "VETROFF_TEST_BINARY=$dir/vetroff-core-linux-amd64" >> "$GITHUB_ENV"
-          echo "SINGBOX_TEST_BINARY=$dir/vetroff-core-linux-amd64" >> "$GITHUB_ENV"
-          echo "HIDDIFY_CONFIG_CHECK_BINARY=$dir/vetroff-core-linux-amd64" >> "$GITHUB_ENV"
+          python3 tools/fetch-vetroff-core.py --arch "$CORE_ARCH" --output "$dir"
+          echo "VETROFF_TEST_VERSION=$(python3 -c 'import json; print(json.load(open("deploy/vetroff/release-lock.json"))["version"])')" >> "$GITHUB_ENV"
+          echo "VETROFF_TEST_BINARY=$dir/vetroff-core-linux-$CORE_ARCH" >> "$GITHUB_ENV"
+          echo "SINGBOX_TEST_BINARY=$dir/vetroff-core-linux-$CORE_ARCH" >> "$GITHUB_ENV"
+          echo "HIDDIFY_CONFIG_CHECK_BINARY=$dir/vetroff-core-linux-$CORE_ARCH" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
       - name: Check managed core path selection
         run: go test ./internal/config -run '^TestOwnerCore' -count=1 -v -timeout=5m
@@ -60,6 +66,14 @@ jobs:
       - name: Check runtime traffic accounting and lifecycle independently
         if: always() && steps.download.outcome == 'success'
         run: go test ./internal/hiddify -run '^TestVetrOFFCandidateRawRuntimeAndStatistics$' -count=1 -v -timeout=5m
+
+      - name: Upload tested staged core
+        uses: actions/upload-artifact@v4
+        with:
+          name: vetted-vetroff-core-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/vetroff-candidate/
+          if-no-files-found: error
+          retention-days: 7
 
   warp-panel:
     runs-on: ubuntu-24.04
