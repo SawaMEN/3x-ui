@@ -47,45 +47,10 @@ jobs:
           echo "SINGBOX_TEST_BINARY=$dir/vetroff-core-linux-amd64" >> "$GITHUB_ENV"
           echo "HIDDIFY_CONFIG_CHECK_BINARY=$dir/vetroff-core-linux-amd64" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+      - name: Check managed core path selection
+        run: go test ./internal/config -run '^TestOwnerCore' -count=1 -v -timeout=5m
       - name: Check candidate identity and required panel capabilities
-        run: go test ./internal/hiddify -run '^Test(VetrOFFCandidatePanelContract|VetrOFFManagedRuntimeProfile) -count=1 -v -timeout=5m
-      - name: Check native configuration matrix independently
-        if: always() && steps.download.outcome == 'success'
-        run: go test ./internal/singbox -run '^Test(NativeOutboundBinaryMatrix|MASQUEBinaryConfig|WARPMASQUEBinaryConfig|VetrOFFWARPEndpointBinaryConfig|TranslateXrayWireGuardToEndpoint)$' -count=1 -v -timeout=5m
-      - name: Check translated protocol transport configurations independently
-        if: always() && steps.download.outcome == 'success'
-        run: go test ./internal/hiddify -run '^TestPinnedProtocolTransportMatrix$' -count=1 -v -timeout=5m
-      - name: Check runtime traffic accounting and lifecycle independently
-        if: always() && steps.download.outcome == 'success'
-        run: go test ./internal/hiddify -run '^TestVetrOFFCandidateRawRuntimeAndStatistics$' -count=1 -v -timeout=5m
-
-  warp-panel:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - name: Prepare embedded assets
-        run: mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep
-      - name: Test WARP migration and cache
-        run: go test ./internal/web/service -run '^(TestLegacyWARPTemplateMigration|TestWARPDeviceMASQUEIsNotMigrated|TestNativeWARPCache|Test.*WARPMASQUE.*|TestMASQUEClientDoesNotEnableWARPCache)$' -count=1 -v -timeout=5m
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci --no-audit --no-fund
-      - name: Check frontend types
-        working-directory: frontend
-        run: npm run typecheck
-      - name: Test new WARP editor and imports
-        working-directory: frontend
-        run: npm test -- src/test/masque-settings.test.ts src/test/singbox-outbound-modal.test.tsx
- -count=1 -v -timeout=5m
+        run: go test ./internal/hiddify -run '^Test(VetrOFFCandidatePanelContract|VetrOFFManagedRuntimeProfile)$' -count=1 -v -timeout=5m
       - name: Check native configuration matrix independently
         if: always() && steps.download.outcome == 'success'
         run: go test ./internal/singbox -run '^Test(NativeOutboundBinaryMatrix|MASQUEBinaryConfig|WARPMASQUEBinaryConfig|VetrOFFWARPEndpointBinaryConfig|TranslateXrayWireGuardToEndpoint)$' -count=1 -v -timeout=5m
