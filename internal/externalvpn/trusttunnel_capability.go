@@ -56,6 +56,14 @@ func CheckTrustTunnelQUICOnly(ctx context.Context) error {
 }
 
 func probeTrustTunnelQUICOnly(ctx context.Context, path string) error {
+	return probeTrustTunnelEndpoint(ctx, path, trustTunnelQUIC)
+}
+
+func probeTrustTunnelCombined(ctx context.Context, path string) error {
+	return probeTrustTunnelEndpoint(ctx, path, trustTunnelCombined)
+}
+
+func probeTrustTunnelEndpoint(ctx context.Context, path string, mode trustTunnelListenerMode) error {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -96,7 +104,7 @@ func probeTrustTunnelQUICOnly(ctx context.Context, path string) error {
 	if err := writePrivate(credentials, []byte("[[client]]\nusername = \"quic-probe\"\npassword = \"local-fixture-only\"\n")); err != nil {
 		return err
 	}
-	config, err := renderTrustTunnelEndpointConfig(bind, credentials, "127.0.0.1:1", metricsAddr, trustTunnelQUIC)
+	config, err := renderTrustTunnelEndpointConfig(bind, credentials, "127.0.0.1:1", metricsAddr, mode)
 	if err != nil {
 		return err
 	}
@@ -108,6 +116,9 @@ func probeTrustTunnelQUICOnly(ctx context.Context, path string) error {
 		return err
 	}
 	metrics.Close()
+	if mode == trustTunnelCombined {
+		guard.Close()
+	}
 	cmd := exec.CommandContext(ctx, path, vpn, hosts, "--jobs", "1")
 	cmd.Dir = folder
 	var output bytes.Buffer
@@ -138,11 +149,11 @@ func probeTrustTunnelQUICOnly(ctx context.Context, path string) error {
 	for {
 		select {
 		case <-done:
-			return fmt.Errorf("independent QUIC endpoint exited: %s", diagnostic())
+			return fmt.Errorf("TrustTunnel endpoint exited: %s", diagnostic())
 		case <-ctx.Done():
 			cancel()
 			<-done
-			return fmt.Errorf("independent QUIC endpoint readiness timed out (%s): %s", lastCheck, diagnostic())
+			return fmt.Errorf("TrustTunnel endpoint readiness timed out (%s): %s", lastCheck, diagnostic())
 		case <-ticker.C:
 			rows, err := readTrustTunnelMetrics(ctx, metricsAddr)
 			if err != nil {
@@ -162,9 +173,17 @@ func probeTrustTunnelQUICOnly(ctx context.Context, path string) error {
 				lastCheck = "UDP listener not bound"
 				continue
 			}
+			if mode == trustTunnelCombined {
+				conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", bind)
+				if err != nil {
+					lastCheck = "combined TCP listener not ready"
+					continue
+				}
+				conn.Close()
+			}
 			select {
 			case <-done:
-				return errors.New("independent QUIC endpoint exited during verification")
+				return errors.New("TrustTunnel endpoint exited during verification")
 			default:
 				return nil
 			}

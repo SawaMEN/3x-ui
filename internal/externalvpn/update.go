@@ -31,13 +31,8 @@ import (
 
 const maxExternalVPNArchiveSize int64 = 256 << 20
 
-// The fixed component tag is separate from panel rolling releases. Prefer
-// it only after both architecture assets have been published by the gated job.
-const (
-	trustTunnelPatchedVersion = "1.3.1-xui.1"
-	trustTunnelPatchedTag     = "trusttunnel-v" + trustTunnelPatchedVersion
-	trustTunnelPatchedAPI     = "https://api.github.com/repos/SawaMEN/3x-ui/releases/tags/" + trustTunnelPatchedTag
-)
+// Stable official tags only; a local patched suffix is not an upstream release.
+var trustTunnelOfficialTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 var (
 	externalVPNHTTPClient     = &http.Client{Timeout: 30 * time.Second}
@@ -217,42 +212,17 @@ func pingtunnelVersionSupported(version string) bool {
 }
 
 func fetchLatestRelease(ctx context.Context, spec releaseSpec) (githubRelease, error) {
-	if spec.protocol == model.TrustTunnel {
-		// Keep official updates available before the independent component
-		// release exists. An already patched install must not silently downgrade.
-		rel, err := githubrelease.Fetch(ctx, externalVPNHTTPClient, trustTunnelPatchedAPI)
-		if err == nil {
-			if rel.TagName != trustTunnelPatchedTag {
-				return githubRelease{}, errors.New("unexpected managed TrustTunnel release tag")
-			}
-			for _, arch := range []string{"amd64", "arm64"} {
-				asset, err := pickReleaseAsset(spec, rel, arch)
-				if err != nil || !validManagedTrustTunnelAsset(asset) {
-					return githubRelease{}, errors.New("managed TrustTunnel release is incomplete or missing SHA-256 metadata")
-				}
-			}
-			// Prefer official upstream if it is newer; never downgrade a
-			// newer installed endpoint to an older patched base.
-			official, err := githubrelease.Fetch(ctx, externalVPNHTTPClient, spec.api)
-			if err != nil {
-				return githubRelease{}, fmt.Errorf("compare official TrustTunnel release: %w", err)
-			}
-			if trustTunnelBaseVersionNewer(normalizeReleaseVersion(official.TagName), trustTunnelPatchedVersion) {
-				return official, nil
-			}
-			return rel, nil
-		}
-		var statusErr *githubrelease.HTTPError
-		if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusNotFound {
-			return githubRelease{}, fmt.Errorf("fetch managed TrustTunnel release: %w", err)
-		}
-	}
 	release, err := githubrelease.Fetch(ctx, externalVPNHTTPClient, spec.api)
 	if err != nil {
 		return githubRelease{}, fmt.Errorf("fetch %s release: %w", spec.protocol, err)
 	}
 	if normalizeReleaseVersion(release.TagName) == "" {
 		return githubRelease{}, fmt.Errorf("%s release API returned an empty tag", spec.protocol)
+	}
+	if spec.protocol == model.TrustTunnel {
+		if err := validateOfficialTrustTunnelRelease(spec, release); err != nil {
+			return githubRelease{}, err
+		}
 	}
 	return release, nil
 }
@@ -366,9 +336,19 @@ func Update(ctx context.Context, protocol model.Protocol) error {
 		if err != nil {
 			return err
 		}
-		if release.TagName == trustTunnelPatchedTag || splitRequired || strings.Contains(current, "-xui.") {
-			if err := probeTrustTunnelQUICOnly(ctx, stagedPath); err != nil {
-				return fmt.Errorf("TrustTunnel update rejected; existing binary preserved: %w", err)
+		// Every candidate must start the combined endpoint before it can
+		// replace an installed executable. Keep the legacy split capability
+		// gate until its saved listeners have a verified redirect path.
+		if err := probeTrustTunnelCombined(ctx, stagedPath); err != nil {
+			return fmt.Errorf("official TrustTunnel candidate rejected; existing binary preserved: %w", err)
+		}
+		if splitRequired {
+			if TrustTunnelRedirectEnabled() {
+				if err := validateSavedTrustTunnelRedirects(ctx); err != nil {
+					return fmt.Errorf("TrustTunnel update rejected; existing binary preserved: %w", err)
+				}
+			} else if err := probeTrustTunnelQUICOnly(ctx, stagedPath); err != nil {
+				return fmt.Errorf("saved split listeners require migration before switching to official TrustTunnel: %w", err)
 			}
 		}
 	}
@@ -572,11 +552,58 @@ func copyExtractedBinary(path string, source io.Reader) error {
 	return nil
 }
 
-func validManagedTrustTunnelAsset(asset releaseAsset) bool {
-	digest, ok := strings.CutPrefix(asset.Digest, "sha256:")
-	_, err := hex.DecodeString(digest)
-	return ok && len(digest) == 64 && err == nil &&
-		asset.URL == "https://github.com/SawaMEN/3x-ui/releases/download/"+trustTunnelPatchedTag+"/"+asset.Name
+// Verify both architecture assets before exposing an official update.
+func validateOfficialTrustTunnelRelease(spec releaseSpec, release githubRelease) error {
+	if !trustTunnelOfficialTag.MatchString(release.TagName) {
+		return errors.New("TrustTunnel release is not an official stable version tag")
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		asset, err := pickReleaseAsset(spec, release, arch)
+		if err != nil {
+			return err
+		}
+		digest, ok := strings.CutPrefix(asset.Digest, "sha256:")
+		_, digestErr := hex.DecodeString(digest)
+		expectedURL := "https://github.com/TrustTunnel/TrustTunnel/releases/download/" + release.TagName + "/" + asset.Name
+		count := 0
+		for _, other := range release.Assets {
+			if other.Name == asset.Name {
+				count++
+			}
+		}
+		if !ok || len(digest) != 64 || digestErr != nil || asset.URL != expectedURL || count != 1 {
+			return fmt.Errorf("official TrustTunnel %s archive has invalid provenance or SHA-256 metadata", arch)
+		}
+	}
+	return nil
+}
+
+func validateSavedTrustTunnelRedirects(ctx context.Context) error {
+	db := database.GetDB()
+	if db == nil {
+		return errors.New("cannot verify saved TrustTunnel listeners without database")
+	}
+	var rows []model.Inbound
+	if err := db.WithContext(ctx).Where("protocol = ? AND node_id IS NULL", model.TrustTunnel).Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		var settings Settings
+		if err := json.Unmarshal([]byte(row.Settings), &settings); err != nil {
+			return err
+		}
+		if settings.TrustTunnelQUICBind == "" {
+			continue
+		}
+		inst := Instance{ID:row.Id, Protocol:row.Protocol, Listen:row.Listen, Port:row.Port, Settings:settings, TrustTunnelQUICBind:settings.TrustTunnelQUICBind}
+		if _, err := planTrustTunnelRedirect(inst); err != nil {
+			return fmt.Errorf("saved TrustTunnel inbound %d: %w", row.Id, err)
+		}
+		if err := CheckTrustTunnelSharedIngress(ctx, inst.TrustTunnelQUICBind); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func trustTunnelBaseVersionNewer(a, b string) bool {

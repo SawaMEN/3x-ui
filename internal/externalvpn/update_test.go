@@ -172,50 +172,88 @@ func TestPingtunnelMinimumSupportedRelease(t *testing.T) {
 	}
 }
 
-func TestManagedTrustTunnelReleaseVersionAndIntegrity(t *testing.T) {
+func TestOfficialTrustTunnelReleaseVersionAndIntegrity(t *testing.T) {
 	spec, err := releaseSpecFor(model.TrustTunnel)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if got := normalizeReleaseVersion(trustTunnelPatchedTag); got != trustTunnelPatchedVersion {
-		t.Fatalf("managed tag normalized to %q", got)
-	}
-	if got := parseExternalVersion("trusttunnel_endpoint " + trustTunnelPatchedVersion); got != trustTunnelPatchedVersion {
-		t.Fatalf("managed binary version parsed as %q", got)
 	}
 	for _, tc := range []struct {
 		a, b string
 		want bool
 	}{
-		{"1.4.0", trustTunnelPatchedVersion, true},
-		{"1.3.1", trustTunnelPatchedVersion, false},
-		{"1.3.0", trustTunnelPatchedVersion, false},
+		{"1.4.0", "1.3.1-xui.1", true},
+		{"1.3.1", "1.3.1-xui.1", false},
+		{"1.3.0", "1.3.1-xui.1", false},
 		{"1.10.0", "1.9.9", true},
 		{"2.0.0", "1.99.99", true},
-		{"", trustTunnelPatchedVersion, false},
 	} {
 		if got := trustTunnelBaseVersionNewer(tc.a, tc.b); got != tc.want {
 			t.Fatalf("compare %q with %q = %v", tc.a, tc.b, got)
 		}
 	}
-	for arch, platform := range map[string]string{"amd64": "x86_64", "arm64": "aarch64"} {
-		name := "trusttunnel-v" + trustTunnelPatchedVersion + "-linux-" + platform + ".tar.gz"
-		asset := releaseAsset{
-			Name: name, URL: "https://github.com/SawaMEN/3x-ui/releases/download/" + trustTunnelPatchedTag + "/" + name,
-			Digest: "sha256:1343462835cbb1f7631c393c1090169aee14f90129e0922c7ec1d58fd40b0647",
+	release := officialTrustTunnelFixture()
+	if err := validateOfficialTrustTunnelRelease(spec, release); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*githubRelease){
+		func(r *githubRelease) { r.TagName = "trusttunnel-v1.3.1-xui.1" },
+		func(r *githubRelease) { r.TagName = "v1.3.2-rc.1" },
+		func(r *githubRelease) { r.Assets = r.Assets[:1] },
+		func(r *githubRelease) { r.Assets[0].Digest = "" },
+		func(r *githubRelease) { r.Assets[0].Digest = "sha256:invalid" },
+		func(r *githubRelease) { r.Assets[0].URL = "https://github.com/SawaMEN/3x-ui/releases/download/v1.3.1/" + r.Assets[0].Name },
+		func(r *githubRelease) { r.Assets = append(r.Assets, r.Assets[0]) },
+	} {
+		r := officialTrustTunnelFixture()
+		change(&r)
+		if err := validateOfficialTrustTunnelRelease(spec, r); err == nil {
+			t.Fatal("accepted unofficial or incomplete release", r)
 		}
-		got, err := pickReleaseAsset(spec, githubRelease{TagName: trustTunnelPatchedTag, Assets: []releaseAsset{asset}}, arch)
-		if err != nil || !validManagedTrustTunnelAsset(got) {
-			t.Fatalf("managed %s asset rejected: %v", arch, err)
+	}
+}
+
+func officialTrustTunnelFixture() githubRelease {
+	r := githubRelease{TagName:"v1.3.1"}
+	for _, arch := range []string{"x86_64", "aarch64"} {
+		name := "trusttunnel-v1.3.1-linux-"+arch+".tar.gz"
+		r.Assets = append(r.Assets, releaseAsset{Name:name,
+			URL:"https://github.com/TrustTunnel/TrustTunnel/releases/download/v1.3.1/"+name,
+			Digest:"sha256:1343462835cbb1f7631c393c1090169aee14f90129e0922c7ec1d58fd40b0647"})
+	}
+	return r
+}
+
+func TestTrustTunnelFetchesOnlyOfficialRelease(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/repos/TrustTunnel/TrustTunnel/releases/latest" {
+			t.Errorf("unexpected release source: %s", r.URL.Path)
+			http.Error(w, "unofficial source", http.StatusBadRequest)
+			return
 		}
-		for _, invalid := range []releaseAsset{
-			{Name: asset.Name, URL: asset.URL},
-			{Name: asset.Name, URL: asset.URL, Digest: "sha256:invalid"},
-			{Name: asset.Name, URL: "https://example.invalid/" + name, Digest: asset.Digest},
-		} {
-			if validManagedTrustTunnelAsset(invalid) {
-				t.Fatal("accepted unverified managed archive")
-			}
-		}
+		_ = json.NewEncoder(w).Encode(officialTrustTunnelFixture())
+	}))
+	defer server.Close()
+	old := externalVPNHTTPClient
+	externalVPNHTTPClient = &http.Client{Transport:hysteriaTestTransport{target:server.URL}}
+	t.Cleanup(func(){externalVPNHTTPClient = old})
+	spec, err := releaseSpecFor(model.TrustTunnel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := fetchLatestRelease(context.Background(), spec)
+	if err != nil || release.TagName != "v1.3.1" || calls.Load() != 1 {
+		t.Fatal(release, err, calls.Load())
+	}
+}
+
+func TestTrustTunnelOfficialCombinedCapability(t *testing.T) {
+	path := os.Getenv("TRUSTTUNNEL_TEST_BINARY")
+	if path == "" {
+		t.Skip("set TRUSTTUNNEL_TEST_BINARY to official endpoint")
+	}
+	if err := probeTrustTunnelCombined(t.Context(), path); err != nil {
+		t.Fatal(err)
 	}
 }
