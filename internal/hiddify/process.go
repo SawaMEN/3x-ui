@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/config"
 	"github.com/SawaMEN/3x-ui/v3/internal/singbox"
@@ -42,6 +43,32 @@ func packagedCoreIdentity() (string, string) {
 
 const VetrOFFTargetVersion = "0.1.2"
 
+// Each panel release carries the exact selected VetrOFF release manifest.
+// Compatibility is enforced by native CI before publication; runtime still
+// verifies the actual binary version and required build capabilities.
+func packagedVetrOFFVersion() string {
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(GetBinaryPath()), "vetroff-release.json"))
+	if err != nil {
+		return "invalid-vetroff-manifest"
+	}
+	var manifest struct {
+		Version       string `json:"version"`
+		Repository    string `json:"repository"`
+		ReleaseCommit string `json:"release_commit"`
+		Arch          string `json:"arch"`
+		ArchiveSHA256 string `json:"archive_sha256"`
+	}
+	if json.Unmarshal(data, &manifest) != nil ||
+		manifest.Repository != "SawaMEN/VetrOFF-Core" ||
+		manifest.Arch != runtime.GOARCH ||
+		!regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(manifest.Version) ||
+		!regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(manifest.ReleaseCommit) ||
+		!regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(manifest.ArchiveSHA256) {
+		return "invalid-vetroff-manifest"
+	}
+	return manifest.Version
+}
+
 func newVetrOFFProcess(path, binary, version string, isolated bool) *singbox.Process {
 	return singbox.NewProcessWithOptions(path, singbox.ProcessOptions{
 		Binary: binary, RunCommand: "srun", VersionPrefix: "VetrOFF-Core ",
@@ -53,7 +80,7 @@ func newVetrOFFProcess(path, binary, version string, isolated bool) *singbox.Pro
 
 func NewProcess(path string, isolated bool) *singbox.Process {
 	if config.UseVetrOFFOwnerCore() {
-		return newVetrOFFProcess(path, GetBinaryPath(), VetrOFFTargetVersion, isolated)
+		return newVetrOFFProcess(path, GetBinaryPath(), packagedVetrOFFVersion(), isolated)
 	}
 	version, revision := packagedCoreIdentity()
 	return singbox.NewProcessWithOptions(path, singbox.ProcessOptions{

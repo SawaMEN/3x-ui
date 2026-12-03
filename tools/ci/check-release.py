@@ -98,7 +98,7 @@ def check(root, arch, revision):
     panel_version = subprocess.check_output([str(root / "x-ui"), "-v"], text=True, timeout=30)
     validate_version(panel_version, revision, os.environ.get("GITHUB_REF", ""))
     if vetroff:
-        expected = json.loads(Path("deploy/vetroff/release-lock.json").read_text())
+        expected = json.loads(os.environ["CORE_RELEASE_LOCK"])
         selected = os.environ.get("CORE_RELEASE_TAG", "")
         if (selected != "v" + expected["version"]
                 or actual.get("version") != expected["version"]

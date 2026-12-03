@@ -72,6 +72,36 @@ class VetrOFFArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             core.verify_version("VetrOFF-Core 0.1.2\nTags: with_purego", "0.1.2")
 
+    def release(self, version="0.2.0", missing=None, draft=False, prerelease=False):
+        tag = "v" + version
+        assets = []
+        for arch in ("amd64", "arm64"):
+            if arch == missing:
+                continue
+            name = f"vetroff-core-linux-{arch}.tar.gz"
+            assets.append({"name": name, "state": "uploaded", "size": 1,
+                           "digest": "sha256:" + "a" * 64,
+                           "browser_download_url": f"https://github.com/SawaMEN/VetrOFF-Core/releases/download/{tag}/{name}"})
+        return {"tag_name": tag, "target_commitish": "b" * 40, "published_at": "2026-12-03T00:00:00Z",
+                "draft": draft, "prerelease": prerelease, "assets": assets}
+
+    def test_resolve_latest_complete(self):
+        releases = [self.release("0.3.0", missing="arm64"),
+                    self.release("0.2.1", prerelease=True),
+                    self.release("0.2.2", draft=True),
+                    self.release("0.1.2"), self.release("0.2.0")]
+        self.assertEqual(core.resolve_latest(releases)["version"], "0.2.0")
+
+    def test_reject_unverified_or_incomplete(self):
+        bad = self.release()
+        bad["assets"][0]["digest"] = None
+        with self.assertRaises(ValueError):
+            core.resolve_latest([bad, self.release(missing="amd64")])
+
+    def test_refuse_older_than_baseline(self):
+        with self.assertRaises(ValueError):
+            core.resolve_latest([self.release("0.1.1")])
+
     def test_refuse_live_destination(self):
         with self.assertRaisesRegex(ValueError, "must not exist"):
             core.stage("amd64", self.payload)

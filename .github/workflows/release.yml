@@ -37,19 +37,22 @@ concurrency:
 
 jobs:
   resolve-core:
-    name: Select reviewed VetrOFF-Core release once
+    name: Select latest complete stable VetrOFF-Core once
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+      lock: ${{ steps.release.outputs.lock }}
     steps:
       - uses: actions/checkout@v7
-      - name: Resolve reviewed VetrOFF-Core release
+      - name: Resolve latest complete stable VetrOFF-Core
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=$(python3 -c 'import json; print("v"+json.load(open("deploy/vetroff/release-lock.json"))["version"])')
+          lock=$(python3 tools/fetch-vetroff-core.py --latest-lock)
+          tag=$(python3 -c 'import json,sys; print("v"+json.loads(sys.argv[1])["version"])' "$lock")
+          echo "lock=$lock" >> "$GITHUB_OUTPUT"
           test -n "$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Using verified stable core release $tag"
@@ -308,16 +311,18 @@ jobs:
           set -euo pipefail
           python3 tools/build-speed-components.py --component mieru --output "$PWD/x-ui/bin"
 
-      - name: Download and verify reviewed VetrOFF-Core
+      - name: Download and verify selected stable VetrOFF-Core
         env:
           GOARCH: ${{ matrix.platform }}
           CORE_RELEASE_TAG: ${{ needs.resolve-core.outputs.tag }}
+          CORE_RELEASE_LOCK: ${{ needs.resolve-core.outputs.lock }}
         run: |
           set -euo pipefail
+          printf '%s\n' "$CORE_RELEASE_LOCK" > "$RUNNER_TEMP/vetroff-lock.json"
           python3 -m unittest discover -s tools -p test_fetch_vetroff_core.py
           python3 -m unittest discover -s tools -p test_manage_vetroff_core.py
           stage="$RUNNER_TEMP/vetroff-package"
-          python3 tools/fetch-vetroff-core.py --arch "$GOARCH" --output "$stage"
+          python3 tools/fetch-vetroff-core.py --release-lock "$RUNNER_TEMP/vetroff-lock.json" --arch "$GOARCH" --output "$stage"
           cp -a "$stage/." x-ui/bin/
           printf 'vetroff\n' > x-ui/bin/owner-core
           (cd x-ui/bin && sha256sum -c SHA256SUMS)
@@ -373,6 +378,7 @@ jobs:
       - name: Package
         env:
           CORE_RELEASE_TAG: ${{ needs.resolve-core.outputs.tag }}
+          CORE_RELEASE_LOCK: ${{ needs.resolve-core.outputs.lock }}
         run: |
           for component in pingtunnel trusttunnel_endpoint caddy-naive hysteria sudoku-tunnel sudoku.version optional/sudoku vetroff vetroff-bundle; do
             test ! -e "x-ui/bin/$component"

@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -30,8 +31,8 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def read_lock():
-    data = json.loads(LOCK.read_text())
+def read_lock(path=LOCK):
+    data = json.loads(path.read_text())
     if (data["repository"] != "SawaMEN/VetrOFF-Core"
             or not re.fullmatch(r"\d+\.\d+\.\d+", data["version"])
             or not re.fullmatch(r"[a-f0-9]{40}", data["release_commit"])
@@ -40,6 +41,58 @@ def read_lock():
                    for s in data["archives"].values())):
         raise ValueError("Invalid reviewed VetrOFF release lock")
     return data
+
+
+def release_snapshot(release):
+    """Use only published stable releases with both uploaded digest-bearing assets."""
+    tag = release.get("tag_name", "")
+    commit = release.get("target_commitish", "")
+    if (release.get("draft") or release.get("prerelease") or not release.get("published_at")
+            or not re.fullmatch(r"v\d+\.\d+\.\d+", tag)
+            or not re.fullmatch(r"[a-f0-9]{40}", commit)):
+        return None
+    assets = {asset["name"]: asset for asset in release.get("assets", [])}
+    archives = {}
+    for arch in MACHINES:
+        name = f"vetroff-core-linux-{arch}.tar.gz"
+        asset = assets.get(name, {})
+        digest = asset.get("digest") or ""
+        if (asset.get("state") != "uploaded" or not 0 < (asset.get("size") or 0) <= LIMIT
+                or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest)
+                or asset.get("browser_download_url") !=
+                f"https://github.com/SawaMEN/VetrOFF-Core/releases/download/{tag}/{name}"):
+            return None
+        archives[arch] = digest.removeprefix("sha256:")
+    return {"version": tag[1:], "repository": "SawaMEN/VetrOFF-Core",
+            "release_commit": commit, "archives": archives}
+
+
+def resolve_latest(releases):
+    ready = [(release, release_snapshot(release)) for release in releases]
+    ready = [(release, snapshot) for release, snapshot in ready if snapshot]
+    if not ready:
+        raise ValueError("No complete stable VetrOFF release for both architectures")
+    # Never select an older version than the tested migration baseline.
+    version_key = lambda snapshot: tuple(map(int, snapshot["version"].split(".")))
+    ready = [(release, snapshot) for release, snapshot in ready
+             if version_key(snapshot) >= version_key(read_lock())]
+    if not ready:
+        raise ValueError("No complete release meeting the minimum supported version")
+    return max(ready, key=lambda pair: (version_key(pair[1]), pair[0]["published_at"]))[1]
+
+
+def fetch_latest():
+    headers = {"User-Agent": "3x-ui-vetroff-release-resolver",
+               "Accept": "application/vnd.github+json"}
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    url = "https://api.github.com/repos/SawaMEN/VetrOFF-Core/releases?per_page=100"
+    with urlopen(Request(url, headers=headers), timeout=60) as response:
+        releases = json.load(response)
+    if not isinstance(releases, list):
+        raise ValueError("Invalid VetrOFF releases response")
+    return resolve_latest(releases)
 
 
 def download(url, destination):
@@ -109,8 +162,8 @@ def unpack(archive, directory, arch, expected):
     return binary
 
 
-def stage(arch, output, archive=None):
-    lock = read_lock()
+def stage(arch, output, archive=None, release_lock=None):
+    lock = read_lock(release_lock or LOCK)
     if output.exists() or output.is_symlink():
         raise ValueError("Staging output must not exist; live replacement is prohibited")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -147,11 +200,20 @@ def stage(arch, output, archive=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--arch", choices=tuple(MACHINES), required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--latest-lock", action="store_true", help="Resolve the latest complete stable release once")
+    parser.add_argument("--release-lock", type=Path, help="Snapshot resolved by the release build")
+    parser.add_argument("--arch", choices=tuple(MACHINES))
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--archive", type=Path, help="Local archive; the same pinned digest is required")
     args = parser.parse_args()
-    stage(args.arch, args.output, args.archive)
+    if args.latest_lock:
+        if args.arch or args.output or args.archive or args.release_lock:
+            parser.error("--latest-lock is a standalone operation")
+        print(json.dumps(fetch_latest(), separators=(",", ":")))
+    else:
+        if not args.arch or args.output is None:
+            parser.error("--arch and --output are required")
+        stage(args.arch, args.output, args.archive, args.release_lock)
 
 
 if __name__ == "__main__":
