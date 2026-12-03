@@ -36,7 +36,7 @@ export default function TelemtDCDiagnostics() {
         signal: controller.signal, silent: true,
       });
       if (controller.signal.aborted) return;
-      if (result?.success && result.obj) {
+      if (result?.success && Array.isArray(result.obj?.instances)) {
         setSnapshot(result.obj);
         setError('');
       } else setError(result?.msg || 'Диагностика недоступна');
