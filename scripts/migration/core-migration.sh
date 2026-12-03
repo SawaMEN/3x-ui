@@ -100,6 +100,16 @@ core_migration_prune_snapshots() {
 
 # Compare executable identities, rather than panel versions or file timestamps.
 # Failure to inspect either binary falls back to the normal validated upgrade.
+# Choose the owner from the incoming package, never from an arbitrary filename.
+core_migration_package_binary() {
+    local marker="$1/owner-core"
+    if [[ -e "$marker" || -L "$marker" ]]; then
+        [[ -f "$marker" && ! -L "$marker" && "$(cat "$marker")" == vetroff ]] || return 1
+        printf 'vetroff-core-linux-%s\n' "$(arch)"
+    else
+        printf 'hiddify-core-linux-%s\n' "$(arch)"
+    fi
+}
 core_migration_core_version() {
     local binary="$1" output
     [[ -x "$binary" ]] && command -v timeout >/dev/null 2>&1 || return 1
@@ -110,7 +120,13 @@ core_migration_core_version() {
 
 core_migration_select_core() {
     local current="${XUI_BIN_FOLDER:-$xui_folder/bin}" incoming="$cm_stage/x-ui/bin"
-    local binary="hiddify-core-linux-$(arch)" installed_version release_version asset
+    local binary installed_version release_version asset
+    binary=$(core_migration_package_binary "$incoming") || return 1
+    if [[ "$binary" == vetroff-core-* ]]; then
+        cm_core_tar_args=()
+        cm_reuse_core=0
+        return 0
+    fi
     cm_core_tar_args=()
     cm_reuse_core=0
     [[ "$current" == /* ]] || current="$xui_folder/$current"
@@ -202,8 +218,24 @@ core_migration_prepare_archive() {
         systemctl is-active --quiet x-ui && cm_was_running=1
         systemctl is-enabled --quiet x-ui && cm_was_enabled=1
     fi
-    [[ -x "$cm_stage/x-ui/x-ui" && -s "$cm_stage/x-ui/bin/hiddify-core-linux-$(arch)" ]] || return 1
-    XUI_BIN_FOLDER="$cm_stage/x-ui/bin" "$cm_stage/x-ui/x-ui" core-migrate --check-binary || return 1
+    local incoming="$cm_stage/x-ui/bin" binary current_binary
+    binary=$(core_migration_package_binary "$incoming") || return 1
+    current_binary=$(core_migration_package_binary "$XUI_BIN_FOLDER") || return 1
+    if [[ -e "$xui_folder/.vetroff-rollback" ]]; then
+        echo "Experimental VetrOFF activation has a recovery snapshot; roll it back before upgrading." >&2
+        return 1
+    fi
+    if [[ "$current_binary" == vetroff-core-* && "$binary" != vetroff-core-* ]]; then
+        echo "Refusing downgrade from VetrOFF-Core to a legacy owner archive" >&2
+        return 1
+    fi
+    if [[ "$binary" == vetroff-core-* ]]; then
+        [[ "${XUI_OWNER_CORE:-vetroff}" == vetroff ]] || { echo "Remove conflicting XUI_OWNER_CORE override" >&2; return 1; }
+        [[ -s "$incoming/vetroff-release.json" && -s "$incoming/libcronet.so" ]] || return 1
+        (cd "$incoming" && sha256sum -c "$binary.sha256" && sha256sum -c libcronet.so.sha256) || return 1
+    fi
+    [[ -x "$cm_stage/x-ui/x-ui" && -s "$incoming/$binary" ]] || return 1
+    XUI_OWNER_CORE= XUI_BIN_FOLDER="$incoming" "$cm_stage/x-ui/x-ui" core-migrate --check-binary || return 1
     core_migration_select_core
 }
 core_migration_begin() {
@@ -251,7 +283,7 @@ core_migration_restore_custom_bin_files() {
         rel="${asset#"$source"/}"
         case "$rel" in
             config.json | mtg-linux-* | mtproto | mtproto/* | tuic | tuic/* | mieru | mieru/* | \
-            hiddify-core-linux-* | \
+            hiddify-core-linux-* | vetroff-core-linux-* | owner-core | vetroff-release.json | target.json | SHA256SUMS | \
             telemt | telemt-* | README.md | LICENSE) continue ;;
         esac
         # Standalone cores and their generated configurations are selected by
@@ -313,7 +345,9 @@ core_migration_install_managed_bin() {
     if [[ "$XUI_BIN_FOLDER" == "$xui_folder/bin" && ! -L "$XUI_BIN_FOLDER" ]]; then return 0; fi
     mkdir -p "$XUI_BIN_FOLDER" || return 1
     core_migration_copy_managed_assets "$cm_stage/x-ui/bin" "$XUI_BIN_FOLDER" || return 1
-    chmod +x "$XUI_BIN_FOLDER/hiddify-core-linux-$(arch)" || return 1
+    local binary
+    binary=$(core_migration_package_binary "$cm_stage/x-ui/bin") || return 1
+    chmod +x "$XUI_BIN_FOLDER/$binary" || return 1
 }
 core_migration_commit() {
     "$xui_folder/x-ui" core-migrate --verify-running || return 1

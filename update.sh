@@ -1498,7 +1498,11 @@ update_x-ui() {
     fi
     chmod +x x-ui > /dev/null 2>&1
 
-    chmod +x x-ui "bin/hiddify-core-linux-${machine_arch}" || _fail "Modified Sing-box binary missing"
+    local owner_binary="hiddify-core-linux-${machine_arch}"
+    if [[ -f bin/owner-core && "$(cat bin/owner-core)" == vetroff ]]; then
+        owner_binary="vetroff-core-linux-${machine_arch}"
+    fi
+    chmod +x x-ui "bin/$owner_binary" || _fail "Managed core binary missing"
     # Sudoku is downloaded explicitly from its component card.
     rm -rf -- bin/optional/sudoku
     # Release archives may contain Telemt, but it must stay opt-in.

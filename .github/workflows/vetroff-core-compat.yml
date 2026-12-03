@@ -10,6 +10,10 @@ on:
       - 'tools/manage-vetroff-core.py'
       - 'tools/test_manage_vetroff_core.py'
       - 'scripts/runtime/**'
+      - 'scripts/migration/**'
+      - 'install.sh'
+      - 'update.sh'
+      - 'tools/test-core-migration-shell.py'
       - 'deploy/vetroff/**'
       - 'internal/singbox/**'
       - 'internal/web/service/singbox*.go'
@@ -44,7 +48,9 @@ jobs:
         run: |
           python3 -m unittest discover -s tools -p test_fetch_vetroff_core.py
           python3 -m unittest discover -s tools -p test_manage_vetroff_core.py
-          for script in scripts/runtime/hiddify-core-update.sh scripts/runtime/x-ui.sh scripts/runtime/x-ui-core.sh; do
+          python3 tools/test-core-migration-shell.py
+          python3 -m unittest discover -s tools/ci -p test_release_version.py
+          for script in scripts/runtime/hiddify-core-update.sh scripts/runtime/x-ui.sh scripts/runtime/x-ui-core.sh scripts/migration/core-migration.sh install.sh update.sh; do
             bash -n "$script"
           done
       - name: Fetch and authenticate pinned candidate

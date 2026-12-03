@@ -30,13 +30,13 @@ case "$mode" in
 check) [[ "${FAIL_PREFLIGHT:-0}" == 0 ]];;
 backup) mkdir "$dir"; cp "$TEST_DB" "$dir/database";;
 restore) cp "$dir/database" "$TEST_DB";;
-apply) [[ -x "$XUI_BIN_FOLDER/hiddify-core-linux-amd64" ]]; printf 'new-core\n' > "$TEST_DB"; [[ "${FAIL_APPLY:-0}" == 0 ]];;
+apply) binary=hiddify-core-linux-amd64; [[ ! -f "$XUI_BIN_FOLDER/owner-core" ]] || binary=vetroff-core-linux-amd64; [[ -x "$XUI_BIN_FOLDER/$binary" ]]; printf 'new-core\n' > "$TEST_DB"; [[ "${FAIL_APPLY:-0}" == 0 ]];;
 verify) [[ "${FAIL_VERIFY:-0}" == 0 ]];;
 esac
 '''
 
 class ReleaseMigrationTests(unittest.TestCase):
-    def run_case(self, mode, relative_link=False, alpine=False):
+    def run_case(self, mode, relative_link=False, alpine=False, vetroff=False):
         with tempfile.TemporaryDirectory() as raw:
             base = Path(raw)
             old = base / "x-ui"
@@ -69,6 +69,17 @@ class ReleaseMigrationTests(unittest.TestCase):
             (bundle / "x-ui").chmod(0o700)
             (bundle / "bin" / "hiddify-core-linux-amd64").write_text("modified-sing-box")
             (bundle / "bin" / "hiddify-core-linux-amd64").chmod(0o700)
+            if vetroff:
+                import hashlib
+                bin_dir = bundle / "bin"
+                binary = bin_dir / "vetroff-core-linux-amd64"
+                (bin_dir / "hiddify-core-linux-amd64").rename(binary)
+                (bin_dir / "owner-core").write_text("vetroff\n")
+                (bin_dir / "vetroff-release.json").write_text("{}")
+                (bin_dir / "libcronet.so").write_text("new-cronet")
+                for member in (binary, bin_dir / "libcronet.so"):
+                    (bin_dir / (member.name + ".sha256")).write_text(
+                        hashlib.sha256(member.read_bytes()).hexdigest() + "  " + member.name + "\n")
             archive = base / "release.tar.gz"
             with tarfile.open(archive, "w:gz") as target:
                 target.add(bundle, arcname="x-ui")
@@ -145,7 +156,11 @@ if core_migration_apply; then
         [[ -f "$xui_folder/bin/custom-key" || -f "$XUI_BIN_FOLDER/custom-key" ]]
         [[ -e "$xui_folder/bin/xray-linux-amd64" ]]
         [[ -e "$xui_folder/bin/sing-box-linux-amd64" ]]
-        [[ -f "$xui_folder/bin/hiddify-core-linux-amd64" ]]
+        if [[ "${TEST_VETROFF:-0}" == 1 ]]; then
+            [[ -f "$xui_folder/bin/vetroff-core-linux-amd64" && "$(cat "$XUI_BIN_FOLDER/owner-core")" == vetroff ]]
+        else
+            [[ -f "$xui_folder/bin/hiddify-core-linux-amd64" ]]
+        fi
         [[ "$(cat "$xui_folder/bin/xray-config.json")" == custom-config ]]
         [[ "$(cat "$xui_folder/bin/sing-box-config.json")" == custom-config ]]
         [[ -e "$XUI_BIN_FOLDER/xray-linux-amd64" ]]
@@ -183,7 +198,7 @@ fi
 '''
             env = dict(os.environ, TEST_ROOT=raw, TEST_DB=str(database), TEST_RELEASE="alpine" if alpine else "debian",
                        TEST_LOG=str(base / "commands"), HELPER=str(ROOT / "scripts/migration/core-migration.sh"),
-                       ARCHIVE=str(archive), CASE=mode, SIM_ENABLED="0" if mode in ("disabled", "missing_unit_failure", "missing_service") else "1",
+                       ARCHIVE=str(archive), CASE=mode, TEST_VETROFF="1" if vetroff else "0", SIM_ENABLED="0" if mode in ("disabled", "missing_unit_failure", "missing_service") else "1",
                        SIM_RUNNING="0" if mode in ("stopped_failure", "missing_unit_failure", "missing_service") else "1")
             result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -369,6 +384,11 @@ done
     def test_relative_symlink_bin_rollback(self): self.run_case("symlink_verify", relative_link=True)
     def test_symlink_bin_success(self): self.run_case("symlink_success")
     def test_symlink_bin_rollback(self): self.run_case("symlink_verify")
+
+    def test_vetroff_package_success(self): self.run_case("success", vetroff=True)
+    def test_vetroff_package_rollback(self): self.run_case("verify", vetroff=True)
+    def test_vetroff_external_bin_success(self): self.run_case("external_success", vetroff=True)
+    def test_vetroff_external_bin_rollback(self): self.run_case("external_verify", vetroff=True)
 
     def test_success_removes_verified_recovery_snapshot(self): self.run_case("success")
     def test_external_bin_cleanup_removes_snapshot(self): self.run_case("external_success")

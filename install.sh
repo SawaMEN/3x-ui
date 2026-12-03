@@ -1785,7 +1785,9 @@ prepare_release_migration() {
         trap 'exit 130' INT
         core_migration_prepare_archive "$cm_archive" || return 1
     else
-        if grep -Fxq "x-ui/bin/hiddify-core-linux-$(arch)" <<< "$cm_listing" ||
+        if grep -Fxq "x-ui/bin/vetroff-core-linux-$(arch)" <<< "$cm_listing" ||
+            [[ -f "$cm_installed_bin/owner-core" || -f "$xui_folder/bin/owner-core" ]] ||
+            grep -Fxq "x-ui/bin/hiddify-core-linux-$(arch)" <<< "$cm_listing" ||
             [[ -f "$cm_installed_bin/hiddify-core-linux-$(arch)" || -f "$xui_folder/bin/hiddify-core-linux-$(arch)" ]]; then
             echo "Release is missing its migration helper or would downgrade a migrated panel; installation was not changed" >&2
             return 1
@@ -2141,7 +2143,11 @@ install_x-ui() {
     # Check the system's architecture and rename the file accordingly.
     chmod +x x-ui || exit 1
     if declare -F core_migration_prepare_archive >/dev/null; then
-        chmod +x "bin/hiddify-core-linux-$(arch)" || exit 1
+        if [[ -f bin/owner-core && "$(cat bin/owner-core)" == vetroff ]]; then
+            chmod +x "bin/vetroff-core-linux-$(arch)" || exit 1
+        else
+            chmod +x "bin/hiddify-core-linux-$(arch)" || exit 1
+        fi
     else
         chmod +x "bin/xray-linux-$(arch)" || exit 1
     fi
