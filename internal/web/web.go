@@ -172,7 +172,11 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	engine := gin.New()
 	engine.Use(middleware.RequestFailures(), middleware.Recovery())
 	if config.IsDebug() {
-		engine.Use(gin.Logger())
+		engine.Use(gin.LoggerWithConfig(gin.LoggerConfig{
+			Skip: func(c *gin.Context) bool {
+				return strings.HasSuffix(c.Request.URL.Path, "/panel/api/server/vk-turn-proxy/vk-auth/callback")
+			},
+		}))
 	}
 	directHTTPS := s.isDirectHTTPSConfigured()
 	panelPort, err := s.settingService.GetPort()

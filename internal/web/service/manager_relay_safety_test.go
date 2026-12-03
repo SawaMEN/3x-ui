@@ -250,7 +250,7 @@ func managerRelayKernelTest(t *testing.T, native bool, address string) {
 	if native {
 		run("nft", "add", "table", "inet", managedNftTable)
 		run("nft", "add", "chain", "inet", managedNftTable, "input", "{ type filter hook input priority 100; policy accept; }")
-		run("nft", "add", "rule", "inet", managedNftTable, "tcp", "dport", "32123", "accept")
+		run("nft", "add", "rule", "inet", managedNftTable, "input", "tcp", "dport", "32123", "accept")
 	} else {
 		run(ipt, "-N", "RELAY_TEST_UNRELATED")
 		run(ipt, "-A", "RELAY_TEST_UNRELATED", "-p", "tcp", "--dport", "32123", "-j", "ACCEPT")

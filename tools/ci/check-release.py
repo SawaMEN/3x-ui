@@ -95,7 +95,7 @@ def check(root, arch, revision):
         programs = subprocess.check_output(["readelf", "-l", str(root / name)], text=True)
         dynamic = subprocess.check_output(["readelf", "-d", str(root / name)], text=True)
         validate_elf_linkage(name, arch, programs, dynamic, "purego" if vetroff else actual.get("panel_build", {}).get("cronet_linkage"))
-    panel_version = subprocess.check_output([str(root / "x-ui"), "-v"], text=True, timeout=30)
+    panel_version = subprocess.check_output([str(root / "x-ui"), "--panel-version"], text=True, timeout=30)
     validate_version(panel_version, revision, os.environ.get("GITHUB_REF", ""))
     if vetroff:
         expected = json.loads(os.environ["CORE_RELEASE_LOCK"])

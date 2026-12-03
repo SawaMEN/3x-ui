@@ -367,6 +367,13 @@
         "vkTurnProxy": {
           "setup": "Connect through VK Calls",
           "setupHint": "Sign in on VK, create a call with an invitation link, then add the link here. The panel includes it in client configurations.",
+          "authHint": "Confirm sign-in with VK ID. The panel creates a call and adds its invitation to this form.",
+          "authCreate": "Sign in with VK ID and create a call",
+          "authPopupBlocked": "Allow the panel to open a new tab for VK ID.",
+          "authInviteAdded": "Invitation added. Save the inbound to apply it.",
+          "authApiError": "VK did not create the call. VK code {code}. Check the application's access to VK Calls or add an invitation manually.",
+          "authFailed": "VK ID did not return an invitation. Sign in again or add an invitation manually.",
+          "authExpired": "The VK ID sign-in timed out. Try again.",
           "openVk": "Sign in to VK Calls",
           "pasteLink": "Paste invitation",
           "noCallLink": "The clipboard does not contain a VK Calls invitation.",

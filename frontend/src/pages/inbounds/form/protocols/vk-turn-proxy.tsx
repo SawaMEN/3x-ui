@@ -1,4 +1,5 @@
 import CascadeHint from './cascade-hint';
+import VkCallAuthorization, { useVkCallsEnabled } from './vk-call-authorization';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -169,7 +170,21 @@ export default function VkTurnProxyFields() {
     | undefined;
   const [fixing, setFixing] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const vkLoginEnabled = useVkCallsEnabled();
   const { fields, append, remove } = useFieldArray({ control, name: 'settings.clients' });
+
+  const addCallLinks = (links: string[]) => {
+    const current: string[] = getValues('settings.links') ?? [];
+    setValue('settings.links', [...new Set([...current, ...links])], { shouldDirty: true });
+  };
+
+  const useCreatedInvite = (invite: string) => {
+    const current: string[] = getValues('settings.links') ?? [];
+    const legacy: string | undefined = getValues('settings.link');
+    const links = legacy ? [invite, legacy, ...current] : [invite, ...current];
+    setValue('settings.links', [...new Set(links)], { shouldDirty: true });
+    if (legacy) setValue('settings.link', '', { shouldDirty: true });
+  };
 
   const pasteLinks = async () => {
     try {
@@ -184,8 +199,7 @@ export default function VkTurnProxyFields() {
         messageApi.warning(t('pages.inbounds.protocols.vkTurnProxy.noCallLink'));
         return;
       }
-      const current: string[] = getValues('settings.links') ?? [];
-      setValue('settings.links', [...new Set([...current, ...links])], { shouldDirty: true });
+      addCallLinks(links);
     } catch {
       messageApi.info(t('pages.inbounds.protocols.vkTurnProxy.pasteManually'));
     }
@@ -252,10 +266,17 @@ export default function VkTurnProxyFields() {
         title={t('pages.inbounds.protocols.vkTurnProxy.setup')}
         style={{ marginBottom: 16 }}
       >
-        <p>{t('pages.inbounds.protocols.vkTurnProxy.setupHint')}</p>
+        <p>
+          {t(
+            vkLoginEnabled
+              ? 'pages.inbounds.protocols.vkTurnProxy.authHint'
+              : 'pages.inbounds.protocols.vkTurnProxy.setupHint',
+          )}
+        </p>
         <Space wrap style={{ marginBottom: 16 }}>
+          {vkLoginEnabled && <VkCallAuthorization onInvite={useCreatedInvite} />}
           <Button
-            type="primary"
+            type={vkLoginEnabled ? 'default' : 'primary'}
             href="https://calls.vk.com/"
             target="_blank"
             rel="noopener noreferrer"
