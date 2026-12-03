@@ -352,6 +352,8 @@ jobs:
           python3 tools/ci/require-go-tests.py native-runtime-check.jsonl TestPinnedBinaryRawRuntimeAndStatistics TestPinnedProtocolTransportMatrix
           go test ./internal/singbox -run '^Test(NativeOutboundBinaryMatrix|MASQUEBinaryConfig|WARPMASQUEBinaryConfig|VetrOFFWARPEndpointBinaryConfig|TranslateXrayWireGuardToEndpoint)$' -count=1 -timeout=5m
           XUI_BIN_FOLDER="$PWD/x-ui/bin" "$PWD/x-ui/x-ui" core-migrate --check-binary
+          go test -json ./internal/coremigration -run '^TestVetrOFF(SnapshotBoundToStagedRelease|OfflineMigrationWithReleasedCore)$' -count=1 -timeout=5m | tee native-migration-check.jsonl
+          python3 tools/ci/require-go-tests.py native-migration-check.jsonl TestVetrOFFSnapshotBoundToStagedRelease TestVetrOFFOfflineMigrationWithReleasedCore
 
       - uses: actions/setup-node@v7
         with:

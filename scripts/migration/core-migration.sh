@@ -263,7 +263,11 @@ core_migration_begin() {
             cp -a "${cm_host_paths[$i]}" "$cm_backup/host-files/$i" || return 1
         fi
     done
-    "$cm_stage/x-ui/x-ui" core-migrate --backup-only --backup-dir "$cm_backup/data" || return 1
+    local target_args=()
+    if [[ -f "$cm_stage/x-ui/bin/owner-core" ]]; then
+        target_args=(--target-bin-dir "$cm_stage/x-ui/bin")
+    fi
+    "$cm_stage/x-ui/x-ui" core-migrate --backup-only --backup-dir "$cm_backup/data" "${target_args[@]}" || return 1
     cm_active=1
     echo "Offline installation snapshot: $cm_backup"
 }

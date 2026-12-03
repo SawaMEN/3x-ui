@@ -18,6 +18,7 @@ dir=""
 while (( $# )); do
     case "$1" in
         --backup-dir) dir="$2"; shift 2;;
+        --target-bin-dir) [[ "$(cat "$2/owner-core")" == vetroff ]]; shift 2;;
         --check-binary) mode=check; shift;;
         --backup-only) mode=backup; shift;;
         --restore) mode=restore; shift;;

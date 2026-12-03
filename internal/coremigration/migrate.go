@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -27,6 +28,7 @@ import (
 
 type Options struct {
 	BackupDir           string
+	TargetBinDir        string
 	BackupOnly, Restore bool
 }
 type runtime interface {
@@ -122,6 +124,27 @@ func (r runner) loadManifest(dir string) (*manifest, error) {
 	return &m, nil
 }
 
+// The original revision marker describes the DB migration contract, not the
+// shipped binary. A separate digest binds a prepared snapshot to the exact
+// VetrOFF release manifest, even when backup precedes replacement of bin/.
+func migrationTarget(dir string) (string, error) {
+	marker, err := os.ReadFile(filepath.Join(dir, "owner-core"))
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(string(marker)) != "vetroff" {
+		return "", errors.New("invalid owner core marker")
+	}
+	digest, err := hashFile(filepath.Join(dir, "vetroff-release.json"))
+	if err != nil {
+		return "", fmt.Errorf("read VetrOFF migration target: %w", err)
+	}
+	return "vetroff:" + digest, nil
+}
+
 func (r runner) run(ctx context.Context, o Options) (result error) {
 	if err := r.stopped(); err != nil {
 		return err
@@ -145,6 +168,17 @@ func (r runner) run(ctx context.Context, o Options) (result error) {
 		}
 		return restore(ctx, dir, m)
 	}
+	targetDir := filepath.Dir(hiddify.GetBinaryPath())
+	if o.TargetBinDir != "" {
+		if !o.BackupOnly {
+			return errors.New("target binary directory is only allowed with --backup-only")
+		}
+		targetDir = o.TargetBinDir
+	}
+	target, err := migrationTarget(targetDir)
+	if err != nil {
+		return err
+	}
 	m, err := r.loadManifest(dir)
 	if os.IsNotExist(err) {
 		if config.GetDBKind() == "sqlite" {
@@ -159,7 +193,7 @@ func (r runner) run(ctx context.Context, o Options) (result error) {
 		if err != nil {
 			return err
 		}
-		m = &manifest{DatabaseID: identity, Schema: 1, Revision: hiddify.TargetRevision, CoreType: "sing-box", DBKind: config.GetDBKind(), Phase: "backed-up"}
+		m = &manifest{DatabaseID: identity, Schema: 1, Revision: hiddify.TargetRevision, TargetRelease: target, CoreType: "sing-box", DBKind: config.GetDBKind(), Phase: "backed-up"}
 		if m.DBKind == "postgres" {
 			if m.PostgresTables, err = service.CoreMigrationPostgresTables(ctx); err != nil {
 				return err
@@ -195,8 +229,8 @@ func (r runner) run(ctx context.Context, o Options) (result error) {
 	} else if err != nil {
 		return err
 	}
-	if m.Revision != hiddify.TargetRevision {
-		return fmt.Errorf("snapshot was prepared for a different owner core revision")
+	if m.Revision != hiddify.TargetRevision || m.TargetRelease != target {
+		return fmt.Errorf("snapshot was prepared for a different owner core release")
 	}
 	if m.Phase == "committed" {
 		if _, err := r.newRuntime(hiddify.GetConfigPath()).Version(ctx); err != nil {

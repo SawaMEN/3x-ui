@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -49,6 +50,7 @@ func fixture(t *testing.T) (runner, *trial, string) {
 	t.Setenv("XUI_DB_FOLDER", filepath.Join(dir, "db"))
 	t.Setenv("XUI_BIN_FOLDER", filepath.Join(dir, "bin"))
 	t.Setenv("XUI_DB_TYPE", "sqlite")
+	t.Setenv("XUI_OWNER_CORE", "")
 	if err := os.MkdirAll(config.GetBinFolderPath(), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -825,6 +827,132 @@ func TestExplicitStandaloneSelectionSurvivesStartupAndUpgrade(t *testing.T) {
 			}
 			if trial.starts != 0 {
 				t.Fatal("upgrade started an owner migration trial for standalone selection")
+			}
+		})
+	}
+}
+
+
+// Reject a mismatched release before database initialization or any trial.
+func TestVetrOFFSnapshotBoundToStagedRelease(t *testing.T) {
+	r, p, dir := fixture(t)
+	_ = database.CloseDB()
+	stage := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stage, "owner-core"), []byte("vetroff\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, "vetroff-release.json"), []byte("release A"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.run(context.Background(), Options{BackupDir: dir, BackupOnly: true, TargetBinDir: stage}); err != nil {
+		t.Fatal(err)
+	}
+	bin := config.GetBinFolderPath()
+	if err := os.WriteFile(filepath.Join(bin, "owner-core"), []byte("vetroff\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "vetroff-release.json"), []byte("release B"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.run(context.Background(), Options{BackupDir: dir}); err == nil || !strings.Contains(err.Error(), "different owner core release") {
+		t.Fatalf("mismatched release accepted: %v", err)
+	}
+	if p.starts != 0 {
+		t.Fatal("mismatched release reached trial")
+	}
+	if err := r.run(context.Background(), Options{BackupDir: dir, Restore: true}); err != nil {
+		t.Fatal("restore must remain available for mismatched target", err)
+	}
+}
+
+type failedVetrOFFTrial struct{ runtime }
+
+func (p failedVetrOFFTrial) Start(ctx context.Context) error {
+	if err := p.runtime.Start(ctx); err != nil {
+		return err
+	}
+	return errors.New("simulated failure after real VetrOFF startup")
+}
+
+// This uses the real candidate and the production generated configuration.
+// The failure case intentionally returns an error after binding actual sockets,
+// then checks that the trial is stopped and the original DB/config restored.
+func TestVetrOFFOfflineMigrationWithReleasedCore(t *testing.T) {
+	binary := os.Getenv("VETROFF_TEST_BINARY")
+	if binary == "" {
+		t.Skip("set VETROFF_TEST_BINARY to the packaged native release")
+	}
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rollback=%t", fail), func(t *testing.T) {
+			r, _, dir := fixture(t)
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			port := listener.Addr().(*net.TCPAddr).Port
+			_ = listener.Close()
+			if err := database.GetDB().Model(&model.Inbound{}).Where("tag = ?", "migration-vless").Updates(map[string]any{"listen": "127.0.0.1", "port": port}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := (&service.SettingService{}).SetCoreType(service.CoreTypeSingBox); err != nil {
+				t.Fatal(err)
+			}
+			before := preserved(t)
+			_ = database.CloseDB()
+			stage := filepath.Dir(binary)
+			// A temporary staging marker is unnecessary when the release workflow
+			// has already installed one; otherwise stage a private manifest copy.
+			candidate := t.TempDir()
+			for _, name := range []string{"vetroff-release.json", "libcronet.so", filepath.Base(binary)} {
+				data, err := os.ReadFile(filepath.Join(stage, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(candidate, name), data, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(candidate, "owner-core"), []byte("vetroff\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			if err := r.run(ctx, Options{BackupDir: dir, BackupOnly: true, TargetBinDir: candidate}); err != nil {
+				t.Fatal(err)
+			}
+			bin := config.GetBinFolderPath()
+			for _, name := range []string{"vetroff-release.json", "libcronet.so", filepath.Base(binary), "owner-core"} {
+				if err := os.Rename(filepath.Join(candidate, name), filepath.Join(bin, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("LD_LIBRARY_PATH", bin)
+			p := hiddify.NewProcess(hiddify.GetConfigPath(), true)
+			t.Cleanup(func() { _ = p.Stop() })
+			r.newRuntime = func(string) runtime {
+				if fail {
+					return failedVetrOFFTrial{p}
+				}
+				return p
+			}
+			err = r.run(ctx, Options{BackupDir: dir})
+			if fail {
+				if err == nil || !strings.Contains(err.Error(), "simulated failure after real VetrOFF startup") {
+					t.Fatalf("real startup/rollback did not reach expected failure: %v", err)
+				}
+				data, _ := os.ReadFile(hiddify.GetConfigPath())
+				if string(data) != "previous-native-config" {
+					t.Fatal("rollback lost original configuration")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if p.IsRunning() {
+				t.Fatal("migration left real trial running")
+			}
+			reopen(t)
+			if before != preserved(t) {
+				t.Fatal("migration changed credentials, subscriptions, nodes, traffic or settings")
 			}
 		})
 	}

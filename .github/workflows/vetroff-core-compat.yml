@@ -5,6 +5,7 @@ on:
       - '.github/workflows/vetroff-core-compat.yml'
       - 'internal/hiddify/**'
       - 'internal/config/core_path*.go'
+      - 'internal/coremigration/**'
       - 'tools/fetch-vetroff-core.py'
       - 'tools/test_fetch_vetroff_core.py'
       - 'tools/manage-vetroff-core.py'
@@ -83,6 +84,10 @@ jobs:
         if: always() && steps.download.outcome == 'success'
         run: go test ./internal/hiddify -run '^TestVetrOFFCandidateRawRuntimeAndStatistics$' -count=1 -v -timeout=5m
 
+      - name: Exercise offline migration and rollback with native VetrOFF
+        run: |
+          mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep
+          go test ./internal/coremigration -run '^TestVetrOFF(SnapshotBoundToStagedRelease|OfflineMigrationWithReleasedCore)$' -count=1 -v -timeout=5m
       - name: Upload tested staged core
         uses: actions/upload-artifact@v4
         with:

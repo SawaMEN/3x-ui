@@ -23,6 +23,7 @@ type manifest struct {
 	DatabaseID          string      `json:"databaseId"`
 	Schema              int         `json:"schema"`
 	Revision            string      `json:"revision"`
+	TargetRelease       string      `json:"targetRelease,omitempty"`
 	CoreType            string      `json:"coreType"`
 	DBKind              string      `json:"dbKind"`
 	Phase               string      `json:"phase"`

@@ -25,6 +25,7 @@ func CLIWithInitializer(args []string, initialize func() error) error {
 	f.BoolVar(&binaryOnly, "check-binary", false, "verify the pinned owner binary without opening the database")
 	f.StringVar(&o.BackupDir, "backup-dir", "", "private persistent snapshot directory (must be new, or prepared by --backup-only)")
 	f.BoolVar(&o.BackupOnly, "backup-only", false, "snapshot the stopped installation before replacing panel files")
+	f.StringVar(&o.TargetBinDir, "target-bin-dir", "", "staged release binary directory for binding a backup to its candidate")
 	f.BoolVar(&o.Restore, "restore", false, "restore this installation's migration snapshot")
 	f.SetOutput(io.Discard)
 	if err := f.Parse(args); err != nil {
@@ -36,7 +37,7 @@ func CLIWithInitializer(args []string, initialize func() error) error {
 			modes++
 		}
 	}
-	if len(f.Args()) != 0 || modes > 1 || (binaryOnly || verifyRunning) && o.BackupDir != "" {
+	if len(f.Args()) != 0 || modes > 1 || (binaryOnly || verifyRunning) && o.BackupDir != "" || o.TargetBinDir != "" && !o.BackupOnly {
 		return fmt.Errorf("invalid core-migrate arguments")
 	}
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
