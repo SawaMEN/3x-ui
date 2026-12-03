@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -46,7 +47,7 @@ func TestOwnerCorePersistentSelection(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "owner-core"), []byte("vetroff\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !UseVetrOFFOwnerCore() || filepath.Base(OwnerCoreBinaryPath())[:12] != "vetroff-core" {
+	if !UseVetrOFFOwnerCore() || !strings.HasPrefix(filepath.Base(OwnerCoreBinaryPath()), "vetroff-core-") {
 		t.Fatal("persistent selection was ignored")
 	}
 	t.Setenv("XUI_OWNER_CORE", "hiddify")

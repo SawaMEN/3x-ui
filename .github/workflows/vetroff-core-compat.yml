@@ -44,7 +44,9 @@ jobs:
         run: |
           python3 -m unittest discover -s tools -p test_fetch_vetroff_core.py
           python3 -m unittest discover -s tools -p test_manage_vetroff_core.py
-          bash -n scripts/runtime/hiddify-core-update.sh scripts/runtime/x-ui.sh scripts/runtime/x-ui-core.sh
+          for script in scripts/runtime/hiddify-core-update.sh scripts/runtime/x-ui.sh scripts/runtime/x-ui-core.sh; do
+            bash -n "$script"
+          done
       - name: Fetch and authenticate pinned candidate
         id: download
         shell: bash

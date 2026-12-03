@@ -93,6 +93,15 @@ class SwitchTests(unittest.TestCase):
             self.manager.rollback()
         self.assertEqual(before, self.events)
 
+    def test_backup_failure_keeps_legacy_and_no_incomplete_snapshot(self):
+        target = self.bin / "vetroff-release.json"
+        target.symlink_to(self.bin / "libcronet.so")
+        with self.assertRaisesRegex(RuntimeError, "Unsafe installed member"):
+            self.manager.activate()
+        self.assertFalse(self.manager.snapshot.exists())
+        self.assert_restored()
+        self.assertTrue(target.is_symlink())
+
     def test_refuse_nonowner_runtime(self):
         self.running = "standalone"
         with self.assertRaisesRegex(RuntimeError, "active managed"):

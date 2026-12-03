@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import platform
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -87,21 +86,28 @@ class Manager:
     def backup(self):
         if self.snapshot.exists() or self.snapshot.is_symlink():
             raise RuntimeError("Recovery snapshot already exists; rollback first")
-        self.snapshot.mkdir(mode=0o700)
-        files = {}
-        for name in self.assets:
-            path = self.bin / name
-            if path.exists() or path.is_symlink():
-                if not regular(path):
-                    raise RuntimeError("Unsafe installed member: " + name)
-                atomic_copy(path, self.snapshot / name)
-                files[name] = sha(self.snapshot / name)
-            else:
-                files[name] = None
-        (self.snapshot / "manifest.json").write_text(json.dumps({
-            "bin": str(self.bin), "arch": self.arch, "files": files,
-        }) + "\n")
-        os.chmod(self.snapshot / "manifest.json", 0o600)
+        # Publish only a complete snapshot, before touching any live asset.
+        with tempfile.TemporaryDirectory(prefix=".vetroff-backup-", dir=self.root) as directory:
+            pending = Path(directory) / "snapshot"
+            pending.mkdir(mode=0o700)
+            files = {}
+            for name in self.assets:
+                path = self.bin / name
+                if path.exists() or path.is_symlink():
+                    if not regular(path):
+                        raise RuntimeError("Unsafe installed member: " + name)
+                    atomic_copy(path, pending / name)
+                    files[name] = sha(pending / name)
+                else:
+                    files[name] = None
+            manifest = pending / "manifest.json"
+            manifest.write_text(json.dumps({
+                "bin": str(self.bin), "arch": self.arch, "files": files,
+            }) + "\n")
+            manifest.chmod(0o600)
+            with manifest.open("rb") as stream:
+                os.fsync(stream.fileno())
+            pending.rename(self.snapshot)
 
     def recovery(self):
         manifest = self.snapshot / "manifest.json"
@@ -170,7 +176,7 @@ class Manager:
                 if backup_ready:
                     self.stop()
                     self.restore()
-                elif stopped:
+                elif stopped or not self.active():
                     self.start(self.legacy, "hiddify")
                 raise
             print(f"VetrOFF activated; rollback snapshot: {self.snapshot}")
