@@ -55,6 +55,8 @@ jobs:
           sudo apt-get install -y -qq nftables iproute2
           go test -c ./internal/externalvpn -o "$RUNNER_TEMP/trusttunnel.test"
           sudo bash tools/trusttunnel/test-redirect-netns.sh "$RUNNER_TEMP/trusttunnel.nft" "$RUNNER_TEMP/trusttunnel.test"
+          XUI_TEST_TRUSTTUNNEL_FAMILY=inet XUI_TEST_TRUSTTUNNEL_RULES="$RUNNER_TEMP/trusttunnel-v6.nft" go test ./internal/externalvpn -run '^TestTrustTunnelExportRedirectRules$' -count=1 -v
+          sudo bash tools/trusttunnel/test-redirect-netns.sh "$RUNNER_TEMP/trusttunnel-v6.nft" "$RUNNER_TEMP/trusttunnel.test" inet
       - name: Check shared ingress and port conflict contracts
         run: |
           mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep

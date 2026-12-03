@@ -84,7 +84,7 @@ func TestTrustTunnelNFTNamespace(t *testing.T) {
 		t.Skip("namespace smoke test only")
 	}
 	inst := redirectFixture()
-	inst.TrustTunnelQUICBind = "192.0.2.1:443"
+	inst.TrustTunnelQUICBind = trustTunnelNamespaceBind()
 	inst.Settings.TrustTunnelQUICBind = inst.TrustTunnelQUICBind
 	n := newTrustTunnelNFT()
 	ctx := context.Background()
@@ -111,7 +111,9 @@ func TestTrustTunnelNFTNamespace(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		state, err := n.inspect(ctx, "xui_tt_42")
+		plan, err := planTrustTunnelRedirect(inst)
+		if err != nil { t.Fatal(err) }
+		state, err := n.inspectFamily(ctx, plan.Family, plan.Table)
 		if err != nil || state.present {
 			t.Fatal("owned table remains", err)
 		}

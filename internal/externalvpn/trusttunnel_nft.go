@@ -47,6 +47,7 @@ type trustTunnelNFTState struct {
 
 type trustTunnelNFTLease struct {
 	table string
+	family string
 	canonical []byte
 }
 
@@ -54,6 +55,10 @@ type trustTunnelNFTLease struct {
 // Ignore kernel-assigned handles but retain every rule expression and chain
 // attribute. A lease can then detect changes even if the rule count matches.
 func (n trustTunnelNFT) inspect(ctx context.Context, table string) (trustTunnelNFTState, error) {
+	return n.inspectFamily(ctx, "ip", table)
+}
+
+func (n trustTunnelNFT) inspectFamily(ctx context.Context, family, table string) (trustTunnelNFTState, error) {
 	var state trustTunnelNFTState
 	raw, err := n.command(ctx, "", "-j", "list", "tables")
 	if err != nil {
@@ -68,14 +73,14 @@ func (n trustTunnelNFT) inspect(ctx context.Context, table string) (trustTunnelN
 		return state, fmt.Errorf("invalid nft table listing: %v", err)
 	}
 	for _, entry := range listing.Nftables {
-		if entry.Table != nil && entry.Table.Family == "ip" && entry.Table.Name == table {
+		if entry.Table != nil && entry.Table.Family == family && entry.Table.Name == table {
 			state.present = true
 		}
 	}
 	if !state.present {
 		return state, nil
 	}
-	raw, err = n.command(ctx, "", "-j", "-s", "list", "table", "ip", table)
+	raw, err = n.command(ctx, "", "-j", "-s", "list", "table", family, table)
 	if err != nil {
 		return state, err
 	}
@@ -101,12 +106,12 @@ func (n trustTunnelNFT) inspect(ctx context.Context, table string) (trustTunnelN
 			canonical = append(canonical, map[string]any{kind: obj})
 			switch kind {
 			case "table":
-				if obj["family"] != "ip" || obj["name"] != table {
+				if obj["family"] != family || obj["name"] != table {
 					return state, errors.New("unexpected nft table identity")
 				}
 				tables++
 			case "chain":
-				if obj["family"] != "ip" || obj["table"] != table {
+				if obj["family"] != family || obj["table"] != table {
 					return state, errors.New("unexpected nft chain identity")
 				}
 				name, _ := obj["name"].(string)
@@ -115,7 +120,7 @@ func (n trustTunnelNFT) inspect(ctx context.Context, table string) (trustTunnelN
 					state.owned = true
 				}
 			case "rule":
-				if obj["family"] != "ip" || obj["table"] != table {
+				if obj["family"] != family || obj["table"] != table {
 					return state, errors.New("unexpected nft rule identity")
 				}
 				name, _ := obj["chain"].(string)
@@ -159,17 +164,17 @@ func (n trustTunnelNFT) apply(ctx context.Context, inst Instance) (trustTunnelNF
 	if err != nil {
 		return trustTunnelNFTLease{}, err
 	}
-	old, err := n.inspect(ctx, plan.Table)
+	old, err := n.inspectFamily(ctx, plan.Family, plan.Table)
 	if err != nil {
 		return trustTunnelNFTLease{}, err
 	}
-	deleteTable := "delete table ip " + plan.Table + "\n"
+	deleteTable := "delete table " + plan.Family + " " + plan.Table + "\n"
 	var snapshot []byte
 	if old.present {
 		if !old.owned {
 			return trustTunnelNFTLease{}, errors.New("refusing to replace foreign nftables table " + plan.Table)
 		}
-		snapshot, err = n.command(ctx, "", "-s", "list", "table", "ip", plan.Table)
+		snapshot, err = n.command(ctx, "", "-s", "list", "table", plan.Family, plan.Table)
 		if err != nil {
 			return trustTunnelNFTLease{}, err
 		}
@@ -178,9 +183,9 @@ func (n trustTunnelNFT) apply(ctx context.Context, inst Instance) (trustTunnelNF
 	if err := n.batch(ctx, rules); err != nil {
 		return trustTunnelNFTLease{}, err
 	}
-	state, err := n.inspect(ctx, plan.Table)
+	state, err := n.inspectFamily(ctx, plan.Family, plan.Table)
 	if err == nil && state.complete {
-		return trustTunnelNFTLease{table: plan.Table, canonical: state.canonical}, nil
+		return trustTunnelNFTLease{table: plan.Table, family: plan.Family, canonical: state.canonical}, nil
 	}
 	if err == nil {
 		err = errors.New("incomplete TrustTunnel redirect after nft transaction")
@@ -190,7 +195,7 @@ func (n trustTunnelNFT) apply(ctx context.Context, inst Instance) (trustTunnelNF
 	// Never delete a table if its ownership cannot be established.
 	recovery, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	current, inspectErr := n.inspect(recovery, plan.Table)
+	current, inspectErr := n.inspectFamily(recovery, plan.Family, plan.Table)
 	if inspectErr != nil {
 		return trustTunnelNFTLease{}, errors.Join(err, fmt.Errorf("cannot safely inspect for rollback: %w", inspectErr))
 	}
@@ -215,7 +220,11 @@ func (n trustTunnelNFT) apply(ctx context.Context, inst Instance) (trustTunnelNF
 func (n trustTunnelNFT) check(ctx context.Context, lease trustTunnelNFTLease) error {
 	trustTunnelNFTMu.Lock()
 	defer trustTunnelNFTMu.Unlock()
-	state, err := n.inspect(ctx, lease.table)
+	family := lease.family
+	if family == "" {
+		family = "ip"
+	}
+	state, err := n.inspectFamily(ctx, family, lease.table)
 	if err != nil {
 		return err
 	}
@@ -235,12 +244,12 @@ func (n trustTunnelNFT) removeStopped(ctx context.Context, inst Instance) error 
 	if err != nil {
 		return err
 	}
-	state, err := n.inspect(ctx, plan.Table)
+	state, err := n.inspectFamily(ctx, plan.Family, plan.Table)
 	if err != nil || !state.present {
 		return err
 	}
 	if !state.owned {
 		return errors.New("refusing to remove foreign nftables table " + plan.Table)
 	}
-	return n.batch(ctx, "delete table ip "+plan.Table+"\n")
+	return n.batch(ctx, "delete table "+plan.Family+" "+plan.Table+"\n")
 }

@@ -25,8 +25,8 @@ func CheckTrustTunnelSharedIngress(ctx context.Context, bind string) error {
 	}
 	host, port, err := net.SplitHostPort(bind)
 	ip := net.ParseIP(host)
-	if err != nil || port != "443" || ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsMulticast() {
-		return errors.New("experimental TrustTunnel redirect currently supports only public IPv4 UDP 443")
+	if err != nil || port != "443" || ip == nil || ip.IsLoopback() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
+		return errors.New("experimental TrustTunnel redirect requires a valid public UDP 443 address")
 	}
 	if _, err := newTrustTunnelNFT().command(ctx, "", "-j", "list", "tables"); err != nil {
 		return fmt.Errorf("TrustTunnel requires usable nftables: %w", err)
@@ -49,12 +49,16 @@ func prepareTrustTunnelRedirect(inst Instance) (trustTunnelNFTLease, error) {
 	}
 	// Check both actual kernel sockets after the previous child stopped,
 	// before touching NAT. The panel separately reserves the DB port.
-	tcp, err := net.Listen("tcp4", plan.InternalBind)
+	tcpNetwork, udpNetwork := "tcp4", "udp4"
+	if plan.Family == "inet" {
+		tcpNetwork, udpNetwork = "tcp", "udp"
+	}
+	tcp, err := net.Listen(tcpNetwork, plan.InternalBind)
 	if err != nil {
 		return trustTunnelNFTLease{}, fmt.Errorf("TrustTunnel internal TCP port unavailable: %w", err)
 	}
 	defer tcp.Close()
-	udp, err := net.ListenPacket("udp4", plan.InternalBind)
+	udp, err := net.ListenPacket(udpNetwork, plan.InternalBind)
 	if err != nil {
 		return trustTunnelNFTLease{}, fmt.Errorf("TrustTunnel internal UDP port unavailable: %w", err)
 	}
@@ -79,6 +83,13 @@ func waitTrustTunnelRedirectReady(proc *running) error {
 			if _, err := readTrustTunnelMetrics(ctx, proc.metricsAddr); err != nil {
 				continue
 			}
+			// HAProxy always connects through IPv4 loopback, including when
+			// the public QUIC listener is IPv6 or dual-stack.
+			conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", proc.instance.Bind())
+			if err != nil {
+				continue
+			}
+			conn.Close()
 			if err := newTrustTunnelNFT().check(ctx, *proc.trustTunnelRedirect); err != nil {
 				return err
 			}

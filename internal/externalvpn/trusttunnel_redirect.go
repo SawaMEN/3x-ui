@@ -14,14 +14,13 @@ import (
 type trustTunnelRedirectPlan struct {
 	Instance Instance
 	Table string
+	Family string
 	PublicBind string
 	InternalBind string
 }
 
-// Initial IPv4 implementation deliberately rejects IPv6 rather than assuming
-// dual-stack socket behavior. Use a wildcard internal bind because nft redirect
-// targets a local interface address, not necessarily 127.0.0.1. A separate input
-// guard prevents remote access to the internal TCP and UDP port.
+// Use a wildcard internal bind because nft redirect targets a local interface.
+// IPv6 uses an inet guard to protect both families of the dual-stack socket.
 func planTrustTunnelRedirect(inst Instance) (trustTunnelRedirectPlan, error) {
 	if inst.ID <= 0 || inst.Protocol != model.TrustTunnel ||
 		inst.TrustTunnelQUICBind == "" || inst.Settings.TrustTunnelTCPOnly {
@@ -35,7 +34,7 @@ func planTrustTunnelRedirect(inst Instance) (trustTunnelRedirectPlan, error) {
 		return trustTunnelRedirectPlan{}, err
 	}
 	ip := net.ParseIP(original.Listen)
-	if ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsMulticast() ||
+	if ip == nil || ip.IsLoopback() || ip.IsMulticast() || ip.IsLinkLocalUnicast() ||
 		original.Port != 443 {
 		return trustTunnelRedirectPlan{}, fmt.Errorf("unsupported public TrustTunnel redirect address or port")
 	}
@@ -43,10 +42,15 @@ func planTrustTunnelRedirect(inst Instance) (trustTunnelRedirectPlan, error) {
 	// reservation. Only the generated runtime uses a wildcard combined bind.
 	runtime := inst
 	runtime.Listen = "0.0.0.0"
+	family := "ip"
+	if ip.To4() == nil {
+		runtime.Listen = "::"
+		family = "inet"
+	}
 	runtime.TrustTunnelQUICBind = ""
 	runtime.Settings.TrustTunnelQUICBind = ""
 	return trustTunnelRedirectPlan{
-		Instance: runtime, Table: fmt.Sprintf("xui_tt_%d", inst.ID),
+		Instance: runtime, Table: fmt.Sprintf("xui_tt_%d", inst.ID), Family: family,
 		PublicBind: original.Bind(), InternalBind: runtime.Bind(),
 	}, nil
 }
@@ -64,26 +68,30 @@ func renderTrustTunnelRedirectRules(inst Instance) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ip := net.ParseIP(host).To4()
+	ip := net.ParseIP(host)
 	addressMatch, originalMatch := "", ""
 	if !ip.IsUnspecified() {
-		addressMatch = "ip daddr " + ip.String() + " "
-		originalMatch = "ct original ip daddr " + ip.String() + " "
+		addressFamily := "ip"
+		if ip.To4() == nil {
+			addressFamily = "ip6"
+		}
+		addressMatch = addressFamily + " daddr " + ip.String() + " "
+		originalMatch = "ct original " + addressFamily + " daddr " + ip.String() + " "
 	}
 	port := plan.Instance.Port
 	var rules strings.Builder
-	fmt.Fprintf(&rules, "add table ip %s\n", plan.Table)
-	fmt.Fprintf(&rules, "add chain ip %s xui_trusttunnel_owner_v1\n", plan.Table)
-	fmt.Fprintf(&rules, "add chain ip %s redirect_udp { type nat hook prerouting priority dstnat; policy accept; }\n", plan.Table)
+	fmt.Fprintf(&rules, "add table %s %s\n", plan.Family, plan.Table)
+	fmt.Fprintf(&rules, "add chain %s %s xui_trusttunnel_owner_v1\n", plan.Family, plan.Table)
+	fmt.Fprintf(&rules, "add chain %s %s redirect_udp { type nat hook prerouting priority dstnat; policy accept; }\n", plan.Family, plan.Table)
 	// Never redirect transit traffic or traffic addressed to another local IP
 	// when the operator selected one explicit public bind.
-	fmt.Fprintf(&rules, "add rule ip %s redirect_udp iifname != \"lo\" fib daddr type local %sudp dport 443 redirect to :%d\n", plan.Table, addressMatch, port)
-	fmt.Fprintf(&rules, "add chain ip %s guard_internal { type filter hook input priority -10; policy accept; }\n", plan.Table)
+	fmt.Fprintf(&rules, "add rule %s %s redirect_udp iifname != \"lo\" fib daddr type local %sudp dport 443 redirect to :%d\n", plan.Family, plan.Table, addressMatch, port)
+	fmt.Fprintf(&rules, "add chain %s %s guard_internal { type filter hook input priority -10; policy accept; }\n", plan.Family, plan.Table)
 	// Drop non-loopback direct TCP. Allow UDP only when conntrack confirms
 	// destination NAT from the reserved public port; all other remote access
 	// to the internal port is dropped. A return does not override other chains.
-	fmt.Fprintf(&rules, "add rule ip %s guard_internal iifname != \"lo\" tcp dport %d drop\n", plan.Table, port)
-	fmt.Fprintf(&rules, "add rule ip %s guard_internal iifname != \"lo\" udp dport %d ct status dnat ct original proto-dst 443 %sreturn\n", plan.Table, port, originalMatch)
-	fmt.Fprintf(&rules, "add rule ip %s guard_internal iifname != \"lo\" udp dport %d drop\n", plan.Table, port)
+	fmt.Fprintf(&rules, "add rule %s %s guard_internal iifname != \"lo\" tcp dport %d drop\n", plan.Family, plan.Table, port)
+	fmt.Fprintf(&rules, "add rule %s %s guard_internal iifname != \"lo\" udp dport %d ct status dnat ct original proto-dst 443 %sreturn\n", plan.Family, plan.Table, port, originalMatch)
+	fmt.Fprintf(&rules, "add rule %s %s guard_internal iifname != \"lo\" udp dport %d drop\n", plan.Family, plan.Table, port)
 	return rules.String(), nil
 }

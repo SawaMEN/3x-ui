@@ -69,7 +69,7 @@ func TestTrustTunnelOfficialRedirectRejectsUnsupported(t *testing.T) {
 	for _, change := range []func(*Instance){
 		func(i *Instance) { i.ID = 0 },
 		func(i *Instance) { i.Port = 443 },
-		func(i *Instance) { i.TrustTunnelQUICBind = "[::]:443" },
+		func(i *Instance) { i.TrustTunnelQUICBind = "[fe80::1]:443" },
 		func(i *Instance) { i.TrustTunnelQUICBind = "127.0.0.1:443" },
 		func(i *Instance) { i.TrustTunnelQUICBind = "0.0.0.0:444" },
 		func(i *Instance) { i.Settings.TrustTunnelTCPOnly = true },
@@ -92,7 +92,7 @@ func TestTrustTunnelExportRedirectRules(t *testing.T) {
 		t.Skip("namespace smoke test only")
 	}
 	inst := redirectFixture()
-	inst.TrustTunnelQUICBind = "192.0.2.1:443"
+	inst.TrustTunnelQUICBind = trustTunnelNamespaceBind()
 	inst.Settings.TrustTunnelQUICBind = inst.TrustTunnelQUICBind
 	rules, err := renderTrustTunnelRedirectRules(inst)
 	if err != nil {
@@ -100,5 +100,37 @@ func TestTrustTunnelExportRedirectRules(t *testing.T) {
 	}
 	if err := os.WriteFile(path, []byte(rules), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func trustTunnelNamespaceBind() string {
+	if os.Getenv("XUI_TEST_TRUSTTUNNEL_FAMILY") == "inet" {
+		return "[2001:db8::1]:443"
+	}
+	return "192.0.2.1:443"
+}
+
+func TestTrustTunnelOfficialIPv6RedirectPlan(t *testing.T) {
+	inst := redirectFixture()
+	inst.TrustTunnelQUICBind = "[2001:db8::1]:443"
+	inst.Settings.TrustTunnelQUICBind = inst.TrustTunnelQUICBind
+	plan, err := planTrustTunnelRedirect(inst)
+	if err != nil || plan.Family != "inet" || plan.InternalBind != "[::]:18200" {
+		t.Fatal(plan, err)
+	}
+	rules, err := renderTrustTunnelRedirectRules(inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"add table inet xui_tt_42",
+		"ip6 daddr 2001:db8::1 udp dport 443",
+		"ct original ip6 daddr 2001:db8::1 return",
+		"iifname != \"lo\" tcp dport 18200 drop",
+		"iifname != \"lo\" udp dport 18200 drop",
+	} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("missing rule %q", want)
+		}
 	}
 }
