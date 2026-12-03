@@ -134,3 +134,17 @@ func TestTrustTunnelOfficialIPv6RedirectPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestTrustTunnelIPv6WildcardDoesNotCaptureIPv4(t *testing.T) {
+	inst := redirectFixture()
+	inst.TrustTunnelQUICBind = "[::]:443"
+	inst.Settings.TrustTunnelQUICBind = inst.TrustTunnelQUICBind
+	rules, err := renderTrustTunnelRedirectRules(inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rules, "meta nfproto ipv6 udp dport 443 redirect") ||
+		!strings.Contains(rules, "ct original proto-dst 443 meta nfproto ipv6 return") {
+		t.Fatal("IPv6 wildcard must not capture IPv4", rules)
+	}
+}

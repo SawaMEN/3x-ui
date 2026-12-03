@@ -70,7 +70,12 @@ func renderTrustTunnelRedirectRules(inst Instance) (string, error) {
 	}
 	ip := net.ParseIP(host)
 	addressMatch, originalMatch := "", ""
-	if !ip.IsUnspecified() {
+	if ip.IsUnspecified() && ip.To4() == nil {
+		// The IPv6 wildcard was reserved as IPv6 by the saved DB record.
+		// Do not capture another inbound's public IPv4 UDP port.
+		addressMatch = "meta nfproto ipv6 "
+		originalMatch = "meta nfproto ipv6 "
+	} else if !ip.IsUnspecified() {
 		addressFamily := "ip"
 		if ip.To4() == nil {
 			addressFamily = "ip6"

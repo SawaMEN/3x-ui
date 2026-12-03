@@ -30,6 +30,9 @@ func TestTrustTunnelOfficialRedirectNamespace(t *testing.T) {
 		t.Fatal("missing fixture directory")
 	}
 	inst := redirectFixture()
+	// Use a different internal port from the preceding Python echo server.
+	// Its closed TCP connection may still have a TIME_WAIT tuple.
+	inst.Port = 18201
 	inst.Tag = "official-redirect-test"
 	inst.Settings.Hostname = "example.test"
 	inst.Settings.Clients = []Client{{Email:"alice", Password:"secret", Enable:true}}
