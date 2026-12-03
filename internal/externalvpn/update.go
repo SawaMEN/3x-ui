@@ -602,7 +602,12 @@ func validateSavedTrustTunnelRedirects(ctx context.Context) error {
 		if _, err := planTrustTunnelRedirect(inst); err != nil {
 			return fmt.Errorf("saved TrustTunnel inbound %d: %w", row.Id, err)
 		}
-		if err := CheckTrustTunnelSharedIngress(ctx, inst.TrustTunnelQUICBind); err != nil {
+		// Check the future official runtime rather than the old executable's
+		// split capability. Never swap on an unverified firewall backend.
+		if err := checkTrustTunnelRedirectBind(inst.TrustTunnelQUICBind); err != nil {
+			return err
+		}
+		if err := checkTrustTunnelRedirectFirewall(ctx); err != nil {
 			return err
 		}
 	}

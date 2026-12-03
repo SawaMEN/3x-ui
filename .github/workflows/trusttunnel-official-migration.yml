@@ -1,7 +1,14 @@
 name: Official TrustTunnel migration
 on:
   push:
-    branches: ['migration/trusttunnel-official']
+    branches: [main, 'migration/trusttunnel-official']
+    paths:
+      - 'internal/externalvpn/**'
+      - '.github/workflows/trusttunnel-official-migration.yml'
+      - 'internal/web/service/telemt_web*'
+      - 'internal/web/service/port_conflict*'
+      - 'internal/web/service/firewall*'
+      - 'tools/trusttunnel/**'
   pull_request:
     paths:
       - 'internal/externalvpn/**'

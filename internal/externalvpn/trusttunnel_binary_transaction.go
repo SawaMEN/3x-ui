@@ -64,9 +64,15 @@ func (m *Manager) restartTrustTunnelPrevious(previous trustTunnelPrevious, resto
 	if err := sidecartraffic.ValidateDesired(inst.desiredState()); err != nil {
 		return err
 	}
-	redirect := inst.TrustTunnelQUICBind != "" && TrustTunnelRedirectEnabled()
+	redirect := false
 	if restore {
 		redirect = previous.redirect
+	} else if inst.TrustTunnelQUICBind != "" {
+		var err error
+		redirect, err = trustTunnelRedirectMode(context.Background())
+		if err != nil {
+			return err
+		}
 	}
 	if err := m.startLockedMode(inst, redirect); err != nil {
 		return err

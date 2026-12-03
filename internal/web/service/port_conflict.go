@@ -300,7 +300,7 @@ func (s *InboundService) checkPortConflict(inbound *model.Inbound, ignoreId int)
 }
 
 // Reserve the internal TCP and UDP port on every local address whenever
-// the experimental combined endpoint is enabled.
+// the combined endpoint is enabled.
 func trustTunnelRedirectReservation(ib *model.Inbound) bool {
 	return externalvpn.TrustTunnelRedirectEnabled() && ib != nil && ib.NodeID == nil && trustTunnelSeparateUDPListener(ib) != nil
 }

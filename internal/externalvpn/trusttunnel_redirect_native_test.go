@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"strings"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,7 +52,7 @@ func TestTrustTunnelOfficialRedirectNamespace(t *testing.T) {
 		t.Fatal("official fixture binary is required")
 	}
 	t.Setenv("XUI_DB_FOLDER",work)
-	t.Setenv("XUI_TRUSTTUNNEL_REDIRECT_EXPERIMENTAL","1")
+	t.Setenv("XUI_TRUSTTUNNEL_REDIRECT_EXPERIMENTAL","")
 	dbtest.InitDB(t, filepath.Join(work,"x-ui.db"))
 	if err := os.Symlink(endpoint,filepath.Join(work,"trusttunnel_endpoint")); err != nil {
 		t.Fatal(err)
@@ -81,6 +82,15 @@ func TestTrustTunnelOfficialRedirectNamespace(t *testing.T) {
 	proc := m.procs[inst.ID]
 	if proc == nil || proc.trustTunnelRedirect == nil || proc.quicCmd != nil || proc.quicMetricsAddr != "" {
 		t.Fatal("expected one combined process")
+	}
+	publicConfig, err := os.ReadFile(filepath.Join(directory(),"42","vpn.toml"))
+	if err != nil || !strings.Contains(string(publicConfig), inst.TrustTunnelQUICBind) {
+		t.Fatal("client config lost public bind",err)
+	}
+	runtimeConfig, err := os.ReadFile(filepath.Join(directory(),"42","vpn-redirect.toml"))
+	planCheck, planErr := planTrustTunnelRedirect(inst)
+	if err != nil || planErr != nil || !strings.Contains(string(runtimeConfig),planCheck.InternalBind) {
+		t.Fatal("runtime config lost internal bind",err,planErr)
 	}
 	if err := os.WriteFile(filepath.Join(work,"ready"),[]byte("ready"),0600); err != nil {t.Fatal(err)}
 	deadline := time.Now().Add(45*time.Second)

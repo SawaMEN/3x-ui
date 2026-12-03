@@ -387,7 +387,7 @@ func (m *Manager) ensureLocked(inst Instance) error {
 			}
 			return errors.Join(err, restoreErr)
 		}
-		if restoreErr := m.startLocked(old.instance); restoreErr != nil {
+		if restoreErr := m.startLockedMode(old.instance, old.trustTunnelRedirect != nil); restoreErr != nil {
 			return errors.Join(err, fmt.Errorf("restore previous external VPN: %w", restoreErr))
 		}
 		if restored := m.procs[inst.ID]; restored != nil {
@@ -421,7 +421,15 @@ func waitInboundStartup(proc *running) error {
 }
 
 func (m *Manager) startLocked(inst Instance) error {
-	return m.startLockedMode(inst, inst.TrustTunnelQUICBind != "" && TrustTunnelRedirectEnabled())
+	redirect := false
+	if inst.TrustTunnelQUICBind != "" {
+		var err error
+		redirect, err = trustTunnelRedirectMode(context.Background())
+		if err != nil {
+			return err
+		}
+	}
+	return m.startLockedMode(inst, redirect)
 }
 
 // The explicit mode is used only for restoring a previously running topology
@@ -474,6 +482,11 @@ func (m *Manager) startLockedMode(inst Instance, redirect bool) error {
 		if !active {
 			m.removeLocked(inst.ID)
 			return nil
+		}
+	}
+	if redirect {
+		if err := checkTrustTunnelRedirectFirewall(context.Background()); err != nil {
+			return err
 		}
 	}
 	if inst.Protocol == model.Pingtunnel {

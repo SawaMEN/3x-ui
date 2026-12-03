@@ -8,30 +8,64 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
+	"github.com/SawaMEN/3x-ui/v3/internal/sidecaregress"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
 )
 
-// Experimental opt-in only. Do not select this mode automatically until
-// firewall coexistence, recovery and IPv6 acceptance are complete.
+// Reserve the combined listener on Linux by default. An installed historical
+// patched endpoint continues using its previous split topology until upgraded.
 func TrustTunnelRedirectEnabled() bool {
-	return runtime.GOOS == "linux" && os.Getenv("XUI_TRUSTTUNNEL_REDIRECT_EXPERIMENTAL") == "1"
+	return runtime.GOOS == "linux" && os.Getenv("XUI_TRUSTTUNNEL_REDIRECT_EXPERIMENTAL") != "0"
 }
 
-func CheckTrustTunnelSharedIngress(ctx context.Context, bind string) error {
+func trustTunnelRedirectMode(ctx context.Context) (bool, error) {
 	if !TrustTunnelRedirectEnabled() {
-		return CheckTrustTunnelQUICOnly(ctx)
+		return false, nil
 	}
+	if os.Getenv("XUI_TRUSTTUNNEL_REDIRECT_EXPERIMENTAL") == "1" {
+		return true, nil
+	}
+	version, err := binaryVersion(ctx, binary(model.TrustTunnel), []string{"--version"})
+	if err != nil {
+		return false, fmt.Errorf("identify installed TrustTunnel: %w", err)
+	}
+	if strings.Contains(version, "-xui.") {
+		return false, nil
+	}
+	if !trustTunnelOfficialTag.MatchString("v"+version) {
+		return false, fmt.Errorf("unsupported TrustTunnel version %q", version)
+	}
+	return true, nil
+}
+
+func checkTrustTunnelRedirectBind(bind string) error {
 	host, port, err := net.SplitHostPort(bind)
 	ip := net.ParseIP(host)
 	if err != nil || port != "443" || ip == nil || ip.IsLoopback() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
-		return errors.New("experimental TrustTunnel redirect requires a valid public UDP 443 address")
-	}
-	if _, err := newTrustTunnelNFT().command(ctx, "", "-j", "list", "tables"); err != nil {
-		return fmt.Errorf("TrustTunnel requires usable nftables: %w", err)
+		return errors.New("TrustTunnel redirect requires a valid public UDP 443 address")
 	}
 	return nil
+}
+
+func CheckTrustTunnelSharedIngress(ctx context.Context, bind string) error {
+	redirect, err := trustTunnelRedirectMode(ctx)
+	if err != nil {
+		return err
+	}
+	if !redirect {
+		return CheckTrustTunnelQUICOnly(ctx)
+	}
+	if err := checkTrustTunnelRedirectBind(bind); err != nil {
+		return err
+	}
+	return checkTrustTunnelRedirectFirewall(ctx)
 }
 
 func (m *Manager) prepareRedirectTrustTunnelCommand(inst Instance, metrics string) (*exec.Cmd, context.CancelFunc, error) {
@@ -39,7 +73,30 @@ func (m *Manager) prepareRedirectTrustTunnelCommand(inst Instance, metrics strin
 	if err != nil {
 		return nil, nil, err
 	}
-	return m.prepareInboundCommand(plan.Instance, metrics)
+	// The official link generator reads vpn.toml; preserve the saved public
+	// address and use a separate config file for the private runtime socket.
+	original, err := trustTunnelOriginalInstance(inst)
+	if err != nil {
+		return nil, nil, err
+	}
+	args, err := files(original, metrics)
+	if err != nil {
+		return nil, nil, err
+	}
+	folder := filepath.Join(directory(), strconv.Itoa(inst.ID))
+	cfg, err := renderTrustTunnelEndpointConfig(plan.InternalBind, filepath.Join(folder,"credentials.toml"), sidecaregress.Address(inst.ID), metrics, trustTunnelCombined)
+	if err != nil {
+		return nil, nil, err
+	}
+	runtimePath := filepath.Join(folder, "vpn-redirect.toml")
+	if err := writePrivate(runtimePath, []byte(cfg)); err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, binary(inst.Protocol), runtimePath, args[1])
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	prepareVetroffCommand(cmd)
+	return cmd, cancel, nil
 }
 
 func prepareTrustTunnelRedirect(inst Instance) (trustTunnelNFTLease, error) {
