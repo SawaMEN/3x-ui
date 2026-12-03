@@ -102,6 +102,29 @@ describe('InboundFormModal', () => {
     expect(fieldLabels().length).toBeGreaterThan(0);
   });
 
+  it('exposes the VK TURN Proxy protocol settings tab when editing an inbound', async () => {
+    renderCloneLikeEdit(
+      new DBInbound({
+        id: 42,
+        port: 41234,
+        protocol: 'vk-turn-proxy',
+        remark: 'VK TURN',
+        enable: false,
+        settings: {
+          forward: { type: 'external', host: '127.0.0.1', port: 51820 },
+          clients: [],
+        },
+        streamSettings: {},
+        sniffing: { enabled: false },
+      }),
+    );
+
+    const tab = await screen.findByRole('tab', { name: 'Protocol' });
+    fireEvent.click(tab);
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+    expect(document.querySelector('a[href="https://calls.vk.com/"]')).toBeTruthy();
+  });
+
   it('keeps MASQUE selectable when dependency status is unavailable', async () => {
     vi.mocked(HttpUtil.get).mockResolvedValueOnce({ success: false, msg: '', obj: null });
     renderModal();

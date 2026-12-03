@@ -1447,6 +1447,7 @@ export default function InboundFormModal({
                     Protocols.MASQUE,
                     Protocols.NAIVE,
                     Protocols.MIERU,
+                    Protocols.VK_TURN_PROXY,
                     Protocols.SUDOKU,
                   ] as string[]
                 ).includes(protocol) || isFallbackHost
