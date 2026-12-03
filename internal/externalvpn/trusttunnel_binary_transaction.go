@@ -104,7 +104,12 @@ func (m *Manager) restartTrustTunnelPrevious(previous trustTunnelPrevious, resto
 				}
 			}
 			if ready {
-				return nil
+				select {
+				case <-proc.done:
+					return errors.New("TrustTunnel endpoint exited during readiness verification")
+				default:
+					return nil
+				}
 			}
 		}
 	}

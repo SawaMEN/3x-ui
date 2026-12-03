@@ -45,6 +45,7 @@ jobs:
           "$TRUSTTUNNEL_TEST_BINARY" --version
           go test ./internal/externalvpn -run '^TestTrustTunnelPayloadUsesCoreSOCKS$/^combined$' -count=1 -v -timeout=5m
           go test ./internal/externalvpn -run '^TestTrustTunnelOfficialCombinedCapability$' -count=1 -v -timeout=5m
+          go test ./internal/externalvpn -run '^TestTrustTunnelOfficialBinaryTransaction$' -count=1 -v -timeout=5m
       - name: Export generated nftables rules
         run: |
           XUI_TEST_TRUSTTUNNEL_RULES="$RUNNER_TEMP/trusttunnel.nft" go test ./internal/externalvpn -run '^TestTrustTunnelExportRedirectRules$' -count=1 -v
