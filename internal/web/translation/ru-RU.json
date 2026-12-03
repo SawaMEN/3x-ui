@@ -210,6 +210,7 @@
       "updatePanel": "Обновить панель",
       "panelUpdateDesc": "Это обновит 3X-UI до последнего релиза и перезапустит сервис панели.",
       "currentPanelVersion": "Текущая версия панели",
+      "currentCoreVersion": "Текущая версия ядра",
       "latestPanelVersion": "Последняя версия панели",
       "panelUpToDate": "Панель обновлена",
       "devChannel": "Канал разработки",

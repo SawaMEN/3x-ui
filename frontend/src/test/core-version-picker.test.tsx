@@ -66,10 +66,12 @@ it('switches between stable and beta releases for upstream sing-box', async () =
   );
 });
 
-it('does not show installation controls for the bundled sing-box core', async () => {
+it('labels the bundled sing-box version as a core version', async () => {
   coreType = 'sing-box';
   open();
-  await waitFor(() => expect(HttpUtil.get).toHaveBeenCalledWith('/panel/api/setting/cores'));
+  expect(await screen.findByText('26.8.0')).toBeTruthy();
+  expect(screen.getByText('Current core version')).toBeTruthy();
+  expect(screen.queryByText('Current panel version')).toBeNull();
   expect(screen.queryByRole('radio')).toBeNull();
   expect(
     screen.queryByText(

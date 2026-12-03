@@ -693,10 +693,10 @@ func main() {
 		return
 	}
 
-	var showVersion, showPanelVersion bool
-	flag.BoolVar(&showVersion, "v", false, "show the default core version")
-	flag.BoolVar(&showVersion, "version", false, "show the default core version")
-	flag.BoolVar(&showPanelVersion, "panel-version", false, "show the panel version")
+	var showVersion bool
+	flag.BoolVar(&showVersion, "v", false, "show the panel version")
+	flag.BoolVar(&showVersion, "version", false, "show the panel version")
+	flag.BoolVar(&showVersion, "panel-version", false, "show the panel version")
 
 	runCmd := flag.NewFlagSet("run", flag.ExitOnError)
 
@@ -759,19 +759,8 @@ func main() {
 	}
 
 	flag.Parse()
-	if showPanelVersion {
-		fmt.Println(config.GetPanelVersion())
-		return
-	}
 	if showVersion || flag.Arg(0) == "version" {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		version, err := service.NativeCore(service.CoreTypeSingBox).Version(ctx)
-		cancel()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		fmt.Println(version)
+		fmt.Println(config.GetPanelVersion())
 		return
 	}
 

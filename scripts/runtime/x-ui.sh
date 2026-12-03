@@ -8,6 +8,14 @@
 _wrapper_dir="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd || pwd -P)"
 _wrapper_file="${_wrapper_dir}/$(basename "${BASH_SOURCE[0]}")"
 _wrapper_xui_folder="${XUI_MAIN_FOLDER:-/usr/local/x-ui}"
+
+case "${1:-}" in
+    -v|--version|--panel-version|version)
+        "${_wrapper_xui_folder}/x-ui" --panel-version 2>/dev/null && exit 0
+        exec "${_wrapper_xui_folder}/x-ui" -v
+        ;;
+esac
+
 _xui_core=""
 
 for _candidate in \
@@ -767,6 +775,7 @@ show_usage() {
         "x-ui control menu usages (subcommands):" \
         "" \
         "x-ui                       - Admin Management Script" \
+        "x-ui --version             - Show the panel version" \
         "x-ui start                 - Start" \
         "x-ui stop                  - Stop" \
         "x-ui restart               - Restart" \

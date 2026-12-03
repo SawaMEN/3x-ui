@@ -170,7 +170,7 @@ export default function VersionModal({ open, onClose, onBusy }: VersionModalProp
                   {coreType === 'sing-box' ? (
                     <div className="version-list">
                       <div className="version-list-item">
-                        <span>{t('pages.index.currentPanelVersion')}</span>
+                        <span>{t('pages.index.currentCoreVersion')}</span>
                         <Tag color="blue">{singBoxVersion || coreName}</Tag>
                       </div>
                     </div>
