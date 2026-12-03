@@ -4,7 +4,9 @@ set -euo pipefail
 rules=$(realpath "$1")
 testbin=$(realpath "$2")
 family="${3:-ip}"
+endpoint=$(realpath "$4")
 [[ "$family" == ip || "$family" == inet ]]
+test -x "$endpoint"
 server="xui-tt-server-$$"
 client="xui-tt-client-$$"
 work=$(mktemp -d)
@@ -113,3 +115,20 @@ wait "$pid" || true
 pid=""
 ip netns exec "$server" env XUI_TEST_TRUSTTUNNEL_FAMILY="$family" XUI_TEST_TRUSTTUNNEL_NFT=remove "$testbin" -test.run '^TestTrustTunnelNFTNamespace$' -test.v
 echo "UDP redirect, reverse NAT, address isolation and internal TCP/UDP guard passed"
+
+# Exercise the real official endpoint, manager lifecycle and authenticated
+# client over the same isolated interfaces, after removing the echo fixture.
+mkdir -m 700 "$work/native"
+ip netns exec "$server" env XUI_TEST_TRUSTTUNNEL_FAMILY="$family" XUI_TEST_TRUSTTUNNEL_NATIVE=server XUI_TEST_TRUSTTUNNEL_WORK="$work/native" TRUSTTUNNEL_TEST_BINARY="$endpoint" "$testbin" -test.run '^TestTrustTunnelOfficialRedirectNamespace$' -test.v &
+pid=$!
+for _ in $(seq 1 200); do
+    [[ -e "$work/native/ready" ]] && break
+    kill -0 "$pid"
+    sleep 0.1
+done
+test -e "$work/native/ready"
+ip netns exec "$client" env XUI_TEST_TRUSTTUNNEL_FAMILY="$family" XUI_TEST_TRUSTTUNNEL_NATIVE=client XUI_TEST_TRUSTTUNNEL_WORK="$work/native" "$testbin" -test.run '^TestTrustTunnelOfficialRedirectNamespace$' -test.v
+touch "$work/native/stop"
+wait "$pid"
+pid=""
+echo "Official TrustTunnel authenticated QUIC, combined metrics and runtime cleanup passed ($family)"

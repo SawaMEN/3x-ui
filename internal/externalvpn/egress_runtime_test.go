@@ -367,6 +367,11 @@ func testTrustTunnelHTTP3Payload(t *testing.T, inst Instance, port int) {
 	// Trust only the fixture endpoint's actual certificate; never disable
 	// certificate checks in the HTTP/3 interoperability probe.
 	certPath := filepath.Join(directory(), strconv.Itoa(inst.ID), "cert.pem")
+	testTrustTunnelHTTP3PayloadAddress(t, certPath, inst.Settings.Hostname, net.JoinHostPort("127.0.0.1", fmtPort(port)))
+}
+
+func testTrustTunnelHTTP3PayloadAddress(t *testing.T, certPath, hostname, address string) {
+	t.Helper()
 	pemBytes, err := os.ReadFile(certPath)
 	if err != nil {
 		t.Fatal(err)
@@ -375,9 +380,8 @@ func testTrustTunnelHTTP3Payload(t *testing.T, inst Instance, port int) {
 	if !roots.AppendCertsFromPEM(pemBytes) {
 		t.Fatal("invalid TrustTunnel fixture certificate")
 	}
-	address := net.JoinHostPort("127.0.0.1", fmtPort(port))
 	transport := &http3.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: inst.Settings.Hostname},
+		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: hostname},
 		Dial: func(ctx context.Context, _ string, tlsConfig *tls.Config, config *quic.Config) (*quic.Conn, error) {
 			return quic.DialAddr(ctx, address, tlsConfig, config)
 		},
