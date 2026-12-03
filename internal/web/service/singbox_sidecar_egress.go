@@ -116,8 +116,14 @@ func injectSingBoxSidecarEgress(cfg *singbox.Config, inbounds []*model.Inbound) 
 		// direct clients of the original WireGuard/Hysteria listener.
 		if settings.Forward.Type != VKTurnProxyForwardExternal {
 			id := settings.Forward.Hysteria2InboundID
-			if settings.Forward.Type == VKTurnProxyForwardWireGuardInbound {
+			listenerType := "hysteria2"
+			switch settings.Forward.Type {
+			case VKTurnProxyForwardWireGuardInbound:
 				id = settings.Forward.WireGuardInboundID
+				listenerType = "wireguard"
+			case VKTurnProxyForwardTUICInbound:
+				id = settings.Forward.TUICInboundID
+				listenerType = "tuic"
 			}
 			var target *model.Inbound
 			for _, candidate := range inbounds {
@@ -135,7 +141,7 @@ func injectSingBoxSidecarEgress(cfg *singbox.Config, inbounds []*model.Inbound) 
 			port := sidecaregress.Port(ib.Id) + 1
 			found := false
 			for _, listener := range cfg.Inbounds {
-				if listener["tag"] == target.Tag && listener["type"] == "hysteria2" {
+				if listener["tag"] == target.Tag && listener["type"] == listenerType && listenerType != "wireguard" {
 					if err := add(ib, maps.Clone(listener), port); err != nil {
 						return err
 					}
@@ -145,7 +151,7 @@ func injectSingBoxSidecarEgress(cfg *singbox.Config, inbounds []*model.Inbound) 
 			}
 			if !found {
 				for _, endpoint := range cfg.Endpoints {
-					if endpoint["tag"] == target.Tag && endpoint["type"] == "wireguard" {
+					if endpoint["tag"] == target.Tag && endpoint["type"] == "wireguard" && listenerType == "wireguard" {
 						if ib.Id <= 0 || tags[ib.Tag] {
 							return fmt.Errorf("VK TURN %q has a conflicting relay identity", ib.Tag)
 						}

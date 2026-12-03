@@ -55,6 +55,7 @@ type VKTurnProxyForwardType string
 const (
 	VKTurnProxyForwardWireGuardInbound VKTurnProxyForwardType = "wireguardInbound"
 	VKTurnProxyForwardHysteria2Inbound VKTurnProxyForwardType = "hysteria2Inbound"
+	VKTurnProxyForwardTUICInbound      VKTurnProxyForwardType = "tuicInbound"
 	VKTurnProxyForwardExternal         VKTurnProxyForwardType = "external"
 )
 
@@ -62,6 +63,7 @@ type VKTurnProxyForward struct {
 	Type               VKTurnProxyForwardType `json:"type"`
 	WireGuardInboundID int                    `json:"wireguardInboundId,omitempty"`
 	Hysteria2InboundID int                    `json:"hysteria2InboundId,omitempty"`
+	TUICInboundID      int                    `json:"tuicInboundId,omitempty"`
 	Host               string                 `json:"host,omitempty"`
 	Port               int                    `json:"port,omitempty"`
 }
@@ -872,6 +874,17 @@ func (s *InboundService) validateVKTurnProxySettings(settings *VKTurnProxySettin
 		if !isHysteria2Inbound(target) {
 			return common.NewError("selected forward target is not a Hysteria2 inbound")
 		}
+	case VKTurnProxyForwardTUICInbound:
+		if settings.Forward.TUICInboundID <= 0 {
+			return common.NewError("TUIC inbound is required")
+		}
+		target, err := s.GetInbound(settings.Forward.TUICInboundID)
+		if err != nil {
+			return err
+		}
+		if target.Protocol != model.TUIC {
+			return common.NewError("selected forward target is not a TUIC inbound")
+		}
 	case VKTurnProxyForwardExternal:
 		if strings.TrimSpace(settings.Forward.Host) == "" {
 			return common.NewError("external forward host is required")
@@ -922,6 +935,20 @@ func (s *InboundService) resolveVKTurnProxyForwardAddress(settings *VKTurnProxyS
 		}
 		if !isHysteria2Inbound(inbound) {
 			return "", common.NewError("selected inbound is not Hysteria2")
+		}
+		host := strings.TrimSpace(inbound.Listen)
+		switch host {
+		case "", "0.0.0.0", "::", "::0":
+			host = "127.0.0.1"
+		}
+		return net.JoinHostPort(host, fmt.Sprintf("%d", inbound.Port)), nil
+	case VKTurnProxyForwardTUICInbound:
+		inbound, err := s.GetInbound(settings.Forward.TUICInboundID)
+		if err != nil {
+			return "", err
+		}
+		if inbound.Protocol != model.TUIC {
+			return "", common.NewError("selected inbound is not TUIC")
 		}
 		host := strings.TrimSpace(inbound.Listen)
 		switch host {

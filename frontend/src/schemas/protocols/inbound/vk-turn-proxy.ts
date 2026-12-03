@@ -15,10 +15,11 @@ const optionalClearedInt = (schema: z.ZodNumber) =>
 export const VkTurnProxyForwardSchema = z.object({
   type: z.preprocess(
     (value) => (value === 'host' ? 'external' : value),
-    z.enum(['wireguardInbound', 'hysteria2Inbound', 'external']),
+    z.enum(['wireguardInbound', 'hysteria2Inbound', 'tuicInbound', 'external']),
   ),
   wireguardInboundId: optionalClearedInt(z.number().int().min(0)),
   hysteria2InboundId: optionalClearedInt(z.number().int().min(0)),
+  tuicInboundId: optionalClearedInt(z.number().int().min(0)),
   host: z.string().optional(),
   port: optionalClearedInt(z.number().int().min(0).max(65535)),
 });

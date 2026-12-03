@@ -381,7 +381,9 @@
           "pasteManually": "Paste the invitation into the links field.",
           "updateProxy": "Update VK TURN Proxy",
           "updateDone": "VK TURN Proxy updated.",
-          "forward": "Traffic destination",
+          "forward": "Nested protocol or UDP server",
+        "destinationHint": "Choose the receiver of UDP packets here. Panel routing rules select the outgoing protocol.",
+        "selectDestination": "Select an inbound or external server",
           "forwardType": "Destination",
           "forwardTypes": {
             "wireguardInbound": "WireGuard inbound",
