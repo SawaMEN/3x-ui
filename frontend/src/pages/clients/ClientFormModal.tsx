@@ -364,11 +364,15 @@ export default function ClientFormModal({
     });
   }
 
-  useEffect(() => {
-    if (!open) return;
+  const [detailModalContext, setDetailModalContext] = useState({ open, isEdit });
+  if (detailModalContext.open !== open || detailModalContext.isEdit !== isEdit) {
+    setDetailModalContext({ open, isEdit });
     setIpsModalOpen(false);
     setHwidsModalOpen(false);
+  }
 
+  useEffect(() => {
+    if (!open) return;
     if (isEdit && client) {
       const et = Number(client.expiryTime) || 0;
       const seedIds = Array.isArray(attachedIds) ? attachedIds : [];

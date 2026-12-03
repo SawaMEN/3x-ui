@@ -13,8 +13,8 @@ const MaxPolicyEntries = 4096
 // access through the host firewall or blocks other kinds of traffic.
 type Policy struct {
 	Allow []string `json:"allow"`
-	Deny []string `json:"deny"`
-	Ports []int `json:"ports"`
+	Deny  []string `json:"deny"`
+	Ports []int    `json:"ports"`
 }
 
 func normalizePolicyNetworks(values []string) ([]string, error) {
@@ -49,13 +49,21 @@ func NormalizePolicy(input Policy) (Policy, error) {
 	var result Policy
 	var err error
 	result.Allow, err = normalizePolicyNetworks(input.Allow)
-	if err != nil { return result, fmt.Errorf("allow list: %w", err) }
+	if err != nil {
+		return result, fmt.Errorf("allow list: %w", err)
+	}
 	result.Deny, err = normalizePolicyNetworks(input.Deny)
-	if err != nil { return result, fmt.Errorf("deny list: %w", err) }
-	if len(input.Ports) > MaxPolicyEntries { return result, fmt.Errorf("too many ports") }
+	if err != nil {
+		return result, fmt.Errorf("deny list: %w", err)
+	}
+	if len(input.Ports) > MaxPolicyEntries {
+		return result, fmt.Errorf("too many ports")
+	}
 	result.Ports = append([]int{}, input.Ports...)
 	for _, port := range result.Ports {
-		if port < 1 || port > 65535 { return result, fmt.Errorf("invalid TCP port: %d", port) }
+		if port < 1 || port > 65535 {
+			return result, fmt.Errorf("invalid TCP port: %d", port)
+		}
 	}
 	slices.Sort(result.Ports)
 	result.Ports = slices.Compact(result.Ports)
@@ -63,12 +71,18 @@ func NormalizePolicy(input Policy) (Policy, error) {
 }
 
 func RestrictPorts(eligible, requested []int) []int {
-	if len(requested) == 0 { return slices.Clone(eligible) }
+	if len(requested) == 0 {
+		return slices.Clone(eligible)
+	}
 	result := make([]int, 0, len(requested))
 	selected := make(map[int]struct{}, len(requested))
-	for _, port := range requested { selected[port] = struct{}{} }
+	for _, port := range requested {
+		selected[port] = struct{}{}
+	}
 	for _, port := range eligible {
-		if _, ok := selected[port]; ok { result = append(result, port) }
+		if _, ok := selected[port]; ok {
+			result = append(result, port)
+		}
 	}
 	return result
 }

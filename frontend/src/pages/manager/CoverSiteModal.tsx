@@ -58,7 +58,9 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
   });
   const [domain, setDomain] = useState('');
   const [email, setEmail] = useState('');
-  const [siteCatalog, setSiteCatalog] = useState<'builtin' | 'mtproxyl' | 'custom' | 'radio'>('builtin');
+  const [siteCatalog, setSiteCatalog] = useState<'builtin' | 'mtproxyl' | 'custom' | 'radio'>(
+    'builtin',
+  );
   const [siteTemplate, setSiteTemplate] = useState('notes');
   const [editedHTML, setEditedHTML] = useState<string | null>(null);
   const [issueOnMain, setIssueOnMain] = useState(false);
@@ -132,7 +134,9 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
     error: contentError,
   } = useQuery({
     queryKey: ['manager', 'cover-site-content', nodeId, selectedExisting?.domain],
-    enabled: open && (selectedExisting?.siteCatalog === 'custom' || selectedExisting?.siteCatalog === 'radio'),
+    enabled:
+      open &&
+      (selectedExisting?.siteCatalog === 'custom' || selectedExisting?.siteCatalog === 'radio'),
     staleTime: Infinity,
     retry: false,
     queryFn: async (): Promise<{ domain: string; nodeId: number; html: string }> => {
@@ -152,7 +156,11 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
   const siteHTML =
     editedHTML ??
     (sameEditable ? (savedContent?.html ?? '') : isRadio ? defaultRadioSite : starterCoverSiteHTML);
-  const htmlError = isRadio ? radioSiteError(siteHTML, ru) : isCustom ? coverSiteHTMLValidation(siteHTML) : null;
+  const htmlError = isRadio
+    ? radioSiteError(siteHTML, ru)
+    : isCustom
+      ? coverSiteHTMLValidation(siteHTML)
+      : null;
   const setSiteHTML = setEditedHTML;
 
   const chooseExisting = (value?: string) => {
@@ -187,8 +195,7 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
   );
   const submit = async (dnsJustConfigured = false) => {
     if (saving || mainCertificate || !domain.trim() || htmlError) return;
-    if (sameEditable && (loadingContent || contentError))
-      return;
+    if (sameEditable && (loadingContent || contentError)) return;
     if (nodeId > 0 && issueOnMain && !dns01.ready && !dnsJustConfigured) return;
     if (!selectedExisting && (!email.trim() || !acceptTerms)) return;
     setSaving(true);
@@ -417,9 +424,17 @@ export default function CoverSiteModal({ open, nodes, onClose, onSuccess }: Prop
                   />
                 )}
                 {isRadio ? (
-                  <RadioSiteFields value={siteHTML} onChange={setSiteHTML} disabled={sameEditable && (loadingContent || Boolean(contentError))} />
+                  <RadioSiteFields
+                    value={siteHTML}
+                    onChange={setSiteHTML}
+                    disabled={sameEditable && (loadingContent || Boolean(contentError))}
+                  />
                 ) : (
-                  <CoverSiteHTMLEditor value={siteHTML} onChange={setSiteHTML} disabled={sameEditable && (loadingContent || Boolean(contentError))} />
+                  <CoverSiteHTMLEditor
+                    value={siteHTML}
+                    onChange={setSiteHTML}
+                    disabled={sameEditable && (loadingContent || Boolean(contentError))}
+                  />
                 )}
               </>
             ) : (

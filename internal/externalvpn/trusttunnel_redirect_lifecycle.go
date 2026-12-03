@@ -7,8 +7,8 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"runtime"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +39,7 @@ func trustTunnelRedirectMode(ctx context.Context) (bool, error) {
 	if strings.Contains(version, "-xui.") {
 		return false, nil
 	}
-	if !trustTunnelOfficialTag.MatchString("v"+version) {
+	if !trustTunnelOfficialTag.MatchString("v" + version) {
 		return false, fmt.Errorf("unsupported TrustTunnel version %q", version)
 	}
 	return true, nil
@@ -84,7 +84,7 @@ func (m *Manager) prepareRedirectTrustTunnelCommand(inst Instance, metrics strin
 		return nil, nil, err
 	}
 	folder := filepath.Join(directory(), strconv.Itoa(inst.ID))
-	cfg, err := renderTrustTunnelEndpointConfig(plan.InternalBind, filepath.Join(folder,"credentials.toml"), sidecaregress.Address(inst.ID), metrics, trustTunnelCombined)
+	cfg, err := renderTrustTunnelEndpointConfig(plan.InternalBind, filepath.Join(folder, "credentials.toml"), sidecaregress.Address(inst.ID), metrics, trustTunnelCombined)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -110,25 +110,26 @@ func prepareTrustTunnelRedirect(inst Instance) (trustTunnelNFTLease, error) {
 	if plan.Family == "inet" {
 		tcpNetwork, udpNetwork = "tcp", "udp"
 	}
-	tcp, err := net.Listen(tcpNetwork, plan.InternalBind)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	var listen net.ListenConfig
+	tcp, err := listen.Listen(ctx, tcpNetwork, plan.InternalBind)
 	if err != nil {
 		return trustTunnelNFTLease{}, fmt.Errorf("TrustTunnel internal TCP port unavailable: %w", err)
 	}
 	defer tcp.Close()
-	udp, err := net.ListenPacket(udpNetwork, plan.InternalBind)
+	udp, err := listen.ListenPacket(ctx, udpNetwork, plan.InternalBind)
 	if err != nil {
 		return trustTunnelNFTLease{}, fmt.Errorf("TrustTunnel internal UDP port unavailable: %w", err)
 	}
 	defer udp.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
 	return newTrustTunnelNFT().apply(ctx, inst)
 }
 
 func waitTrustTunnelRedirectReady(proc *running) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	tick := time.NewTicker(100*time.Millisecond)
+	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {

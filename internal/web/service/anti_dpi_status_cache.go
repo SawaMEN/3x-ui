@@ -20,8 +20,10 @@ type antiDPICacheSummary struct {
 	message     string
 }
 
-var antiDPISummaryMu sync.Mutex
-var antiDPISummaries = map[string]antiDPICacheSummary{}
+var (
+	antiDPISummaryMu sync.Mutex
+	antiDPISummaries = map[string]antiDPICacheSummary{}
+)
 
 func antiDPISummarizeCache(path string) (antiDPICacheSummary, error) {
 	before, err := os.Stat(path)

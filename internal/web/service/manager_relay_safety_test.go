@@ -146,7 +146,7 @@ func TestManagerRelayGeneratedScriptsSyntax(t *testing.T) {
 					t.Fatal(err)
 				}
 				parts := []string{script}
-				for _, match := range regexp.MustCompile("(?s)<<'XUI_RULES'\\n(.*?)\\nXUI_RULES\\n").FindAllStringSubmatch(script, -1) {
+				for _, match := range regexp.MustCompile(`(?s)<<'XUI_RULES'\n(.*?)\nXUI_RULES\n`).FindAllStringSubmatch(script, -1) {
 					parts = append(parts, match[1])
 				}
 				if install && len(parts) != 4 {
@@ -171,7 +171,7 @@ func TestManagerRelayFirewallCompatibility(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, tables, panel string
-		want bool
+		want                bool
 	}{
 		{"empty", "", "", true},
 		{"owned", "table ip xui_relay_9", "", true},
@@ -191,7 +191,6 @@ func TestManagerRelayFirewallCompatibility(t *testing.T) {
 		})
 	}
 }
-
 
 func TestManagerRelayDesiredFingerprint(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.5")
@@ -215,7 +214,6 @@ func TestManagerRelayDesiredFingerprint(t *testing.T) {
 		t.Fatal("invalid fingerprint accepted")
 	}
 }
-
 
 // Kernel tests deliberately never execute the deployment wrapper (systemd
 // and /etc). Run only in an explicitly isolated network namespace. The
@@ -269,7 +267,7 @@ func managerRelayKernelTest(t *testing.T, native bool, address string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		matches := regexp.MustCompile("(?s)<<'XUI_RULES'\\n(.*?)\\nXUI_RULES\\n").FindAllStringSubmatch(script, -1)
+		matches := regexp.MustCompile(`(?s)<<'XUI_RULES'\n(.*?)\nXUI_RULES\n`).FindAllStringSubmatch(script, -1)
 		if len(matches) != 3 {
 			t.Fatalf("unexpected generated scripts: %d", len(matches))
 		}
@@ -279,7 +277,7 @@ func managerRelayKernelTest(t *testing.T, native bool, address string) {
 		}
 		// Keep persistent native health state in the test's temporary directory.
 		selected = strings.ReplaceAll(selected, "/etc/3x-ui-manager/relay-9.sh", path)
-		if err := os.WriteFile(path, []byte(selected+"\n"), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(selected+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		run("sh", path)

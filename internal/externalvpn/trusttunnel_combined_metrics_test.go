@@ -16,10 +16,10 @@ import (
 )
 
 func TestTrustTunnelCombinedCounterStream(t *testing.T) {
-	proc := &running{tag:"tt"}
+	proc := &running{tag: "tt"}
 	for _, tc := range []struct {
-		up, down uint64
-		sessions int
+		up, down         uint64
+		sessions         int
 		wantUp, wantDown int64
 	}{
 		{100, 200, 1, 100, 200},
@@ -28,7 +28,7 @@ func TestTrustTunnelCombinedCounterStream(t *testing.T) {
 		{5, 7, 0, 5, 7},
 	} {
 		rows := collectTrustTunnelCombinedMetrics(proc, []trustTunnelMetric{
-			{Username:"alice", Inbound:tc.up, Outbound:tc.down, Sessions:tc.sessions},
+			{Username: "alice", Inbound: tc.up, Outbound: tc.down, Sessions: tc.sessions},
 		}, true)
 		if len(rows) != 1 || rows[0].Up != tc.wantUp || rows[0].Down != tc.wantDown ||
 			rows[0].Active != (tc.sessions > 0) || rows[0].Email != "alice" {
@@ -38,7 +38,7 @@ func TestTrustTunnelCombinedCounterStream(t *testing.T) {
 	if len(proc.counters) != 1 {
 		t.Fatal("combined counters must contain one identity")
 	}
-	if rows := collectTrustTunnelCombinedMetrics(proc, []trustTunnelMetric{{Username:"alice", Inbound:5, Outbound:7}}, false); len(rows) != 0 {
+	if rows := collectTrustTunnelCombinedMetrics(proc, []trustTunnelMetric{{Username: "alice", Inbound: 5, Outbound: 7}}, false); len(rows) != 0 {
 		t.Fatal("idle unchanged counters were emitted")
 	}
 }
@@ -50,11 +50,11 @@ func TestTrustTunnelTransitionCheckpointAndFreshBaseline(t *testing.T) {
 	db := database.GetDB()
 	inst := redirectFixture()
 	inst.Tag = "tt-migration"
-	inst.Settings.Clients = []Client{{Email:"alice", Password:"secret", Enable:true}}
-	if err := db.Create(&model.Inbound{Id:inst.ID, Tag:inst.Tag, Enable:true, Protocol:model.TrustTunnel}).Error; err != nil {
+	inst.Settings.Clients = []Client{{Email: "alice", Password: "secret", Enable: true}}
+	if err := db.Create(&model.Inbound{Id: inst.ID, Tag: inst.Tag, Enable: true, Protocol: model.TrustTunnel}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&coremodel.ClientTraffic{InboundId:inst.ID, Email:"alice", Enable:true}).Error; err != nil {
+	if err := db.Create(&coremodel.ClientTraffic{InboundId: inst.ID, Email: "alice", Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
 	owner, err := captureTrafficOwner(inst)
@@ -69,9 +69,11 @@ func TestTrustTunnelTransitionCheckpointAndFreshBaseline(t *testing.T) {
 	tcp, udp := metrics(120, 240), metrics(230, 460)
 	defer tcp.Close()
 	defer udp.Close()
-	old := &running{protocol:model.TrustTunnel, instance:inst, accounting:owner, tag:inst.Tag,
-		metricsAddr:strings.TrimPrefix(tcp.URL,"http://"), quicMetricsAddr:strings.TrimPrefix(udp.URL,"http://"),
-		counters:map[string]trafficCounters{"alice":{up:100,down:200}, "\x00quic:alice":{up:200,down:400}}}
+	old := &running{
+		protocol: model.TrustTunnel, instance: inst, accounting: owner, tag: inst.Tag,
+		metricsAddr: strings.TrimPrefix(tcp.URL, "http://"), quicMetricsAddr: strings.TrimPrefix(udp.URL, "http://"),
+		counters: map[string]trafficCounters{"alice": {up: 100, down: 200}, "\x00quic:alice": {up: 200, down: 400}},
+	}
 	m := &Manager{}
 	if err := m.checkpointTrustTunnelTransitionLocked(old); err != nil {
 		t.Fatal(err)
@@ -82,14 +84,16 @@ func TestTrustTunnelTransitionCheckpointAndFreshBaseline(t *testing.T) {
 	combined := metrics(7, 14)
 	defer combined.Close()
 	// A replacement process owns a fresh baseline, never old split counters.
-	next := &running{protocol:model.TrustTunnel, instance:inst, accounting:owner, tag:inst.Tag,
-		metricsAddr:strings.TrimPrefix(combined.URL,"http://"), counters:map[string]trafficCounters{}}
+	next := &running{
+		protocol: model.TrustTunnel, instance: inst, accounting: owner, tag: inst.Tag,
+		metricsAddr: strings.TrimPrefix(combined.URL, "http://"), counters: map[string]trafficCounters{},
+	}
 	rows, err := m.collectProcessTrafficChecked(next)
 	if err != nil || len(rows) != 1 || rows[0].Up != 7 || rows[0].Down != 14 || len(next.counters) != 1 {
 		t.Fatalf("new epoch wrong: %+v %v", rows, err)
 	}
 	// A missing secondary sample must not consume the old process baseline.
-	previous := map[string]trafficCounters{"alice":{up:120,down:240}, "\x00quic:alice":{up:230,down:460}}
+	previous := map[string]trafficCounters{"alice": {up: 120, down: 240}, "\x00quic:alice": {up: 230, down: 460}}
 	udp.Close()
 	if err := m.checkpointTrustTunnelTransitionLocked(old); err == nil {
 		t.Fatal("unsafe transition accepted after failed final sample")

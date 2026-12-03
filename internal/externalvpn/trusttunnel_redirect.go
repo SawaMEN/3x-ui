@@ -12,10 +12,10 @@ import (
 // for the patched split endpoint. This is a pure planner: no rules are applied
 // until the lifecycle integration has reserved ports and verified ownership.
 type trustTunnelRedirectPlan struct {
-	Instance Instance
-	Table string
-	Family string
-	PublicBind string
+	Instance     Instance
+	Table        string
+	Family       string
+	PublicBind   string
 	InternalBind string
 }
 

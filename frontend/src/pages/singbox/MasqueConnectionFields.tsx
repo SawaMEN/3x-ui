@@ -14,8 +14,7 @@ export default function MasqueConnectionFields({
     tls = object(value.tls),
     profile = object(value.profile);
   const patch = (key: string, next: unknown) => onChange({ ...value, [key]: next });
-  const patchMasque = (key: string, next: unknown) =>
-    patch('masque', { ...masque, [key]: next });
+  const patchMasque = (key: string, next: unknown) => patch('masque', { ...masque, [key]: next });
   const text = (key: string, secret = false, placeholder?: string, nested = false) => {
     const source = nested ? masque : value;
     const props = {
@@ -56,7 +55,10 @@ export default function MasqueConnectionFields({
             </Col>
             <Col xs={24} sm={12}>
               <Form.Item label="Подключаться по IPv6">
-                <Switch checked={!!masque.use_ipv6} onChange={(next) => patchMasque('use_ipv6', next)} />
+                <Switch
+                  checked={!!masque.use_ipv6}
+                  onChange={(next) => patchMasque('use_ipv6', next)}
+                />
               </Form.Item>
             </Col>
             <Col xs={24}>

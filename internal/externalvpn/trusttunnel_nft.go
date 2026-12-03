@@ -39,15 +39,15 @@ func newTrustTunnelNFT() trustTunnelNFT {
 }
 
 type trustTunnelNFTState struct {
-	present bool
-	owned bool
-	complete bool
+	present   bool
+	owned     bool
+	complete  bool
 	canonical []byte
 }
 
 type trustTunnelNFTLease struct {
-	table string
-	family string
+	table     string
+	family    string
 	canonical []byte
 }
 
@@ -66,11 +66,11 @@ func (n trustTunnelNFT) inspectFamily(ctx context.Context, family, table string)
 	}
 	var listing struct {
 		Nftables []struct {
-			Table *struct { Family, Name string } 
+			Table *struct{ Family, Name string }
 		}
 	}
 	if err := json.Unmarshal(raw, &listing); err != nil || listing.Nftables == nil {
-		return state, fmt.Errorf("invalid nft table listing: %v", err)
+		return state, fmt.Errorf("invalid nft table listing: %w", err)
 	}
 	for _, entry := range listing.Nftables {
 		if entry.Table != nil && entry.Table.Family == family && entry.Table.Name == table {
@@ -84,9 +84,9 @@ func (n trustTunnelNFT) inspectFamily(ctx context.Context, family, table string)
 	if err != nil {
 		return state, err
 	}
-	var doc struct { Nftables []map[string]json.RawMessage }
+	var doc struct{ Nftables []map[string]json.RawMessage }
 	if err := json.Unmarshal(raw, &doc); err != nil || doc.Nftables == nil {
-		return state, fmt.Errorf("invalid nft table state: %v", err)
+		return state, fmt.Errorf("invalid nft table state: %w", err)
 	}
 	chains := map[string]int{}
 	rules := map[string]int{}
@@ -100,7 +100,7 @@ func (n trustTunnelNFT) inspectFamily(ctx context.Context, family, table string)
 			}
 			var obj map[string]any
 			if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
-				return state, fmt.Errorf("invalid nft object %s: %v", kind, err)
+				return state, fmt.Errorf("invalid nft object %s: %w", kind, err)
 			}
 			delete(obj, "handle")
 			canonical = append(canonical, map[string]any{kind: obj})

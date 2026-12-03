@@ -43,12 +43,8 @@ export function AdvancedSliceEditor({
   };
 
   const watched = useWatch({ control, name: path });
-  const lastEmitRef = useRef<string>('');
-  const [text, setText] = useState(() => {
-    const initial = serialize(getValues(path));
-    lastEmitRef.current = initial;
-    return initial;
-  });
+  const [text, setText] = useState(() => serialize(getValues(path)));
+  const lastEmitRef = useRef(text);
 
   useEffect(() => {
     const formStr = serialize(watched);
@@ -176,12 +172,8 @@ export function AdvancedAllEditor({
     return JSON.stringify(out, null, 2);
   };
 
-  const lastEmitRef = useRef<string>('');
-  const [text, setText] = useState(() => {
-    const initial = serialize();
-    lastEmitRef.current = initial;
-    return initial;
-  });
+  const [text, setText] = useState(serialize);
+  const lastEmitRef = useRef(text);
 
   useEffect(() => {
     const formStr = serialize();

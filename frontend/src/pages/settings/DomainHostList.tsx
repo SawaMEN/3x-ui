@@ -165,10 +165,12 @@ export default function DomainHostList({
                           })
                         : domain.mode === 'sni_only'
                           ? domain.siteCatalog === 'radio'
-                            ? (i18n.language.startsWith('ru') ? 'Онлайн-радио' : 'Online radio')
+                            ? i18n.language.startsWith('ru')
+                              ? 'Онлайн-радио'
+                              : 'Online radio'
                             : domain.siteCatalog === 'custom'
-                            ? l('redesign.customSite')
-                            : domain.siteTemplate || l('redesign.coverSite')
+                              ? l('redesign.customSite')
+                              : domain.siteTemplate || l('redesign.coverSite')
                           : domain.mode === 'cert_only'
                             ? 'DNS-01'
                             : l('redesign.noBindings')}

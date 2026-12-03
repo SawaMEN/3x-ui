@@ -832,7 +832,6 @@ func TestExplicitStandaloneSelectionSurvivesStartupAndUpgrade(t *testing.T) {
 	}
 }
 
-
 // Reject a mismatched release before database initialization or any trial.
 func TestVetrOFFSnapshotBoundToStagedRelease(t *testing.T) {
 	r, p, dir := fixture(t)

@@ -12,7 +12,7 @@ func redirectFixture() Instance {
 	return Instance{
 		ID: 42, Protocol: model.TrustTunnel, Listen: "127.0.0.1", Port: 18200,
 		TrustTunnelQUICBind: "0.0.0.0:443",
-		Settings: Settings{Hostname: "vpn.example", TrustTunnelQUICBind: "0.0.0.0:443"},
+		Settings:            Settings{Hostname: "vpn.example", TrustTunnelQUICBind: "0.0.0.0:443"},
 	}
 }
 
@@ -82,7 +82,6 @@ func TestTrustTunnelOfficialRedirectRejectsUnsupported(t *testing.T) {
 		}
 	}
 }
-
 
 // The privileged smoke test exports the exact production planner output,
 // rather than maintaining an independent handwritten nft fixture.

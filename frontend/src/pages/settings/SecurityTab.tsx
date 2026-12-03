@@ -181,7 +181,7 @@ export default function SecurityTab({ allSetting, updateSetting, saveSetting }: 
   }, [fetchApiTokens]);
 
   useEffect(() => {
-    void fetchApiTokens();
+    void Promise.resolve().then(fetchApiTokens);
   }, [fetchApiTokens]);
 
   const fetchSessions = useCallback(async () => {
@@ -199,7 +199,7 @@ export default function SecurityTab({ allSetting, updateSetting, saveSetting }: 
   }, [fetchSessions]);
 
   useEffect(() => {
-    void fetchSessions();
+    void Promise.resolve().then(fetchSessions);
   }, [fetchSessions]);
 
   const revokeSession = useCallback(

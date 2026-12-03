@@ -14,7 +14,7 @@ import (
 )
 
 type trustTunnelPrevious struct {
-	inst Instance
+	inst     Instance
 	redirect bool
 }
 
@@ -86,7 +86,7 @@ func (m *Manager) restartTrustTunnelPrevious(previous trustTunnelPrevious, resto
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	tick := time.NewTicker(100*time.Millisecond)
+	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
@@ -142,9 +142,9 @@ func (m *Manager) replaceTrustTunnelBinary(ctx context.Context, staged, target s
 		if err := sidecartraffic.ValidateDesired(proc.instance.desiredState()); err != nil {
 			return err
 		}
-		previous = append(previous, trustTunnelPrevious{inst:proc.instance, redirect:proc.trustTunnelRedirect != nil})
+		previous = append(previous, trustTunnelPrevious{inst: proc.instance, redirect: proc.trustTunnelRedirect != nil})
 	}
-	sort.Slice(previous, func(i,j int) bool { return previous[i].inst.ID < previous[j].inst.ID })
+	sort.Slice(previous, func(i, j int) bool { return previous[i].inst.ID < previous[j].inst.ID })
 	backup, hadOld, err := backupTrustTunnelBinary(target)
 	if err != nil {
 		return err

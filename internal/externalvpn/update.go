@@ -598,7 +598,7 @@ func validateSavedTrustTunnelRedirects(ctx context.Context) error {
 		if settings.TrustTunnelQUICBind == "" {
 			continue
 		}
-		inst := Instance{ID:row.Id, Protocol:row.Protocol, Listen:row.Listen, Port:row.Port, Settings:settings, TrustTunnelQUICBind:settings.TrustTunnelQUICBind}
+		inst := Instance{ID: row.Id, Protocol: row.Protocol, Listen: row.Listen, Port: row.Port, Settings: settings, TrustTunnelQUICBind: settings.TrustTunnelQUICBind}
 		if _, err := planTrustTunnelRedirect(inst); err != nil {
 			return fmt.Errorf("saved TrustTunnel inbound %d: %w", row.Id, err)
 		}

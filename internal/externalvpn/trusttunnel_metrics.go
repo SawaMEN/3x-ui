@@ -62,8 +62,8 @@ func collectTrustTunnelCombinedMetrics(proc *running, rows []trustTunnelMetric, 
 		old := proc.counters[row.Username]
 		delta := TrafficDelta{
 			Tag: proc.tag, Email: row.Username,
-			Up: cumulativeTrafficDelta(row.Inbound, old.up),
-			Down: cumulativeTrafficDelta(row.Outbound, old.down),
+			Up:     cumulativeTrafficDelta(row.Inbound, old.up),
+			Down:   cumulativeTrafficDelta(row.Outbound, old.down),
 			Active: row.Sessions > 0,
 		}
 		proc.counters[row.Username] = trafficCounters{up: row.Inbound, down: row.Outbound}

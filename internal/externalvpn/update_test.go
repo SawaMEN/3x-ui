@@ -201,7 +201,9 @@ func TestOfficialTrustTunnelReleaseVersionAndIntegrity(t *testing.T) {
 		func(r *githubRelease) { r.Assets = r.Assets[:1] },
 		func(r *githubRelease) { r.Assets[0].Digest = "" },
 		func(r *githubRelease) { r.Assets[0].Digest = "sha256:invalid" },
-		func(r *githubRelease) { r.Assets[0].URL = "https://github.com/SawaMEN/3x-ui/releases/download/v1.3.1/" + r.Assets[0].Name },
+		func(r *githubRelease) {
+			r.Assets[0].URL = "https://github.com/SawaMEN/3x-ui/releases/download/v1.3.1/" + r.Assets[0].Name
+		},
 		func(r *githubRelease) { r.Assets = append(r.Assets, r.Assets[0]) },
 	} {
 		r := officialTrustTunnelFixture()
@@ -213,12 +215,14 @@ func TestOfficialTrustTunnelReleaseVersionAndIntegrity(t *testing.T) {
 }
 
 func officialTrustTunnelFixture() githubRelease {
-	r := githubRelease{TagName:"v1.3.1"}
+	r := githubRelease{TagName: "v1.3.1"}
 	for _, arch := range []string{"x86_64", "aarch64"} {
-		name := "trusttunnel-v1.3.1-linux-"+arch+".tar.gz"
-		r.Assets = append(r.Assets, releaseAsset{Name:name,
-			URL:"https://github.com/TrustTunnel/TrustTunnel/releases/download/v1.3.1/"+name,
-			Digest:"sha256:1343462835cbb1f7631c393c1090169aee14f90129e0922c7ec1d58fd40b0647"})
+		name := "trusttunnel-v1.3.1-linux-" + arch + ".tar.gz"
+		r.Assets = append(r.Assets, releaseAsset{
+			Name:   name,
+			URL:    "https://github.com/TrustTunnel/TrustTunnel/releases/download/v1.3.1/" + name,
+			Digest: "sha256:1343462835cbb1f7631c393c1090169aee14f90129e0922c7ec1d58fd40b0647",
+		})
 	}
 	return r
 }
@@ -236,8 +240,8 @@ func TestTrustTunnelFetchesOnlyOfficialRelease(t *testing.T) {
 	}))
 	defer server.Close()
 	old := externalVPNHTTPClient
-	externalVPNHTTPClient = &http.Client{Transport:hysteriaTestTransport{target:server.URL}}
-	t.Cleanup(func(){externalVPNHTTPClient = old})
+	externalVPNHTTPClient = &http.Client{Transport: hysteriaTestTransport{target: server.URL}}
+	t.Cleanup(func() { externalVPNHTTPClient = old })
 	spec, err := releaseSpecFor(model.TrustTunnel)
 	if err != nil {
 		t.Fatal(err)

@@ -112,7 +112,7 @@ func TestVetrOFFWARPEndpointBinaryConfig(t *testing.T) {
 				"endpoints": []any{map[string]any{
 					"type": "warp", "tag": "warp-masque", "mode": "masque",
 					"profile": map[string]any{"recreate": false},
-					"masque": map[string]any{"enabled": true, "vhttp": version},
+					"masque":  map[string]any{"enabled": true, "vhttp": version},
 				}},
 				"route": map[string]any{"final": "warp-masque"},
 				"experimental": map[string]any{"cache_file": map[string]any{

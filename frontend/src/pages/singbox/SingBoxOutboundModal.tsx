@@ -416,10 +416,7 @@ export default function SingBoxOutboundModal({
               // Only rename the pristine generated tag of a NEW connection.
               // Editing and manually named/imported profiles keep their names.
               if (!value && autoTagRef.current && text(draft.tag) === autoTagRef.current) {
-                const nextTag = uniqueTag(
-                  next === 'warp' ? 'warp-masque' : 'proxy',
-                  availableTags,
-                );
+                const nextTag = uniqueTag(next === 'warp' ? 'warp-masque' : 'proxy', availableTags);
                 changed.tag = nextTag;
                 autoTagRef.current = nextTag;
               }

@@ -271,97 +271,116 @@ export default function MtprotoFields({
                 name={['settings', 'mekoProfile']}
                 label={ru ? 'Профиль защиты' : 'Protection profile'}
                 transform={{ input: (value) => value ?? 'meko-v3' }}
-                extra={ru
-                  ? 'Авто использует установленный Zapret2 v2 или резервный MEKO V3. Для установки Zapret2 откройте «Дополнительные настройки → Установка и обновление компонентов».'
-                  : 'Auto uses installed Zapret2 v2 or the MEKO V3 fallback. Install Zapret2 in Advanced settings → Installation and update of components.'}
+                extra={
+                  ru
+                    ? 'Авто использует установленный Zapret2 v2 или резервный MEKO V3. Для установки Zapret2 откройте «Дополнительные настройки → Установка и обновление компонентов».'
+                    : 'Auto uses installed Zapret2 v2 or the MEKO V3 fallback. Install Zapret2 in Advanced settings → Installation and update of components.'
+                }
               >
-                <Select options={[
-                  { value: 'auto', label: ru ? 'Авто — рекомендуемый' : 'Auto — recommended' },
-                  { value: 'meko-v3', label: ru ? 'Классический SYN-лимитер (MEKO V3)' : 'Classic SYN limiter (MEKO V3)' },
-                  { value: 'zapret2-v2', label: ru ? 'Zapret2 · контроль TCP-окна (v2)' : 'Zapret2 · TCP window control (v2)' },
-                  { value: 'zapret2-v3', label: ru ? 'Zapret2 · PAWS (v3)' : 'Zapret2 · PAWS (v3)' },
-                ]} />
+                <Select
+                  options={[
+                    { value: 'auto', label: ru ? 'Авто — рекомендуемый' : 'Auto — recommended' },
+                    {
+                      value: 'meko-v3',
+                      label: ru
+                        ? 'Классический SYN-лимитер (MEKO V3)'
+                        : 'Classic SYN limiter (MEKO V3)',
+                    },
+                    {
+                      value: 'zapret2-v2',
+                      label: ru
+                        ? 'Zapret2 · контроль TCP-окна (v2)'
+                        : 'Zapret2 · TCP window control (v2)',
+                    },
+                    {
+                      value: 'zapret2-v3',
+                      label: ru ? 'Zapret2 · PAWS (v3)' : 'Zapret2 · PAWS (v3)',
+                    },
+                  ]}
+                />
               </FormField>
               <MtprotoMekoStatus />
-              {(mekoProfile === 'meko-v3' || mekoProfile === 'auto') && <Collapse
-                items={[
-                  {
-                    key: 'meko-limits',
-                    label: i18n.resolvedLanguage?.startsWith('ru')
-                      ? 'Лимиты защиты — настроены автоматически'
-                      : 'Protection limits — configured automatically',
-                    children: (
-                      <>
-                        <FormField
-                          name={['settings', 'mekoRatePerMinute']}
-                          label={
-                            i18n.resolvedLanguage?.startsWith('ru')
-                              ? 'Лимит SYN на IP (в минуту)'
-                              : 'SYN limit per IP (per minute)'
-                          }
-                          tooltip={
-                            i18n.resolvedLanguage?.startsWith('ru')
-                              ? 'Для этого порта. Если пусто, используется общий лимит (обычно 54/мин). Слишком низкий лимит может затруднить подключение через NAT.'
-                              : 'Only this port. If empty, use the global limit (normally 54/min). Low limits may prevent connections behind NAT.'
-                          }
-                        >
-                          <InputNumber
-                            min={1}
-                            max={60000}
-                            placeholder="54"
-                            style={{ width: '100%' }}
-                          />
-                        </FormField>
-                        <FormField
-                          name={['settings', 'mekoBurst']}
-                          label={
-                            i18n.resolvedLanguage?.startsWith('ru')
-                              ? 'Допустимый всплеск SYN (burst)'
-                              : 'Allowed SYN burst'
-                          }
-                        >
-                          <InputNumber
-                            min={1}
-                            max={1000}
-                            placeholder="1"
-                            style={{ width: '100%' }}
-                          />
-                        </FormField>
-                        <FormField
-                          name={['settings', 'mekoIosRatePerMinute']}
-                          label={
-                            i18n.resolvedLanguage?.startsWith('ru')
-                              ? 'iOS SYN на IP (в минуту)'
-                              : 'iOS SYN per IP (per minute)'
-                          }
-                        >
-                          <InputNumber
-                            min={1}
-                            max={60000}
-                            placeholder="900"
-                            style={{ width: '100%' }}
-                          />
-                        </FormField>
-                        <FormField
-                          name={['settings', 'mekoIosBurst']}
-                          label={
-                            i18n.resolvedLanguage?.startsWith('ru')
-                              ? 'Всплеск SYN для iOS'
-                              : 'iOS SYN burst'
-                          }
-                        >
-                          <InputNumber
-                            min={1}
-                            max={1000}
-                            placeholder="30"
-                            style={{ width: '100%' }}
-                          />
-                        </FormField>
-                      </>
-                    ),
-                  },
-                ]}
-              />}
+              {(mekoProfile === 'meko-v3' || mekoProfile === 'auto') && (
+                <Collapse
+                  items={[
+                    {
+                      key: 'meko-limits',
+                      label: i18n.resolvedLanguage?.startsWith('ru')
+                        ? 'Лимиты защиты — настроены автоматически'
+                        : 'Protection limits — configured automatically',
+                      children: (
+                        <>
+                          <FormField
+                            name={['settings', 'mekoRatePerMinute']}
+                            label={
+                              i18n.resolvedLanguage?.startsWith('ru')
+                                ? 'Лимит SYN на IP (в минуту)'
+                                : 'SYN limit per IP (per minute)'
+                            }
+                            tooltip={
+                              i18n.resolvedLanguage?.startsWith('ru')
+                                ? 'Для этого порта. Если пусто, используется общий лимит (обычно 54/мин). Слишком низкий лимит может затруднить подключение через NAT.'
+                                : 'Only this port. If empty, use the global limit (normally 54/min). Low limits may prevent connections behind NAT.'
+                            }
+                          >
+                            <InputNumber
+                              min={1}
+                              max={60000}
+                              placeholder="54"
+                              style={{ width: '100%' }}
+                            />
+                          </FormField>
+                          <FormField
+                            name={['settings', 'mekoBurst']}
+                            label={
+                              i18n.resolvedLanguage?.startsWith('ru')
+                                ? 'Допустимый всплеск SYN (burst)'
+                                : 'Allowed SYN burst'
+                            }
+                          >
+                            <InputNumber
+                              min={1}
+                              max={1000}
+                              placeholder="1"
+                              style={{ width: '100%' }}
+                            />
+                          </FormField>
+                          <FormField
+                            name={['settings', 'mekoIosRatePerMinute']}
+                            label={
+                              i18n.resolvedLanguage?.startsWith('ru')
+                                ? 'iOS SYN на IP (в минуту)'
+                                : 'iOS SYN per IP (per minute)'
+                            }
+                          >
+                            <InputNumber
+                              min={1}
+                              max={60000}
+                              placeholder="900"
+                              style={{ width: '100%' }}
+                            />
+                          </FormField>
+                          <FormField
+                            name={['settings', 'mekoIosBurst']}
+                            label={
+                              i18n.resolvedLanguage?.startsWith('ru')
+                                ? 'Всплеск SYN для iOS'
+                                : 'iOS SYN burst'
+                            }
+                          >
+                            <InputNumber
+                              min={1}
+                              max={1000}
+                              placeholder="30"
+                              style={{ width: '100%' }}
+                            />
+                          </FormField>
+                        </>
+                      ),
+                    },
+                  ]}
+                />
+              )}
             </>
           )}
           <FormField

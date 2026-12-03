@@ -29,14 +29,16 @@ type RadioSite struct {
 	Keywords    string `json:"keywords"`
 }
 
-var radioHex = regexp.MustCompile("^#[0-9a-fA-F]{6}$")
-var radioThemes = map[string][4]string{
-	"dark":   {"#101827", "#f1f5f9", "#38bdf8", "#182437"},
-	"light":  {"#f1f5f9", "#172033", "#0369a1", "#ffffff"},
-	"forest": {"#142b23", "#e7f5eb", "#78dba1", "#1e382e"},
-	"ocean":  {"#103047", "#e0f2fe", "#67e8f9", "#163d55"},
-	"sunset": {"#402339", "#fff1e6", "#fbbf77", "#503047"},
-}
+var (
+	radioHex    = regexp.MustCompile("^#[0-9a-fA-F]{6}$")
+	radioThemes = map[string][4]string{
+		"dark":   {"#101827", "#f1f5f9", "#38bdf8", "#182437"},
+		"light":  {"#f1f5f9", "#172033", "#0369a1", "#ffffff"},
+		"forest": {"#142b23", "#e7f5eb", "#78dba1", "#1e382e"},
+		"ocean":  {"#103047", "#e0f2fe", "#67e8f9", "#163d55"},
+		"sunset": {"#402339", "#fff1e6", "#fbbf77", "#503047"},
+	}
+)
 
 var radioFormats = map[string]string{
 	"auto": "", "mp3": "audio/mpeg", "aac": "audio/aac",
@@ -121,7 +123,7 @@ func RenderRadioSite(raw string) (string, error) {
 	data := struct {
 		RadioSite
 		BG, FG, AC, CardColor template.CSS
-		MIME                 string
+		MIME                  string
 	}{site, template.CSS(site.Background), template.CSS(site.Foreground), template.CSS(site.Accent), template.CSS(site.Card), radioFormats[site.Format]}
 	var out bytes.Buffer
 	if err := radioPage.Execute(&out, data); err != nil {

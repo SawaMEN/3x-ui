@@ -11,11 +11,13 @@ import (
 	"strings"
 )
 
-const MaxSourceBytes = 32 << 20
-const MaxSourceEntries = 500000
+const (
+	MaxSourceBytes   = 32 << 20
+	MaxSourceEntries = 500000
+)
 
 type Source struct {
-	ID string `json:"id"`
+	ID  string `json:"id"`
 	URL string `json:"url"`
 }
 

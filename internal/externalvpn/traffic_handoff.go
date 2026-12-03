@@ -42,7 +42,7 @@ func (m *Manager) checkpointTrustTunnelTransitionLocked(proc *running) error {
 	}
 	accepted, err := m.checkpointTrafficStatsLocked(proc, nil)
 	if !accepted {
-		return fmt.Errorf("TrustTunnel transition: final traffic checkpoint rejected: %v", err)
+		return fmt.Errorf("TrustTunnel transition: final traffic checkpoint rejected: %w", err)
 	}
 	if err != nil {
 		logger.Warning("TrustTunnel transition: final checkpoint queued for replay:", err)

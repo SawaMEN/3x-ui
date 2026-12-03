@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { masqueClientDefaults, warpMasqueDefaults, migrateLegacyWARPConfig } from '@/pages/singbox/masque-settings';
+import {
+  masqueClientDefaults,
+  warpMasqueDefaults,
+  migrateLegacyWARPConfig,
+} from '@/pages/singbox/masque-settings';
 import { outboundProtocolLabel } from '@/pages/singbox/outbound-editor-model';
 import { outboundDefaults, outboundErrors } from '@/pages/singbox/simple-settings';
 

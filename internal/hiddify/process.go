@@ -74,7 +74,7 @@ func newVetrOFFProcess(path, binary, version string, isolated bool) *singbox.Pro
 		Binary: binary, RunCommand: "srun", VersionPrefix: "VetrOFF-Core ",
 		RequiredVersion: version, RequiredTags: requiredBuildTags,
 		RequiredAnyTags: []string{"with_purego", "with_musl"},
-		Name: "VetrOFF-Core", MASQUE: true,
+		Name:            "VetrOFF-Core", MASQUE: true,
 	}, isolated)
 }
 

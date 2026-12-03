@@ -8,10 +8,11 @@ import (
 	"testing"
 )
 
-const ttTables = `{"nftables":[{"table":{"family":"ip","name":"xui_tt_42"}}]}`
-const ttEmpty = `{"nftables":[]}`
-const ttForeign = `{"nftables":[{"table":{"family":"ip","name":"xui_tt_42"}},{"chain":{"family":"ip","table":"xui_tt_42","name":"foreign"}}]}`
-const ttOwned = `{"nftables":[{"table":{"family":"ip","name":"xui_tt_42"}},{"chain":{"family":"ip","table":"xui_tt_42","name":"xui_trusttunnel_owner_v1"}},{"chain":{"family":"ip","table":"xui_tt_42","name":"redirect_udp"}},{"chain":{"family":"ip","table":"xui_tt_42","name":"guard_internal"}},{"rule":{"family":"ip","table":"xui_tt_42","chain":"redirect_udp","expr":[{"redirect":{}}]}},{"rule":{"family":"ip","table":"xui_tt_42","chain":"guard_internal","expr":[{"drop":null}]}},{"rule":{"family":"ip","table":"xui_tt_42","chain":"guard_internal","expr":[{"return":null}]}},{"rule":{"family":"ip","table":"xui_tt_42","chain":"guard_internal","expr":[{"drop":null}]}}]}`
+const (
+	ttTables  = `{"nftables":[{"table":{"family":"ip","name":"xui_tt_42"}}]}`
+	ttForeign = `{"nftables":[{"table":{"family":"ip","name":"xui_tt_42"}},{"chain":{"family":"ip","table":"xui_tt_42","name":"foreign"}}]}`
+	ttOwned   = `{"nftables":[{"table":{"family":"ip","name":"xui_tt_42"}},{"chain":{"family":"ip","table":"xui_tt_42","name":"xui_trusttunnel_owner_v1"}},{"chain":{"family":"ip","table":"xui_tt_42","name":"redirect_udp"}},{"chain":{"family":"ip","table":"xui_tt_42","name":"guard_internal"}},{"rule":{"family":"ip","table":"xui_tt_42","chain":"redirect_udp","expr":[{"redirect":{}}]}},{"rule":{"family":"ip","table":"xui_tt_42","chain":"guard_internal","expr":[{"drop":null}]}},{"rule":{"family":"ip","table":"xui_tt_42","chain":"guard_internal","expr":[{"return":null}]}},{"rule":{"family":"ip","table":"xui_tt_42","chain":"guard_internal","expr":[{"drop":null}]}}]}`
+)
 
 func TestTrustTunnelNFTRefusesForeignTable(t *testing.T) {
 	n := trustTunnelNFT{command: func(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -66,7 +67,7 @@ func TestTrustTunnelNFTCheckDetectsRuleChange(t *testing.T) {
 	if err != nil || !state.complete {
 		t.Fatal(state, err)
 	}
-	lease := trustTunnelNFTLease{table:"xui_tt_42", canonical:state.canonical}
+	lease := trustTunnelNFTLease{table: "xui_tt_42", canonical: state.canonical}
 	if err := n.check(context.Background(), lease); err != nil {
 		t.Fatal(err)
 	}
@@ -106,13 +107,15 @@ func TestTrustTunnelNFTNamespace(t *testing.T) {
 			t.Fatal(err)
 		}
 	case "remove":
-		for i:=0; i<2; i++ {
+		for i := 0; i < 2; i++ {
 			if err := n.removeStopped(ctx, inst); err != nil {
 				t.Fatal(err)
 			}
 		}
 		plan, err := planTrustTunnelRedirect(inst)
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		state, err := n.inspectFamily(ctx, plan.Family, plan.Table)
 		if err != nil || state.present {
 			t.Fatal("owned table remains", err)

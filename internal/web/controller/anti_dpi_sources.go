@@ -4,8 +4,9 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/SawaMEN/3x-ui/v3/internal/web/service"
+
 	"github.com/SawaMEN/3x-ui/v3/internal/antidpi"
+	"github.com/SawaMEN/3x-ui/v3/internal/web/service"
 )
 
 func (a *SettingController) antiDPISourceStatus(c *gin.Context) {
@@ -41,7 +42,9 @@ func (a *SettingController) antiDPISourceRefresh(c *gin.Context) {
 
 func (a *SettingController) antiDPISourceMode(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
-	var req struct { Mode string `json:"mode"` }
+	var req struct {
+		Mode string `json:"mode"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonObj(c, nil, err)
 		return
@@ -77,7 +80,9 @@ func (a *SettingController) antiDPISourcePolicyRollback(c *gin.Context) {
 
 func (a *SettingController) antiDPISourceRollback(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
-	var req struct { ID string `json:"id"` }
+	var req struct {
+		ID string `json:"id"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonObj(c, nil, err)
 		return

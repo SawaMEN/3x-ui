@@ -257,7 +257,9 @@ export default function DomainEditor({
                                   })),
                                   {
                                     value: 'radio',
-                                    label: i18n.language.startsWith('ru') ? 'Онлайн-радио' : 'Online radio',
+                                    label: i18n.language.startsWith('ru')
+                                      ? 'Онлайн-радио'
+                                      : 'Online radio',
                                   },
                                   {
                                     value: 'custom',
@@ -266,7 +268,9 @@ export default function DomainEditor({
                                       : 'Custom HTML',
                                   },
                                 ]}
-                                onChange={(value: '' | 'builtin' | 'mtproxyl' | 'custom' | 'radio') => {
+                                onChange={(
+                                  value: '' | 'builtin' | 'mtproxyl' | 'custom' | 'radio',
+                                ) => {
                                   form.setFieldValue(
                                     'siteTemplate',
                                     value === ''
@@ -274,10 +278,10 @@ export default function DomainEditor({
                                       : value === 'radio'
                                         ? 'live'
                                         : value === 'custom'
-                                        ? 'html'
-                                        : value === 'builtin'
-                                          ? 'notes'
-                                          : 'stub',
+                                          ? 'html'
+                                          : value === 'builtin'
+                                            ? 'notes'
+                                            : 'stub',
                                   );
                                   if (value === 'radio') {
                                     form.setFieldValue('siteHtml', defaultRadioSite);
@@ -301,7 +305,17 @@ export default function DomainEditor({
                                 rules={[{ required: true }]}
                               >
                                 {siteCatalog === 'radio' ? (
-                                  <Select disabled options={[{ value: 'live', label: i18n.language.startsWith('ru') ? 'Прямой эфир' : 'Live radio' }]} />
+                                  <Select
+                                    disabled
+                                    options={[
+                                      {
+                                        value: 'live',
+                                        label: i18n.language.startsWith('ru')
+                                          ? 'Прямой эфир'
+                                          : 'Live radio',
+                                      },
+                                    ]}
+                                  />
                                 ) : siteCatalog === 'custom' ? (
                                   <Select
                                     disabled
@@ -330,10 +344,23 @@ export default function DomainEditor({
                               </Form.Item>
                             )}
                             {siteCatalog === 'radio' && (
-                              <Form.Item name="siteHtml" preserve rules={[{ validator: (_, value: string) => {
-                                const error = radioSiteError(value || '', i18n.language.startsWith('ru'));
-                                return error ? Promise.reject(new Error(error)) : Promise.resolve();
-                              } }]}>
+                              <Form.Item
+                                name="siteHtml"
+                                preserve
+                                rules={[
+                                  {
+                                    validator: (_, value: string) => {
+                                      const error = radioSiteError(
+                                        value || '',
+                                        i18n.language.startsWith('ru'),
+                                      );
+                                      return error
+                                        ? Promise.reject(new Error(error))
+                                        : Promise.resolve();
+                                    },
+                                  },
+                                ]}
+                              >
                                 <RadioSiteFields />
                               </Form.Item>
                             )}

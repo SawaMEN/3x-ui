@@ -643,7 +643,7 @@ func (m *Manager) StopAll() {
 		_ = os.Remove(configPathForID(id))
 		delete(m.procs, id)
 	}
-	if len(m.procs)==0 {
+	if len(m.procs) == 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := zapret2.StopMTProtoProfiles(ctx, mekoHelperPath); err != nil {

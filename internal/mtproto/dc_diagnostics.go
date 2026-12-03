@@ -96,7 +96,7 @@ func readDCAPI[T any](ctx context.Context, client *http.Client, target dcTarget,
 		return nil, fmt.Errorf("%s: local API unavailable", path)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && !(path == "/v1/health/ready" && resp.StatusCode == http.StatusServiceUnavailable) {
+	if resp.StatusCode != http.StatusOK && (path != "/v1/health/ready" || resp.StatusCode != http.StatusServiceUnavailable) {
 		return nil, fmt.Errorf("%s: HTTP %d", path, resp.StatusCode)
 	}
 	const limit = 512 << 10

@@ -42,8 +42,8 @@ func kernelPlan() NFTPlan {
 	return NFTPlan{
 		Mode: "observe", Ports: []int{443, 8443},
 		Networks: []string{"192.0.2.0/24", "192.0.2.0/25", "2001:db8::/32"},
-		Allow: []string{"192.0.2.1", "2001:db8::1"},
-		GeoNew: []string{"192.0.2.0/24", "2001:db8::/32"},
+		Allow:    []string{"192.0.2.1", "2001:db8::1"},
+		GeoNew:   []string{"192.0.2.0/24", "2001:db8::/32"},
 	}
 }
 
@@ -82,7 +82,7 @@ func TestKernelLegacyLifecycle(t *testing.T) {
 		kernelCommand(t, "", binary, "-N", "XUI-TEST-UNRELATED")
 	}
 	var previous [2]LegacyFamily
-	hook := "-A INPUT -m comment --comment "+LegacyHook+" -j "+LegacyChain
+	hook := "-A INPUT -m comment --comment " + LegacyHook + " -j " + LegacyChain
 	for _, mode := range []string{"observe", "filter", "observe"} {
 		plan.Mode = mode
 		families, hash, err := LegacyPlan(plan)
@@ -94,17 +94,17 @@ func TestKernelLegacyLifecycle(t *testing.T) {
 				kernelCommand(t, "", "ipset", "create", set.Name, "hash:net", "family", set.Family)
 				var data strings.Builder
 				for _, entry := range set.Entries {
-					data.WriteString("add "+set.Name+" "+entry+"\n")
+					data.WriteString("add " + set.Name + " " + entry + "\n")
 				}
 				kernelCommand(t, data.String(), "ipset", "restore")
 			}
 			script := "*filter\n"
 			if len(previous[i].Rules) == 0 {
-				script += "-N "+LegacyChain+"\n"
+				script += "-N " + LegacyChain + "\n"
 			} else {
-				script += strings.Replace(hook, "-A ", "-D ", 1)+"\n-F "+LegacyChain+"\n"
+				script += strings.Replace(hook, "-A ", "-D ", 1) + "\n-F " + LegacyChain + "\n"
 			}
-			script += strings.Join(family.Rules, "\n")+"\n"+hook+"\nCOMMIT\n"
+			script += strings.Join(family.Rules, "\n") + "\n" + hook + "\nCOMMIT\n"
 			kernelCommand(t, script, restore[i], "--noflush", "--test")
 			kernelCommand(t, script, restore[i], "--noflush")
 			out := kernelCommand(t, "", binaries[i], "-S", LegacyChain)
@@ -118,7 +118,7 @@ func TestKernelLegacyLifecycle(t *testing.T) {
 		previous = families
 	}
 	for i, family := range previous {
-		script := "*filter\n"+strings.Replace(hook, "-A ", "-D ", 1)+"\n-F "+LegacyChain+"\n-X "+LegacyChain+"\nCOMMIT\n"
+		script := "*filter\n" + strings.Replace(hook, "-A ", "-D ", 1) + "\n-F " + LegacyChain + "\n-X " + LegacyChain + "\nCOMMIT\n"
 		kernelCommand(t, script, restore[i], "--noflush")
 		out := kernelCommand(t, "", binaries[i], "-S")
 		if strings.Contains(out, LegacyChain) || !strings.Contains(out, "-N XUI-TEST-UNRELATED") {

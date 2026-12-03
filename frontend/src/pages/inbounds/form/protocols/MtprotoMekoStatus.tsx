@@ -82,7 +82,9 @@ export default function MtprotoMekoStatus() {
     // Defer the initial network request to avoid synchronous state updates
     // while React is committing the inbound form.
     const timer = window.setTimeout(() => void refresh(), 0);
-    const interval = window.setInterval(() => { if (!document.hidden) void refresh(); }, 15000);
+    const interval = window.setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 15000);
     const componentChanged = () => void refresh();
     window.addEventListener('zapret2:changed', componentChanged);
     return () => {
@@ -94,9 +96,7 @@ export default function MtprotoMekoStatus() {
 
   const wanted = !!port && status?.ports?.includes(port);
   const active =
-    !!port &&
-    status?.appliedPorts?.includes(port) &&
-    status?.verifiedPorts?.includes(port);
+    !!port && status?.appliedPorts?.includes(port) && status?.verifiedPorts?.includes(port);
   const message = wanted && !active ? status?.statusError : undefined;
   const backend = port ? status?.portBackends?.[port] || status?.backend : status?.backend;
   const actualProfile = port ? status?.activeProfiles?.[port] : undefined;
@@ -113,17 +113,27 @@ export default function MtprotoMekoStatus() {
       ? 'Zapret2 не установлен. Откройте «Дополнительные настройки → Установка и обновление компонентов → Zapret2» и нажмите «Установить».'
       : 'Zapret2 is not installed. Open Advanced settings → Installation and update of components → Zapret2 and click Install.';
     if (selectedProfile === 'auto' && wanted && active && actualProfile === 'meko-v3') {
-      description += russian ? ' Сейчас работает резервный MEKO V3.' : ' MEKO V3 fallback is currently active.';
+      description += russian
+        ? ' Сейчас работает резервный MEKO V3.'
+        : ' MEKO V3 fallback is currently active.';
     }
   } else if (needsZapret2 && provision?.state === 'unsupported') {
     type = 'warning';
-    description = (russian ? 'Zapret2 пока недоступен. ' : 'Zapret2 is not ready. ') + (provision.error || '');
+    description =
+      (russian ? 'Zapret2 пока недоступен. ' : 'Zapret2 is not ready. ') + (provision.error || '');
   } else if (error) {
     type = 'error';
     description = error;
-  } else if (wanted && port && status?.desiredProfiles?.[port] && status.desiredProfiles[port] !== selectedProfile) {
+  } else if (
+    wanted &&
+    port &&
+    status?.desiredProfiles?.[port] &&
+    status.desiredProfiles[port] !== selectedProfile
+  ) {
     type = 'info';
-    description = russian ? 'Сохраните новый профиль для применения.' : 'Save the new profile to apply it.';
+    description = russian
+      ? 'Сохраните новый профиль для применения.'
+      : 'Save the new profile to apply it.';
   } else if (message) {
     type = 'error';
     description = message;
@@ -132,7 +142,13 @@ export default function MtprotoMekoStatus() {
     description = russian
       ? 'Авто: активен резервный MEKO V3. Панель повторит проверку зависимостей.'
       : 'Auto: MEKO V3 fallback active. The panel will recheck prerequisites.';
-  } else if (wanted && port && actualProfile && selectedProfile !== 'auto' && actualProfile !== selectedProfile) {
+  } else if (
+    wanted &&
+    port &&
+    actualProfile &&
+    selectedProfile !== 'auto' &&
+    actualProfile !== selectedProfile
+  ) {
     type = 'warning';
     description = russian
       ? `Обнаружены правила прежнего профиля: ${actualProfile}. Новый профиль не подтверждён.`

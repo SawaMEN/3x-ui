@@ -52,7 +52,7 @@ func TestAntiDPICacheRoundTrip(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, cache) {
 		t.Fatalf("read cache: %v, %v", got, err)
 	}
-	if err := os.WriteFile(antiDPICachePath("tspublock"), []byte(`{"entries":["192.0.2.0/24"],"hash":"incorrect"}`), 0600); err != nil {
+	if err := os.WriteFile(antiDPICachePath("tspublock"), []byte(`{"entries":["192.0.2.0/24"],"hash":"incorrect"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readAntiDPICache("tspublock"); err == nil {
@@ -81,27 +81,47 @@ func TestAntiDPISourcePreviousGeneration(t *testing.T) {
 	old.Hash = antidpi.SourceHash(old.Entries)
 	next := antiDPICache{Entries: []string{"198.51.100.0/24"}}
 	next.Hash = antidpi.SourceHash(next.Entries)
-	if err := publishAntiDPICache("tspublock", antiDPICache{}, old); err != nil { t.Fatal(err) }
-	if err := publishAntiDPICache("tspublock", old, next); err != nil { t.Fatal(err) }
+	if err := publishAntiDPICache("tspublock", antiDPICache{}, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishAntiDPICache("tspublock", old, next); err != nil {
+		t.Fatal(err)
+	}
 	failed := next
 	failed.Error = "temporary error"
-	if err := publishAntiDPICache("tspublock", next, failed); err != nil { t.Fatal(err) }
-	previous, err := readAntiDPICacheAt(antiDPICachePath("tspublock")+".previous")
-	if err != nil || previous.Hash != old.Hash { t.Fatalf("previous cache: %v, %v", previous, err) }
-	if err := rollbackAntiDPICache("tspublock"); err != nil { t.Fatal(err) }
+	if err := publishAntiDPICache("tspublock", next, failed); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := readAntiDPICacheAt(antiDPICachePath("tspublock") + ".previous")
+	if err != nil || previous.Hash != old.Hash {
+		t.Fatalf("previous cache: %v, %v", previous, err)
+	}
+	if err := rollbackAntiDPICache("tspublock"); err != nil {
+		t.Fatal(err)
+	}
 	restored, err := readAntiDPICache("tspublock")
-	if err != nil || restored.Hash != old.Hash || restored.Error != "" { t.Fatalf("restored cache: %v, %v", restored, err) }
-	if err := rollbackAntiDPICache("tspublock"); err == nil { t.Fatal("duplicate rollback accepted") }
+	if err != nil || restored.Hash != old.Hash || restored.Error != "" {
+		t.Fatalf("restored cache: %v, %v", restored, err)
+	}
+	if err := rollbackAntiDPICache("tspublock"); err == nil {
+		t.Fatal("duplicate rollback accepted")
+	}
 }
 
 func TestAntiDPICountrySelection(t *testing.T) {
 	settings, err := normalizeAntiDPISettings(AntiDPISourceSettings{IntervalHours: 6, Auto: true, Countries: []string{"RU"}})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	sources := allAntiDPISources(settings)
-	if len(sources) != 4 || settings.GeoAction != "deny" { t.Fatalf("unexpected country sources: %+v", sources) }
+	if len(sources) != 4 || settings.GeoAction != "deny" {
+		t.Fatalf("unexpected country sources: %+v", sources)
+	}
 	for _, source := range sources {
 		want := source.ID == "geo4-ru" || source.ID == "geo6-ru"
-		if antiDPISourceEnabled(settings, source.ID) != want { t.Fatalf("unexpected source selection %s", source.ID) }
+		if antiDPISourceEnabled(settings, source.ID) != want {
+			t.Fatalf("unexpected source selection %s", source.ID)
+		}
 	}
 }
 
@@ -171,7 +191,7 @@ func TestAntiDPIRestoreCorruptCurrent(t *testing.T) {
 		if err != nil || current.Hash != backup.Hash {
 			t.Fatalf("restore failed: %+v, %v", current, err)
 		}
-		previous, err := readAntiDPICacheAt(antiDPICachePath(id)+".previous")
+		previous, err := readAntiDPICacheAt(antiDPICachePath(id) + ".previous")
 		if err != nil || previous.Hash != backup.Hash {
 			t.Fatalf("backup lost: %+v, %v", previous, err)
 		}

@@ -7,17 +7,17 @@ import (
 
 func TestGeoNewScopedRules(t *testing.T) {
 	plan := NFTPlan{
-		Mode: "filter",
-		Ports: []int{443},
+		Mode:     "filter",
+		Ports:    []int{443},
 		Networks: []string{"192.0.2.0/24", "198.51.100.0/24"},
-		Allow: []string{"192.0.2.1"},
-		GeoNew: []string{"192.0.2.0/24"},
+		Allow:    []string{"192.0.2.1"},
+		GeoNew:   []string{"192.0.2.0/24"},
 	}
 	script, hash, err := NFTScript(plan, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fragment := range []string{"set geo4", "ip saddr @geo4 ip saddr != @allow4", "ct state new", "== syn counter drop", NFTOwner+hash+":filter:geo"} {
+	for _, fragment := range []string{"set geo4", "ip saddr @geo4 ip saddr != @allow4", "ct state new", "== syn counter drop", NFTOwner + hash + ":filter:geo"} {
 		if !strings.Contains(script, fragment) {
 			t.Fatalf("missing %s", fragment)
 		}

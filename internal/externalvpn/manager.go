@@ -38,20 +38,20 @@ import (
 type running struct {
 	trafficEpoch uint64 // Writes hold both manager.mu and statsMu.
 
-	statsMu         sync.Mutex
-	accounting      *sidecartraffic.Owner
-	stopping        atomic.Bool
-	protocol        model.Protocol
-	metricsAddr     string
-	tag             string
-	instance        Instance
-	counters        map[string]trafficCounters
-	fingerprint     string
-	cancel          context.CancelFunc
-	cmd             *exec.Cmd
-	done            chan struct{}
-	quicCmd         *exec.Cmd
-	quicMetricsAddr string
+	statsMu             sync.Mutex
+	accounting          *sidecartraffic.Owner
+	stopping            atomic.Bool
+	protocol            model.Protocol
+	metricsAddr         string
+	tag                 string
+	instance            Instance
+	counters            map[string]trafficCounters
+	fingerprint         string
+	cancel              context.CancelFunc
+	cmd                 *exec.Cmd
+	done                chan struct{}
+	quicCmd             *exec.Cmd
+	quicMetricsAddr     string
 	trustTunnelRedirect *trustTunnelNFTLease
 }
 

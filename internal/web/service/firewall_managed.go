@@ -343,7 +343,7 @@ func nftablesSafeForManagedFirewall(ctx context.Context, binary string) (bool, e
 			Name   string `json:"name"`
 			Hook   string `json:"hook"`
 			Policy string `json:"policy"`
-			Prio int `json:"prio"`
+			Prio   int    `json:"prio"`
 		}
 		if json.Unmarshal(raw, &chain) != nil || chain.Hook != "input" {
 			continue
