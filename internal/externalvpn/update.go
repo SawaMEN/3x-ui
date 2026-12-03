@@ -357,6 +357,9 @@ func Update(ctx context.Context, protocol model.Protocol) error {
 	}
 
 	target := filepath.Join(binDir, spec.binaryName)
+	if protocol == model.TrustTunnel {
+		return GetManager().replaceTrustTunnelBinary(ctx, stagedPath, target)
+	}
 	if err := os.Rename(stagedPath, target); err != nil {
 		return fmt.Errorf("install %s: %w", protocol, err)
 	}

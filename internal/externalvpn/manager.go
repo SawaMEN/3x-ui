@@ -421,7 +421,12 @@ func waitInboundStartup(proc *running) error {
 }
 
 func (m *Manager) startLocked(inst Instance) error {
-	redirect := inst.TrustTunnelQUICBind != "" && TrustTunnelRedirectEnabled()
+	return m.startLockedMode(inst, inst.TrustTunnelQUICBind != "" && TrustTunnelRedirectEnabled())
+}
+
+// The explicit mode is used only for restoring a previously running topology
+// during a binary transaction. Ordinary reconciliation uses the current policy.
+func (m *Manager) startLockedMode(inst Instance, redirect bool) error {
 	fp := fingerprint(inst)
 	if redirect {
 		if _, err := planTrustTunnelRedirect(inst); err != nil {
@@ -552,6 +557,7 @@ func (m *Manager) startLocked(inst Instance) error {
 	snapshot := inst
 	data, _ := json.Marshal(inst)
 	_ = json.Unmarshal(data, &snapshot)
+	snapshot.Revision, snapshot.ClientRevision = inst.Revision, inst.ClientRevision
 	proc := &running{accounting: accounting, instance: snapshot, protocol: inst.Protocol, fingerprint: fp, cancel: cancel, cmd: cmd, done: make(chan struct{}), metricsAddr: metricsAddr, quicCmd: quicCmd, quicMetricsAddr: quicMetricsAddr, trustTunnelRedirect: redirectLease, tag: inst.Tag, counters: map[string]trafficCounters{}}
 	m.procs[inst.ID] = proc
 	if redirectLease != nil {
