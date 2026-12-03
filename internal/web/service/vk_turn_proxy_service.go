@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -28,12 +30,15 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/sidecaregress"
 	"github.com/SawaMEN/3x-ui/v3/internal/util/common"
 	"github.com/SawaMEN/3x-ui/v3/internal/util/random"
+	"github.com/SawaMEN/3x-ui/v3/internal/util/version"
 	"github.com/SawaMEN/3x-ui/v3/internal/vkturnproxy"
 	wingsvproto "github.com/SawaMEN/3x-ui/v3/internal/wingsv/proto"
 )
 
 const (
 	vkTurnProxyReleaseRepo         = "WINGS-N/vk-turn-proxy"
+	vkTurnProxyBaselineRelease     = "v3.1.0"
+	vkTurnProxyMaxBinarySize       = 128 << 20
 	vkTurnProxyCustomVersion       = "custom"
 	vkTurnProxyCurrentVersion      = 1
 	vkTurnProxySchemePrefix        = "wingsv://"
@@ -172,6 +177,8 @@ type VKTurnProxyService struct {
 	manualStop       bool
 	manualStopLoaded bool
 	lastError        string
+	nextUpgrade      time.Time
+	explicitBinary   bool
 }
 
 var vkTurnProxyRuntime = &VKTurnProxyService{
@@ -250,6 +257,7 @@ func (s *VKTurnProxyService) EnsureRunning() error {
 		s.lastError = err.Error()
 		return err
 	}
+	s.upgradeBinaryLocked()
 
 	var errs []error
 	for inboundID, spec := range desired {
@@ -535,8 +543,29 @@ func (s *VKTurnProxyService) ensureBinary() error {
 		logger.Warning("vk-turn-proxy binary check failed:", err)
 	}
 
-	_, err := s.downloadBinary("latest")
+	_, err := s.downloadBinary(vkTurnProxyBaselineRelease)
 	return err
+}
+
+// Download the upgrade while existing listeners are still serving traffic.
+// Only known, older managed releases are upgraded automatically.
+func (s *VKTurnProxyService) upgradeBinaryLocked() {
+	if s.explicitBinary || time.Now().Before(s.nextUpgrade) {
+		return
+	}
+	s.nextUpgrade = time.Now().Add(time.Hour)
+	settings := &SettingService{}
+	tag := resolveInstalledReleaseTag(vkturnproxy.GetBinaryPath(), settings.GetVKTurnProxyReleaseTag, nil)
+	if order, ok := version.Compare(tag, vkTurnProxyBaselineRelease); !ok || order >= 0 {
+		return
+	}
+	if _, err := s.downloadBinary(vkTurnProxyBaselineRelease); err != nil {
+		logger.Warning("vk-turn-proxy automatic update failed:", err)
+		return
+	}
+	if err := s.stopAllLocked(); err != nil {
+		logger.Warning("vk-turn-proxy restart after automatic update failed:", err)
+	}
 }
 
 func (s *VKTurnProxyService) downloadBinary(version string) (string, error) {
@@ -575,13 +604,22 @@ func (s *VKTurnProxyService) downloadBinary(version string) (string, error) {
 		return "", fmt.Errorf("vk-turn-proxy download failed: %s (%s)", resp.Status, strings.TrimSpace(string(body)))
 	}
 
-	if err := s.installBinary(resp.Body, resolvedVersion); err != nil {
+	var expectedSHA256 string
+	if resolvedVersion == vkTurnProxyBaselineRelease {
+		switch assetName {
+		case "server-linux-amd64":
+			expectedSHA256 = "4b5140afb3825533af87fb2b294f5f5dfaff365b26cc2620ce818ab64f6410ef"
+		case "server-linux-arm64":
+			expectedSHA256 = "883960691ce5957e956caff2279c6e99842db7ee856f6271a8307c657386b43d"
+		}
+	}
+	if err := s.installBinary(resp.Body, resolvedVersion, expectedSHA256); err != nil {
 		return "", err
 	}
 	return resolvedVersion, nil
 }
 
-func (s *VKTurnProxyService) installBinary(reader io.Reader, version string) error {
+func (s *VKTurnProxyService) installBinary(reader io.Reader, version, expectedSHA256 string) error {
 	if reader == nil {
 		return common.NewError("vk-turn-proxy binary reader is missing")
 	}
@@ -596,15 +634,15 @@ func (s *VKTurnProxyService) installBinary(reader io.Reader, version string) err
 		return err
 	}
 
-	tmpPath := targetPath + ".tmp"
-	defer os.Remove(tmpPath)
-
-	file, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	file, err := os.CreateTemp(filepath.Dir(targetPath), ".vk-turn-proxy-*")
 	if err != nil {
 		return err
 	}
+	tmpPath := file.Name()
+	defer os.Remove(tmpPath)
 
-	written, err := io.Copy(file, reader)
+	hash := sha256.New()
+	written, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(reader, vkTurnProxyMaxBinarySize+1))
 	closeErr := file.Close()
 	if err != nil {
 		return err
@@ -614,6 +652,12 @@ func (s *VKTurnProxyService) installBinary(reader io.Reader, version string) err
 	}
 	if written == 0 {
 		return common.NewError("vk-turn-proxy binary is empty")
+	}
+	if written > vkTurnProxyMaxBinarySize {
+		return common.NewError("vk-turn-proxy binary exceeds the size limit")
+	}
+	if expectedSHA256 != "" && hex.EncodeToString(hash.Sum(nil)) != expectedSHA256 {
+		return common.NewError("vk-turn-proxy binary SHA-256 mismatch")
 	}
 	if err := os.Chmod(tmpPath, 0o755); err != nil {
 		return err
@@ -627,10 +671,10 @@ func (s *VKTurnProxyService) installBinary(reader io.Reader, version string) err
 		return err
 	}
 	if err := writeReleaseMetadata(targetPath, version); err != nil {
-		return err
+		logger.Warning("vk-turn-proxy release file could not be updated:", err)
 	}
 	if err := (&SettingService{}).SetVKTurnProxyReleaseTag(version); err != nil {
-		return err
+		logger.Warning("vk-turn-proxy release setting could not be updated:", err)
 	}
 	return nil
 }
@@ -641,36 +685,10 @@ func (s *VKTurnProxyService) UpdateBinary(version string) error {
 		return common.NewError("vk-turn-proxy version is empty")
 	}
 
-	s.mu.Lock()
-	s.ensureManualStopLoadedLocked()
-	previousManualStop := s.manualStop
-	s.manualStop = true
-	s.lastError = ""
-	stopErr := s.stopAllLocked()
-	s.mu.Unlock()
-	if stopErr != nil {
-		return stopErr
-	}
-
-	if _, err := s.downloadBinary(version); err != nil {
-		s.mu.Lock()
-		s.persistManualStopLocked(previousManualStop)
-		s.lastError = err.Error()
-		s.mu.Unlock()
-		if !previousManualStop {
-			_ = s.EnsureRunning()
-		}
+	return s.replaceBinary(func() error {
+		_, err := s.downloadBinary(version)
 		return err
-	}
-
-	s.mu.Lock()
-	s.persistManualStopLocked(previousManualStop)
-	s.lastError = ""
-	s.mu.Unlock()
-	if previousManualStop {
-		return nil
-	}
-	return s.EnsureRunning()
+	})
 }
 
 func (s *VKTurnProxyService) UploadCustomBinary(reader io.Reader) error {
@@ -678,34 +696,27 @@ func (s *VKTurnProxyService) UploadCustomBinary(reader io.Reader) error {
 		return common.NewError("vk-turn-proxy binary file is missing")
 	}
 
+	return s.replaceBinary(func() error {
+		return s.installBinary(reader, vkTurnProxyCustomVersion, "")
+	})
+}
+
+func (s *VKTurnProxyService) replaceBinary(install func() error) error {
 	s.mu.Lock()
 	s.ensureManualStopLoadedLocked()
-	previousManualStop := s.manualStop
-	s.manualStop = true
-	s.lastError = ""
-	stopErr := s.stopAllLocked()
-	s.mu.Unlock()
-	if stopErr != nil {
-		return stopErr
-	}
-
-	if err := s.installBinary(reader, vkTurnProxyCustomVersion); err != nil {
-		s.mu.Lock()
-		s.persistManualStopLocked(previousManualStop)
+	if err := install(); err != nil {
 		s.lastError = err.Error()
 		s.mu.Unlock()
-		if !previousManualStop {
-			_ = s.EnsureRunning()
-		}
 		return err
 	}
-
-	s.mu.Lock()
-	s.persistManualStopLocked(previousManualStop)
+	// Respect an explicitly chosen version for the life of this panel process.
+	s.explicitBinary = true
+	err := s.stopAllLocked()
+	stopped := s.manualStop
 	s.lastError = ""
 	s.mu.Unlock()
-	if previousManualStop {
-		return nil
+	if err != nil || stopped {
+		return err
 	}
 	return s.EnsureRunning()
 }
@@ -773,6 +784,9 @@ func normalizeVKTurnProxyClientJSON(client map[string]any) {
 }
 
 func (s *InboundService) normalizeVKTurnProxySettings(settings *VKTurnProxySettings) {
+	if settings.Forward.Type == "host" {
+		settings.Forward.Type = VKTurnProxyForwardExternal
+	}
 	if settings.SessionMode == "" {
 		settings.SessionMode = vkTurnProxyDefaultSessionMode
 	}

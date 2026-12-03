@@ -203,7 +203,9 @@ replace_xui_script() {
 # tag; fall back to main only when no script is published for the version.
 installed_script_url() {
     local ver
-    ver=$("${xui_folder}/x-ui" -v 2> /dev/null | tr -d '[:space:]')
+    ver=$("${xui_folder}/x-ui" --panel-version 2>/dev/null) ||
+        ver=$("${xui_folder}/x-ui" -v 2>/dev/null)
+    ver=$(printf '%s' "$ver" | tr -d '[:space:]')
     local base="https://raw.githubusercontent.com/SawaMEN/3x-ui"
     local path url
     if [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then

@@ -14,6 +14,7 @@ import {
   createDefaultTuicInboundSettings,
   createDefaultTunnelInboundSettings,
   createDefaultVlessClient,
+  createDefaultVkTurnProxyInboundSettings,
   createDefaultVlessInboundSettings,
   createDefaultVmessClient,
   createDefaultVmessInboundSettings,
@@ -37,6 +38,7 @@ import {
 import { TuicClientSchema, TuicInboundSettingsSchema } from '@/schemas/protocols/inbound/tuic';
 import { TunnelInboundSettingsSchema } from '@/schemas/protocols/inbound/tunnel';
 import { VlessClientSchema, VlessInboundSettingsSchema } from '@/schemas/protocols/inbound/vless';
+import { VkTurnProxyInboundSettingsSchema } from '@/schemas/protocols/inbound/vk-turn-proxy';
 import { VmessClientSchema, VmessInboundSettingsSchema } from '@/schemas/protocols/inbound/vmess';
 import { WireguardInboundSettingsSchema } from '@/schemas/protocols/inbound/wireguard';
 
@@ -105,6 +107,17 @@ describe('createDefaultTuicClient', () => {
 });
 
 describe('createDefault*InboundSettings factories', () => {
+  it('VK TURN uses WireGuard by default and normalizes legacy external destinations', () => {
+    const defaults = createDefaultVkTurnProxyInboundSettings();
+    expect(VkTurnProxyInboundSettingsSchema.parse(defaults).forward.type).toBe('wireguardInbound');
+
+    const forward = { type: 'host', host: 'relay.example.com', port: 51820 };
+    expect(VkTurnProxyInboundSettingsSchema.parse({ ...defaults, forward }).forward).toEqual({
+      ...forward,
+      type: 'external',
+    });
+  });
+
   it('shadowtls uses a default handshake server', () => {
     const s = createDefaultShadowTlsInboundSettings();
     expect(s.handshake.server).toBe('cloudflare.com');

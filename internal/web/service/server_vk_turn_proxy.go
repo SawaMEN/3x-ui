@@ -110,6 +110,7 @@ func (s *ServerService) GetVKTurnProxyLogs(count string, level string) []string 
 	if err != nil || countInt < 1 {
 		countInt = 20
 	}
+	countInt = min(countInt, 2000)
 
 	if logs := tailMatchingLogLines(filepath.Join(config.GetLogFolder(), logger.LogFileName), countInt, level, "VKTURN["); len(logs) > 0 {
 		return logs

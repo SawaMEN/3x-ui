@@ -416,13 +416,12 @@ export function createDefaultWireguardInboundSettings(
 // traffic to a WireGuard/Hysteria2 inbound or a raw host:port.
 export function createDefaultVkTurnProxyInboundSettings(): VkTurnProxyInboundSettings {
   return {
-    forward: { type: 'host' },
-    sessionMode: '',
-    wgMtu: 1420,
-    threads: 1,
+    forward: { type: 'wireguardInbound' },
+    sessionMode: 'auto',
+    wgMtu: 1280,
     useUdp: false,
     noObfuscation: false,
-    wrapMode: 'off',
+    wrapMode: 'optional',
     wrapAcceptClientKeys: true,
     clients: [],
   };
