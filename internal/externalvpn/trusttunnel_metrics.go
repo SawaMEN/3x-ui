@@ -48,6 +48,33 @@ func readTrustTunnelMetrics(ctx context.Context, address string) ([]trustTunnelM
 	return clients, nil
 }
 
+// The official combined process exposes one cumulative counter stream per
+// client. No merge map or QUIC-prefixed counter keys are needed.
+func collectTrustTunnelCombinedMetrics(proc *running, rows []trustTunnelMetric, includeIdle bool) []TrafficDelta {
+	if proc.counters == nil {
+		proc.counters = map[string]trafficCounters{}
+	}
+	out := make([]TrafficDelta, 0, len(rows))
+	for _, row := range rows {
+		if row.Username == "" {
+			continue
+		}
+		old := proc.counters[row.Username]
+		delta := TrafficDelta{
+			Tag: proc.tag, Email: row.Username,
+			Up: cumulativeTrafficDelta(row.Inbound, old.up),
+			Down: cumulativeTrafficDelta(row.Outbound, old.down),
+			Active: row.Sessions > 0,
+		}
+		proc.counters[row.Username] = trafficCounters{up: row.Inbound, down: row.Outbound}
+		if includeIdle || delta.Up > 0 || delta.Down > 0 || delta.Active {
+			out = append(out, delta)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Email < out[j].Email })
+	return out
+}
+
 // Keep per-process baselines in the same map that the existing accounting
 // transaction snapshots and restores. A NUL prefix cannot collide with a
 // validated TrustTunnel username. Compute deltas before merging, not after.

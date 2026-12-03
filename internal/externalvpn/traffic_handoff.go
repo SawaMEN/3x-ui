@@ -31,6 +31,25 @@ func (m *Manager) handoffTrafficLocked(proc *running) {
 	}
 }
 
+// A planned topology change must not discard a live old counter stream.
+// Keep the old process and its baselines if the durable journal rejects the
+// sample. A journal accepted for later DB replay is sufficient.
+func (m *Manager) checkpointTrustTunnelTransitionLocked(proc *running) error {
+	proc.statsMu.Lock()
+	defer proc.statsMu.Unlock()
+	if proc.accounting == nil {
+		return fmt.Errorf("TrustTunnel transition: accounting owner unavailable")
+	}
+	accepted, err := m.checkpointTrafficStatsLocked(proc, nil)
+	if !accepted {
+		return fmt.Errorf("TrustTunnel transition: final traffic checkpoint rejected: %v", err)
+	}
+	if err != nil {
+		logger.Warning("TrustTunnel transition: final checkpoint queued for replay:", err)
+	}
+	return nil
+}
+
 // Caller holds statsMu; strict boundaries require each changed user's current sample.
 func (m *Manager) checkpointTrafficStatsLocked(proc *running, required []string) (bool, error) {
 	previous := maps.Clone(proc.counters)
@@ -43,7 +62,7 @@ func (m *Manager) checkpointTrafficStatsLocked(proc *running, required []string)
 	samples := make([]sidecartraffic.Sample, 0, len(rows))
 	for _, d := range rows {
 		seen[d.Email] = true
-		samples = append(samples, sidecartraffic.Sample{Email: d.Email, Up: d.Up, Down: d.Down})
+		samples = append(samples, sidecartraffic.Sample{Email: d.Email, Up: d.Up, Down: d.Down, Active: d.Active})
 	}
 	for _, email := range required {
 		if !seen[email] {

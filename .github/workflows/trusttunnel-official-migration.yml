@@ -6,6 +6,9 @@ on:
     paths:
       - 'internal/externalvpn/**'
       - '.github/workflows/trusttunnel-official-migration.yml'
+      - 'internal/web/service/telemt_web*'
+      - 'internal/web/service/port_conflict*'
+      - 'tools/trusttunnel/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +26,24 @@ jobs:
           go-version-file: go.mod
       - name: Test redirect planning and existing sidecar contracts
         run: go test ./internal/externalvpn -count=1 -timeout=5m
+      - name: Download verified official TrustTunnel 1.3.1
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=x86_64; digest=29fd330eafab37eb8ab668dcbd57aa8f99b46e26b268e5dc9b416a483fadca97 ;;
+            aarch64) arch=aarch64; digest=b82795893d50ea1ffe92fe5712d14282a024e87ee968cca25afdc4cb0aae6238 ;;
+            *) exit 1 ;;
+          esac
+          archive="trusttunnel-v1.3.1-linux-$arch.tar.gz"
+          curl -fL --retry 3 "https://github.com/TrustTunnel/TrustTunnel/releases/download/v1.3.1/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "$digest  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "TRUSTTUNNEL_TEST_BINARY=$RUNNER_TEMP/${archive%.tar.gz}/trusttunnel_endpoint" >> "$GITHUB_ENV"
+      - name: Verify official combined endpoint TCP, QUIC, authentication and traffic metrics
+        run: |
+          test -x "$TRUSTTUNNEL_TEST_BINARY"
+          "$TRUSTTUNNEL_TEST_BINARY" --version
+          go test ./internal/externalvpn -run '^TestTrustTunnelPayloadUsesCoreSOCKS$/^combined$' -count=1 -v -timeout=5m
       - name: Export generated nftables rules
         run: |
           XUI_TEST_TRUSTTUNNEL_RULES="$RUNNER_TEMP/trusttunnel.nft" go test ./internal/externalvpn -run '^TestTrustTunnelExportRedirectRules$' -count=1 -v
@@ -32,3 +53,7 @@ jobs:
           sudo apt-get install -y -qq nftables iproute2
           go test -c ./internal/externalvpn -o "$RUNNER_TEMP/trusttunnel.test"
           sudo bash tools/trusttunnel/test-redirect-netns.sh "$RUNNER_TEMP/trusttunnel.nft" "$RUNNER_TEMP/trusttunnel.test"
+      - name: Check shared ingress and port conflict contracts
+        run: |
+          mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep
+          go test ./internal/web/service -run '^(TestTelemtTrustTunnel|Test.*PortConflict)' -count=1 -v -timeout=5m

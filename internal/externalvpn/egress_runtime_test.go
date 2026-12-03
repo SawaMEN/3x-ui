@@ -313,6 +313,38 @@ func testTrustTunnelPayloadUsesCoreSOCKS(t *testing.T, split bool) {
 		}
 	})
 
+	// The official combined endpoint has one metrics stream after real
+	// authenticated TCP and QUIC payloads. Validate the same collector used
+	// by the panel, including unchanged snapshots.
+	if !split {
+		proc := &running{protocol: model.TrustTunnel, tag: "official-test", metricsAddr: net.JoinHostPort("127.0.0.1", fmtPort(metricsPort))}
+		deadline := time.Now().Add(5 * time.Second)
+		var totalUp, totalDown int64
+		for {
+			rows, err := (&Manager{}).collectProcessTrafficChecked(proc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range rows {
+				if row.Email != "alice" {
+					t.Fatalf("unexpected metrics identity: %q", row.Email)
+				}
+				totalUp += row.Up
+				totalDown += row.Down
+			}
+			if totalUp > 0 && totalDown > 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("official combined endpoint reported no authenticated traffic")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if len(proc.counters) != 1 {
+			t.Fatalf("combined endpoint has unexpected counter identities: %v", proc.counters)
+		}
+	}
+
 	// Both payload types must have reached the configured SOCKS router.
 	var tcp, datagrams bool
 	for len(seen) > 0 {

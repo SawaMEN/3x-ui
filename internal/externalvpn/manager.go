@@ -505,7 +505,15 @@ func (m *Manager) startLocked(inst Instance) error {
 	// Preflight can overwrite shared credential/certificate files. Read the old
 	// process with its old trust material before writing any replacement files.
 	if old := m.procs[inst.ID]; old != nil {
-		m.handoffTrafficLocked(old)
+		transition := old.protocol == model.TrustTunnel && inst.Protocol == model.TrustTunnel &&
+			(old.trustTunnelRedirect != nil) != redirect
+		if transition {
+			if err := m.checkpointTrustTunnelTransitionLocked(old); err != nil {
+				return err
+			}
+		} else {
+			m.handoffTrafficLocked(old)
+		}
 	}
 	var cmd, quicCmd *exec.Cmd
 	var cancel context.CancelFunc
@@ -828,13 +836,13 @@ func (m *Manager) collectProcessTrafficMode(proc *running, includeIdle bool) ([]
 	if err != nil {
 		return nil, err
 	}
-	var secondary []trustTunnelMetric
-	if proc.quicMetricsAddr != "" {
-		secondary, err = readTrustTunnelMetrics(context.Background(), proc.quicMetricsAddr)
-		if err != nil {
-			// Both samples must succeed before either baseline advances.
-			return nil, err
-		}
+	if proc.quicMetricsAddr == "" {
+		return collectTrustTunnelCombinedMetrics(proc, primary, includeIdle), nil
+	}
+	secondary, err := readTrustTunnelMetrics(context.Background(), proc.quicMetricsAddr)
+	if err != nil {
+		// Both samples must succeed before either baseline advances.
+		return nil, err
 	}
 	return collectTrustTunnelMetrics(proc, primary, secondary, includeIdle), nil
 }
