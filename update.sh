@@ -1339,7 +1339,8 @@ update_x-ui() {
     fi
 
     if [ -f "${xui_folder}/x-ui" ]; then
-        current_xui_version=$("${xui_folder}"/x-ui -v)
+        current_xui_version=$("${xui_folder}"/x-ui --panel-version 2>/dev/null) ||
+            current_xui_version=$("${xui_folder}"/x-ui -v)
         echo -e "${green}Current x-ui version: ${current_xui_version}${plain}"
     else
         _fail "ERROR: Current x-ui version: unknown"

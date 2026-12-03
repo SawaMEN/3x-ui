@@ -29,6 +29,8 @@ var contractExtraRoutes = map[string]bool{
 // them out of OpenAPI until they have a stable compatibility contract.
 func isInternalUIAPI(path string) bool {
 	return strings.HasPrefix(path, "/panel/api/server/firewall/") ||
+		// VK ID authorization binds a browser popup to the panel session.
+		strings.HasPrefix(path, "/panel/api/server/vk-turn-proxy/vk-auth/") ||
 		path == "/panel/api/setting/anti-dpi/sources" ||
 		strings.HasPrefix(path, "/panel/api/setting/anti-dpi/sources/") ||
 		strings.HasPrefix(path, "/panel/api/gateway/") ||

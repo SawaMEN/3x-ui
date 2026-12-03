@@ -184,19 +184,26 @@ func (p *Process) Start() (err error) {
 		"-listen", p.spec.Listen,
 		"-connect", p.spec.Connect,
 	}
-	if strings.TrimSpace(p.spec.SessionMode) != "" && p.spec.SessionMode != "auto" {
-		args = append(args, "-session-mode", p.spec.SessionMode)
+	mode := strings.TrimSpace(p.spec.SessionMode)
+	if mode == "mux" {
+		mode = "mu"
+	}
+	if mode != "" && mode != "auto" {
+		args = append(args, "-session-mode", mode)
 	}
 	wrapMode := strings.ToLower(strings.TrimSpace(p.spec.WrapMode))
 	switch wrapMode {
 	case "off":
 		args = append(args, "-wrap-mode", "off")
-	case "", "on":
+	case "", "on", "optional", "required":
 		// vk-turn-server defaults to -wrap-mode=on already; pass it
 		// explicitly only when the user picked a specific cipher or
 		// preset key so the spec is reproducible from the args alone.
+		if wrapMode == "required" {
+			args = append(args, "-wrap-mode", "required")
+		}
 		if cipher := strings.TrimSpace(p.spec.WrapCipher); cipher != "" && cipher != "any" {
-			args = append(args, "-wrap-mode", "on", "-wrap-cipher", cipher)
+			args = append(args, "-wrap-cipher", cipher)
 		}
 		if keyHex := strings.TrimSpace(p.spec.WrapKeyHex); keyHex != "" {
 			args = append(args, "-wrap-key", keyHex)

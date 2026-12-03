@@ -13,7 +13,10 @@ const optionalClearedInt = (schema: z.ZodNumber) =>
 // ride along only for the matching branch and xray-core style consumers
 // ignore the unused ones.
 export const VkTurnProxyForwardSchema = z.object({
-  type: z.enum(['wireguardInbound', 'hysteria2Inbound', 'host']),
+  type: z.preprocess(
+    (value) => (value === 'host' ? 'external' : value),
+    z.enum(['wireguardInbound', 'hysteria2Inbound', 'external']),
+  ),
   wireguardInboundId: optionalClearedInt(z.number().int().min(0)),
   hysteria2InboundId: optionalClearedInt(z.number().int().min(0)),
   host: z.string().optional(),
