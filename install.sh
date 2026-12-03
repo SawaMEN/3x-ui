@@ -2107,8 +2107,9 @@ install_x-ui() {
         fi
 
         # Latest compatible Hiddify core is updated separately from the panel.
-        # Keep the timer installed for subsequent core-only stable releases.
-        if [[ -f hiddify-core-update.sh && -f fetch-latest-kernel.py &&
+        # Legacy Hiddify-only installations retain their old update policy.
+        # VetrOFF is shipped exclusively with the panel release.
+        if [[ ! -f bin/owner-core && -f hiddify-core-update.sh && -f fetch-latest-kernel.py &&
               -f hiddify-core-update.service && -f hiddify-core-update.timer ]]; then
             chmod 0755 hiddify-core-update.sh
             sed "s|/usr/local/x-ui/hiddify-core-update.sh|${xui_folder}/hiddify-core-update.sh|"                 hiddify-core-update.service > "${xui_service}/hiddify-core-update.service"
@@ -2353,6 +2354,9 @@ install_x-ui() {
         # A successful start command alone does not prove a fresh panel stayed
         # up or launched its core. Report startup failures on first installs too.
         "$xui_folder/x-ui" core-migrate --verify-running || exit 1
+    fi
+    if [[ "$release" != alpine && -f "${XUI_BIN_FOLDER:-$xui_folder/bin}/owner-core" ]]; then
+        systemctl disable --now hiddify-core-update.timer 2>/dev/null || true
     fi
 
     # IP Limit relies on fail2ban; install + configure it now so the feature

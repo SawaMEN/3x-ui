@@ -1519,7 +1519,7 @@ update_x-ui() {
     # Replace managed units on upgrades while preserving the user's settings.
     # Standalone telemt.service remains opt-in; MTProto inbounds run as sidecars.
     if [[ $release != "alpine" ]]; then
-        if [[ -f hiddify-core-update.service && -f hiddify-core-update.timer ]]; then
+        if [[ ! -f bin/owner-core && -f hiddify-core-update.service && -f hiddify-core-update.timer ]]; then
             sed "s|/usr/local/x-ui/hiddify-core-update.sh|${xui_folder}/hiddify-core-update.sh|"                 hiddify-core-update.service > "${xui_service}/hiddify-core-update.service"
             install -m 0644 hiddify-core-update.timer "${xui_service}/hiddify-core-update.timer"
         fi
@@ -1609,7 +1609,9 @@ update_x-ui() {
 
     report_update_progress "Проверка запуска и завершение обновления"
     core_migration_commit || _fail "Updated panel did not start its modified Sing-box; restoring snapshot"
-    if [[ $release != alpine && -f "${xui_service}/hiddify-core-update.timer" ]]; then
+    if [[ $release != alpine && -f "${XUI_BIN_FOLDER:-$xui_folder/bin}/owner-core" ]]; then
+        systemctl disable --now hiddify-core-update.timer 2>/dev/null || true
+    elif [[ $release != alpine && -f "${xui_service}/hiddify-core-update.timer" ]]; then
         systemctl enable --now hiddify-core-update.timer 2>/dev/null ||             echo "Warning: Hiddify auto-update timer was not enabled" >&2
     fi
     if [[ -z "${cm_backup:-}" ]]; then config_after_update || _fail "Database migration failed; update did not complete"; fi

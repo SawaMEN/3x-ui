@@ -22,7 +22,9 @@ function bitand(a, b)
     local result, bit = 0, 1
     while a > 0 and b > 0 do
         if a % 2 == 1 and b % 2 == 1 then result = result + bit end
-        a, b, bit = math.floor(a / 2), math.floor(b / 2), bit * 2
+        a = (a - a % 2) / 2
+        b = (b - b % 2) / 2
+        bit = bit * 2
     end
     return result
 end

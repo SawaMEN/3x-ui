@@ -67,6 +67,8 @@ jobs:
           echo "SINGBOX_TEST_BINARY=$dir/vetroff-core-linux-$CORE_ARCH" >> "$GITHUB_ENV"
           echo "HIDDIFY_CONFIG_CHECK_BINARY=$dir/vetroff-core-linux-$CORE_ARCH" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+      - name: Check MTProto Lua reliability regression
+        run: go test ./internal/zapret2 -run '^TestMTProtoV3Reliability$' -count=1 -v -timeout=5m
       - name: Check managed core path selection
         run: go test ./internal/config -run '^TestOwnerCore' -count=1 -v -timeout=5m
       - name: Check candidate identity and required panel capabilities
