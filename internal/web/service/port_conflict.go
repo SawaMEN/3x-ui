@@ -36,6 +36,9 @@ func inboundListenerSpans(ib *model.Inbound) []listenerSpan {
 	if mtproto.WebProxyInbound(ib) {
 		return []listenerSpan{{443, 443, transportTCP}}
 	}
+	if trustTunnelRedirectReservation(ib) {
+		return []listenerSpan{{ib.Port, ib.Port, transportTCP | transportUDP}}
+	}
 	if ib.Protocol == model.VetroffProxy || trustTunnelSeparateUDPListener(ib) != nil {
 		return []listenerSpan{{ib.Port, ib.Port, transportTCP}}
 	}
@@ -296,6 +299,12 @@ func (s *InboundService) checkPortConflict(inbound *model.Inbound, ignoreId int)
 	return checkPortConflictTx(database.GetDB(), inbound, ignoreId)
 }
 
+// Reserve the internal TCP and UDP port on every local address whenever
+// the experimental combined endpoint is enabled.
+func trustTunnelRedirectReservation(ib *model.Inbound) bool {
+	return externalvpn.TrustTunnelRedirectEnabled() && ib != nil && ib.NodeID == nil && trustTunnelSeparateUDPListener(ib) != nil
+}
+
 func checkPortConflictTx(db *gorm.DB, inbound *model.Inbound, ignoreId int) (*portConflictDetail, error) {
 	if mtprotoWebMigrationDraft(inbound) {
 		return nil, nil
@@ -304,6 +313,11 @@ func checkPortConflictTx(db *gorm.DB, inbound *model.Inbound, ignoreId int) (*po
 		if detail, err := checkPortConflictTx(db, udp, ignoreId); err != nil || detail != nil {
 			return detail, err
 		}
+	}
+	if trustTunnelRedirectReservation(inbound) {
+		copy := *inbound
+		copy.Listen = "0.0.0.0"
+		inbound = &copy
 	}
 	// WEB frontends bind HTTPS independently of the legacy inbound listen/port.
 	if mtproto.WebProxyInbound(inbound) {
@@ -488,7 +502,7 @@ func checkPortConflictTx(db *gorm.DB, inbound *model.Inbound, ignoreId int) (*po
 				copy.Listen = ""
 				c = &copy
 			}
-			if !listenOverlaps(c.Listen, inbound.Listen) {
+			if !trustTunnelRedirectReservation(c) && !listenOverlaps(c.Listen, inbound.Listen) {
 				continue
 			}
 			port, shared := spansOverlap(newSpans, inboundListenerSpans(c))

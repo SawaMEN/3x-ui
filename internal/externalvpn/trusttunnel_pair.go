@@ -152,6 +152,9 @@ func (m *Manager) TrustTunnelQUICPID(id int, bind string) (int, error) {
 	}
 	cmd := proc.cmd
 	expected := proc.instance.Bind()
+	if proc.trustTunnelRedirect != nil {
+		return 0, errors.New("redirect endpoint requires the combined socket verification")
+	}
 	if proc.instance.TrustTunnelQUICBind != "" {
 		cmd = proc.quicCmd
 		expected = proc.instance.TrustTunnelQUICBind

@@ -80,6 +80,21 @@ func verifyTelemtTrustTunnelTransport(ctx context.Context, move telemtVPNMigrati
 	if err := validateTelemtTrustTunnelMove(move); err != nil {
 		return err
 	}
+	if migrated {
+		active, pid, bind, err := externalvpn.GetManager().TrustTunnelRedirectSocket(ctx, move.ID, move.TrustTunnelQUICBind)
+		if err != nil {
+			return err
+		}
+		if active {
+			probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			output, err := exec.CommandContext(probe, "ss", "-lunpH", "sport = :"+strconv.Itoa(move.NewPort)).Output()
+			if err != nil {
+				return fmt.Errorf("inspect redirected TrustTunnel socket: %w", err)
+			}
+			return validateTelemtTrustTunnelQUICSocket(string(output), bind, pid)
+		}
+	}
 	pid, err := externalvpn.GetManager().TrustTunnelQUICPID(move.ID, move.TrustTunnelQUICBind)
 	if err != nil {
 		return err

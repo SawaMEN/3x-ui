@@ -348,7 +348,7 @@ func (s TelemtService) enableWithVPNMigrationDraftLocked(ctx context.Context, do
 	for _, move := range moves {
 		if move.Protocol == string(model.TrustTunnel) {
 			if move.TrustTunnelQUICBind != "" {
-				if err := externalvpn.CheckTrustTunnelQUICOnly(ctx); err != nil {
+				if err := externalvpn.CheckTrustTunnelSharedIngress(ctx, move.TrustTunnelQUICBind); err != nil {
 					return TelemtWebProxyStatus{}, fmt.Errorf("TrustTunnel cannot share TCP 443 with QUIC enabled; nothing was migrated: %w", err)
 				}
 			}

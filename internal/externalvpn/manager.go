@@ -52,6 +52,7 @@ type running struct {
 	done            chan struct{}
 	quicCmd         *exec.Cmd
 	quicMetricsAddr string
+	trustTunnelRedirect *trustTunnelNFTLease
 }
 
 type Manager struct {
@@ -374,7 +375,9 @@ func (m *Manager) ensureLocked(inst Instance) error {
 			// while preserving the still-running child.
 			var cancel context.CancelFunc
 			var restoreErr error
-			if old.instance.TrustTunnelQUICBind != "" {
+			if old.trustTunnelRedirect != nil {
+				_, cancel, restoreErr = m.prepareRedirectTrustTunnelCommand(old.instance, old.metricsAddr)
+			} else if old.instance.TrustTunnelQUICBind != "" {
 				_, _, cancel, restoreErr = prepareTrustTunnelPair(old.instance, old.metricsAddr, old.quicMetricsAddr)
 			} else {
 				_, cancel, restoreErr = m.prepareInboundCommand(old.instance, old.metricsAddr)
@@ -396,6 +399,9 @@ func (m *Manager) ensureLocked(inst Instance) error {
 }
 
 func waitInboundStartup(proc *running) error {
+	if proc.trustTunnelRedirect != nil {
+		return waitTrustTunnelRedirectReady(proc)
+	}
 	if proc.quicCmd != nil {
 		return waitTrustTunnelPairReady(proc)
 	}
@@ -415,12 +421,30 @@ func waitInboundStartup(proc *running) error {
 }
 
 func (m *Manager) startLocked(inst Instance) error {
+	redirect := inst.TrustTunnelQUICBind != "" && TrustTunnelRedirectEnabled()
 	fp := fingerprint(inst)
+	if redirect {
+		if _, err := planTrustTunnelRedirect(inst); err != nil {
+			return err
+		}
+		fp += ":official-redirect-v1"
+	}
 	if old := m.procs[inst.ID]; old != nil {
 		select {
 		case <-old.done:
-			delete(m.procs, inst.ID)
+			if err := m.stopLocked(inst.ID); err != nil {
+				return err
+			}
 		default:
+			if old.trustTunnelRedirect != nil {
+				if err := newTrustTunnelNFT().check(context.Background(), *old.trustTunnelRedirect); err != nil {
+					// Never keep serving through a missing or changed guard.
+					if stopErr := m.stopLocked(inst.ID); stopErr != nil {
+						return errors.Join(err, stopErr)
+					}
+					return err
+				}
+			}
 			if old.fingerprint == fp && !certificateRenewalNeeded(inst) {
 				owner, err := captureTrafficOwner(inst)
 				if err != nil {
@@ -462,7 +486,7 @@ func (m *Manager) startLocked(inst Instance) error {
 		return err
 	}
 	metricsAddr, quicMetricsAddr := "", ""
-	if inst.TrustTunnelQUICBind != "" {
+	if inst.TrustTunnelQUICBind != "" && !redirect {
 		// Reserve both ephemeral addresses together so the two processes
 		// never receive the same metrics endpoint.
 		var err error
@@ -485,7 +509,9 @@ func (m *Manager) startLocked(inst Instance) error {
 	}
 	var cmd, quicCmd *exec.Cmd
 	var cancel context.CancelFunc
-	if inst.TrustTunnelQUICBind != "" {
+	if redirect {
+		cmd, cancel, err = m.prepareRedirectTrustTunnelCommand(inst, metricsAddr)
+	} else if inst.TrustTunnelQUICBind != "" {
 		cmd, quicCmd, cancel, err = prepareTrustTunnelPair(inst, metricsAddr, quicMetricsAddr)
 	} else {
 		cmd, cancel, err = m.prepareInboundCommand(inst, metricsAddr)
@@ -493,18 +519,36 @@ func (m *Manager) startLocked(inst Instance) error {
 	if err != nil {
 		return err
 	}
-	m.stopLocked(inst.ID)
+	if err := m.stopLocked(inst.ID); err != nil {
+		cancel()
+		return err
+	}
 	cleanupAdditional(inst.ID, inst.Protocol)
 
+	var redirectLease *trustTunnelNFTLease
+	if redirect {
+		lease, err := prepareTrustTunnelRedirect(inst)
+		if err != nil {
+			cancel()
+			return err
+		}
+		redirectLease = &lease
+	}
 	if err := startExternalVPNChildren(cmd, quicCmd, cancel); err != nil {
+		if redirectLease != nil {
+			err = errors.Join(err, newTrustTunnelNFT().removeStopped(context.Background(), inst))
+		}
 		return fmt.Errorf("%s: %w", inst.Protocol, err)
 	}
 	// Snapshot only when starting a new child; unchanged reconciles stay allocation-light.
 	snapshot := inst
 	data, _ := json.Marshal(inst)
 	_ = json.Unmarshal(data, &snapshot)
-	proc := &running{accounting: accounting, instance: snapshot, protocol: inst.Protocol, fingerprint: fp, cancel: cancel, cmd: cmd, done: make(chan struct{}), metricsAddr: metricsAddr, quicCmd: quicCmd, quicMetricsAddr: quicMetricsAddr, tag: inst.Tag, counters: map[string]trafficCounters{}}
+	proc := &running{accounting: accounting, instance: snapshot, protocol: inst.Protocol, fingerprint: fp, cancel: cancel, cmd: cmd, done: make(chan struct{}), metricsAddr: metricsAddr, quicCmd: quicCmd, quicMetricsAddr: quicMetricsAddr, trustTunnelRedirect: redirectLease, tag: inst.Tag, counters: map[string]trafficCounters{}}
 	m.procs[inst.ID] = proc
+	if redirectLease != nil {
+		go watchTrustTunnelRedirect(proc)
+	}
 	go func() {
 		err := waitExternalVPNChildren(cmd, quicCmd, cancel)
 		close(proc.done)
@@ -546,10 +590,12 @@ func (m *Manager) removeLocked(id int) {
 	if proc := m.procs[id]; proc != nil {
 		m.handoffTrafficLocked(proc)
 	}
-	m.stopLocked(id)
+	if err := m.stopLocked(id); err != nil {
+		logger.Warningf("external VPN inbound %d cleanup: %v", id, err)
+	}
 }
 
-func (m *Manager) stopLocked(id int) {
+func (m *Manager) stopLocked(id int) error {
 	if proc := m.procs[id]; proc != nil {
 		proc.stopping.Store(true)
 		cleanupAdditional(id, proc.protocol)
@@ -563,8 +609,16 @@ func (m *Manager) stopLocked(id int) {
 			}
 			<-proc.done
 		}
+		if proc.trustTunnelRedirect != nil {
+			if err := newTrustTunnelNFT().removeStopped(context.Background(), proc.instance); err != nil {
+				// Keep the reaped process record so the next reconciliation
+				// can retry cleanup rather than lose ownership of the table.
+				return err
+			}
+		}
 		delete(m.procs, id)
 	}
+	return nil
 }
 func (m *Manager) Remove(id int) { m.mu.Lock(); defer m.mu.Unlock(); m.removeLocked(id) }
 func (m *Manager) StopAll() {

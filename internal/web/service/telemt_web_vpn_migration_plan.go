@@ -219,7 +219,7 @@ func planTelemtVPNMigrations(ctx context.Context, state TelemtWebProxyState, res
 			continue
 		}
 		if item.TrustTunnelQUICBind != "" {
-			if err := externalvpn.CheckTrustTunnelQUICOnly(ctx); err != nil {
+			if err := externalvpn.CheckTrustTunnelSharedIngress(ctx, item.TrustTunnelQUICBind); err != nil {
 				item.Reason = "trusttunnel-quic-only-unsupported"
 				continue
 			}
