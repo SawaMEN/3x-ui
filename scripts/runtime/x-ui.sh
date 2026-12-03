@@ -416,7 +416,7 @@ check_xray_status() {
     for proc in /proc/[0-9]*/exe; do
         exe=$(readlink "$proc" 2>/dev/null) || continue
         case "$exe" in
-            "$bin_folder"/hiddify-core-linux-*|"$bin_folder"/sing-box-linux-*) return 0 ;;
+            "$bin_folder"/hiddify-core-linux-*|"$bin_folder"/vetroff-core-linux-*|"$bin_folder"/sing-box-linux-*) return 0 ;;
         esac
     done
     return 1

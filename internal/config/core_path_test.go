@@ -35,3 +35,22 @@ func TestOwnerCoreExplicitMigrationSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerCorePersistentSelection(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XUI_BIN_FOLDER", dir)
+	t.Setenv("XUI_OWNER_CORE", "")
+	if UseVetrOFFOwnerCore() {
+		t.Fatal("missing marker must preserve the legacy core")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "owner-core"), []byte("vetroff\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !UseVetrOFFOwnerCore() || filepath.Base(OwnerCoreBinaryPath())[:12] != "vetroff-core" {
+		t.Fatal("persistent selection was ignored")
+	}
+	t.Setenv("XUI_OWNER_CORE", "hiddify")
+	if UseVetrOFFOwnerCore() {
+		t.Fatal("explicit rollback override was ignored")
+	}
+}

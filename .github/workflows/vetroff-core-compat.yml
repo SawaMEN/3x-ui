@@ -7,6 +7,9 @@ on:
       - 'internal/config/core_path*.go'
       - 'tools/fetch-vetroff-core.py'
       - 'tools/test_fetch_vetroff_core.py'
+      - 'tools/manage-vetroff-core.py'
+      - 'tools/test_manage_vetroff_core.py'
+      - 'scripts/runtime/**'
       - 'deploy/vetroff/**'
       - 'internal/singbox/**'
       - 'internal/web/service/singbox*.go'
@@ -38,7 +41,10 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Test release staging security checks
-        run: python3 -m unittest discover -s tools -p test_fetch_vetroff_core.py
+        run: |
+          python3 -m unittest discover -s tools -p test_fetch_vetroff_core.py
+          python3 -m unittest discover -s tools -p test_manage_vetroff_core.py
+          bash -n scripts/runtime/hiddify-core-update.sh scripts/runtime/x-ui.sh scripts/runtime/x-ui-core.sh
       - name: Fetch and authenticate pinned candidate
         id: download
         shell: bash

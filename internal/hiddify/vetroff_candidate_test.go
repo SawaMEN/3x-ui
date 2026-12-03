@@ -52,8 +52,13 @@ func TestVetrOFFManagedRuntimeProfile(t *testing.T) {
 	if candidateVersion() != VetrOFFTargetVersion {
 		t.Skip("managed runtime only accepts the pinned production candidate")
 	}
-	t.Setenv("XUI_OWNER_CORE", "vetroff")
+	t.Setenv("XUI_OWNER_CORE", "")
 	t.Setenv("XUI_BIN_FOLDER", filepath.Dir(binary))
+	marker := filepath.Join(filepath.Dir(binary), "owner-core")
+	if err := os.WriteFile(marker, []byte("vetroff\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(marker) })
 	if GetBinaryPath() != binary {
 		t.Fatalf("managed binary path = %q, want %q", GetBinaryPath(), binary)
 	}

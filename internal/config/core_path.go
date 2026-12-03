@@ -5,11 +5,30 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
-// UseVetrOFFOwnerCore is an explicit migration opt-in. The legacy package
-// remains the default until installation and rollback support are migrated.
-func UseVetrOFFOwnerCore() bool { return os.Getenv("XUI_OWNER_CORE") == "vetroff" }
+// UseVetrOFFOwnerCore honors an explicit runtime override and otherwise the
+// persistent marker written by the transactional migration tool.
+func UseVetrOFFOwnerCore() bool {
+	if value := os.Getenv("XUI_OWNER_CORE"); value != "" {
+		return value == "vetroff"
+	}
+	data, err := os.ReadFile(filepath.Join(ownerCoreFolder(), "owner-core"))
+	return err == nil && strings.TrimSpace(string(data)) == "vetroff"
+}
+
+func ownerCoreFolder() string {
+	path := GetBinFolderPath()
+	if filepath.IsAbs(path) {
+		return path
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		executable = "."
+	}
+	return filepath.Join(filepath.Dir(executable), path)
+}
 
 // OwnerCoreBinaryPath is shared with sidecars without importing core adapters.
 func OwnerCoreBinaryPath() string {
@@ -21,15 +40,7 @@ func OwnerCoreBinaryPath() string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	path := filepath.Join(GetBinFolderPath(), name)
-	if filepath.IsAbs(path) {
-		return path
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		executable = "."
-	}
-	return filepath.Join(filepath.Dir(executable), path)
+	return filepath.Join(ownerCoreFolder(), name)
 }
 
 // StandaloneCoreBinaryPath keeps separately installed engines beside panel assets.

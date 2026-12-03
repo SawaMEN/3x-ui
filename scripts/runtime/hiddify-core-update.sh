@@ -46,6 +46,14 @@ if ! flock -n 9; then
   exit 0
 fi
 
+# The migration manager and this updater share the upgrade lock. Never replace
+# the Cronet library used by the selected VetrOFF binary with an old release.
+if [[ -e "$root/.vetroff-rollback" || "${XUI_OWNER_CORE:-}" == vetroff ]] ||
+   [[ -f "$bin/owner-core" && "$(cat "$bin/owner-core")" == vetroff ]]; then
+  echo "VetrOFF migration is active; legacy Hiddify updater skipped"
+  exit 0
+fi
+
 # A matching manifest tag alone does not establish a healthy installation.
 core_update_matches() {
   local asset

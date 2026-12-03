@@ -911,7 +911,7 @@ show_enable_status() {
 }
 
 check_xray_status() {
-    count=$(ps -ef | grep "hiddify-core-linux" | grep -v "grep" | wc -l)
+    count=$(ps -ef | grep -E "(hiddify|vetroff)-core-linux" | grep -v "grep" | wc -l)
     if [[ count -ne 0 ]]; then
         return 0
     else
