@@ -74,7 +74,13 @@ function VkTurnClientRow({ index, onRemove }: { index: number; onRemove: () => v
       <Divider titlePlacement="center">
         <Space>
           <span>{t('pages.inbounds.protocols.vkTurnProxy.clientNumber', { n: index + 1 })}</span>
-          <Button size="small" danger icon={<MinusOutlined />} onClick={onRemove} />
+          <Button
+            size="small"
+            danger
+            aria-label={t('remove')}
+            icon={<MinusOutlined aria-hidden />}
+            onClick={onRemove}
+          />
         </Space>
       </Divider>
       <FormField name={['settings', 'clients', index, 'email']} label={t('pages.inbounds.email')}>
@@ -253,11 +259,11 @@ export default function VkTurnProxyFields() {
             href="https://calls.vk.com/"
             target="_blank"
             rel="noopener noreferrer"
-            icon={<ExportOutlined />}
+            icon={<ExportOutlined aria-hidden />}
           >
             {t('pages.inbounds.protocols.vkTurnProxy.openVk')}
           </Button>
-          <Button icon={<SnippetsOutlined />} onClick={() => void pasteLinks()}>
+          <Button icon={<SnippetsOutlined aria-hidden />} onClick={() => void pasteLinks()}>
             {t('pages.inbounds.protocols.vkTurnProxy.pasteLink')}
           </Button>
         </Space>
@@ -510,7 +516,7 @@ export default function VkTurnProxyFields() {
       {!nodeId && (
         <Form.Item>
           <Button
-            icon={<CloudDownloadOutlined />}
+            icon={<CloudDownloadOutlined aria-hidden />}
             loading={updating}
             onClick={() => void updateProxy()}
           >
