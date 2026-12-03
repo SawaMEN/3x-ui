@@ -23,6 +23,7 @@ on:
     branches:
       - main
       - update
+      - migration/vetroff-core-0.1.0
     tags:
       - "v*.*.*"
     paths: *release_paths
@@ -36,19 +37,19 @@ concurrency:
 
 jobs:
   resolve-core:
-    name: Select latest complete stable native core once
+    name: Select reviewed VetrOFF-Core release once
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.release.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
-      - name: Resolve latest published core with Linux SHA-256 assets
+      - name: Resolve reviewed VetrOFF-Core release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=$(python3 tools/fetch-latest-kernel.py --latest-tag)
+          tag=$(python3 -c 'import json; print("v"+json.load(open("deploy/vetroff/release-lock.json"))["version"])')
           test -n "$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Using verified stable core release $tag"
@@ -307,39 +308,45 @@ jobs:
           set -euo pipefail
           python3 tools/build-speed-components.py --component mieru --output "$PWD/x-ui/bin"
 
-      - name: Download latest stable Hiddify core at workflow-pinned release tag
+      - name: Download and verify reviewed VetrOFF-Core
         env:
           GOARCH: ${{ matrix.platform }}
           CORE_RELEASE_TAG: ${{ needs.resolve-core.outputs.tag }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s tools -p test_fetch_latest_kernel.py
-          # The release is resolved ONCE, then pinned for both architectures.
-          # Never silently fall back to old bundled code if a newer release fails.
-          python3 tools/fetch-latest-kernel.py --tag "$CORE_RELEASE_TAG" \
-            --arch "$GOARCH" --output "$PWD/x-ui/bin"
-          (cd x-ui/bin && sha256sum -c "hiddify-core-linux-${GOARCH}.sha256" && sha256sum -c libcronet.so.sha256)
-      - name: Check panel configuration with downloaded binary
+          python3 -m unittest discover -s tools -p test_fetch_vetroff_core.py
+          python3 -m unittest discover -s tools -p test_manage_vetroff_core.py
+          stage="$RUNNER_TEMP/vetroff-package"
+          python3 tools/fetch-vetroff-core.py --arch "$GOARCH" --output "$stage"
+          cp -a "$stage/." x-ui/bin/
+          printf 'vetroff\n' > x-ui/bin/owner-core
+          (cd x-ui/bin && sha256sum -c SHA256SUMS)
+      - name: Check panel configuration with downloaded VetrOFF binary
         env:
           CC: gcc
           CGO_ENABLED: "1"
-          HIDDIFY_CONFIG_CHECK_BINARY: ${{ github.workspace }}/x-ui/bin/hiddify-core-linux-${{ matrix.platform }}
+          HIDDIFY_CONFIG_CHECK_BINARY: ${{ github.workspace }}/x-ui/bin/vetroff-core-linux-${{ matrix.platform }}
+          LD_LIBRARY_PATH: ${{ github.workspace }}/x-ui/bin
         run: |
           set -euo pipefail
           go test -json ./internal/hiddify -run '^TestPinnedBinaryChecksGeneratedConfigurations$' -count=1 | tee native-config-check.jsonl
           python3 tools/ci/require-go-tests.py native-config-check.jsonl TestPinnedBinaryChecksGeneratedConfigurations
 
-      - name: Verify pinned core runtime, user statistics and transport matrix
+      - name: Verify packaged owner runtime, user statistics and transport matrix
         env:
           CC: gcc
           CGO_ENABLED: "1"
-          HIDDIFY_RUNTIME_BINARY: ${{ github.workspace }}/x-ui/bin/hiddify-core-linux-${{ matrix.platform }}
-          HIDDIFY_CONFIG_CHECK_BINARY: ${{ github.workspace }}/x-ui/bin/hiddify-core-linux-${{ matrix.platform }}
+          VETROFF_TEST_BINARY: ${{ github.workspace }}/x-ui/bin/vetroff-core-linux-${{ matrix.platform }}
+          HIDDIFY_RUNTIME_BINARY: ${{ github.workspace }}/x-ui/bin/vetroff-core-linux-${{ matrix.platform }}
+          HIDDIFY_CONFIG_CHECK_BINARY: ${{ github.workspace }}/x-ui/bin/vetroff-core-linux-${{ matrix.platform }}
+          SINGBOX_TEST_BINARY: ${{ github.workspace }}/x-ui/bin/vetroff-core-linux-${{ matrix.platform }}
+          LD_LIBRARY_PATH: ${{ github.workspace }}/x-ui/bin
         run: |
           set -euo pipefail
           go test -json ./internal/hiddify -run '^TestPinned(BinaryRawRuntimeAndStatistics|ProtocolTransportMatrix)$' -count=1 -timeout=8m | tee native-runtime-check.jsonl
           python3 tools/ci/require-go-tests.py native-runtime-check.jsonl TestPinnedBinaryRawRuntimeAndStatistics TestPinnedProtocolTransportMatrix
+          go test ./internal/singbox -run '^Test(NativeOutboundBinaryMatrix|MASQUEBinaryConfig|WARPMASQUEBinaryConfig|VetrOFFWARPEndpointBinaryConfig|TranslateXrayWireGuardToEndpoint)$' -count=1 -timeout=5m
+          XUI_BIN_FOLDER="$PWD/x-ui/bin" "$PWD/x-ui/x-ui" core-migrate --check-binary
 
       - uses: actions/setup-node@v7
         with:
@@ -349,7 +356,8 @@ jobs:
       - name: Verify imported HY2 links with the packaged native kernel
         working-directory: frontend
         env:
-          HIDDIFY_CONFIG_CHECK_BINARY: ${{ github.workspace }}/x-ui/bin/hiddify-core-linux-${{ matrix.platform }}
+          HIDDIFY_CONFIG_CHECK_BINARY: ${{ github.workspace }}/x-ui/bin/vetroff-core-linux-${{ matrix.platform }}
+          LD_LIBRARY_PATH: ${{ github.workspace }}/x-ui/bin
         run: |
           npm ci --no-audit --no-fund
           npx vitest run src/test/singbox-share-links.test.ts --project unit --reporter=json --outputFile="$RUNNER_TEMP/native-share-links.json"

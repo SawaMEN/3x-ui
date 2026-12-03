@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,13 @@ func TestPinnedBinaryChecksGeneratedConfigurations(t *testing.T) {
 	t.Setenv("XUI_BIN_FOLDER", filepath.Dir(binary))
 	identity, identityErr := NewProcess(GetConfigPath(), true).Version(context.Background())
 	version, err := run("version")
-	if err != nil || identityErr != nil || !strings.Contains(string(version), "hiddify-core version "+identity) || !strings.Contains(string(version), "with_v2ray_api") {
+	prefix := "hiddify-core version "
+	if filepath.Base(binary) == "vetroff-core-linux-"+runtime.GOARCH {
+		t.Setenv("XUI_OWNER_CORE", "vetroff")
+		identity, identityErr = NewProcess(GetConfigPath(), true).Version(context.Background())
+		prefix = "VetrOFF-Core "
+	}
+	if err != nil || identityErr != nil || !strings.Contains(string(version), prefix+identity) || !strings.Contains(string(version), "with_v2ray_api") {
 		t.Fatalf("invalid downloaded panel core: execution=%v identity=%v output=%s", err, identityErr, version)
 	}
 	pairOutput, err := run("vlessenc", "--json")

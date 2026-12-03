@@ -23,6 +23,8 @@ def list_files(directory):
 def package_category(relative):
     if relative == "x-ui":
         return "Panel"
+    if relative.startswith("bin/vetroff-core-linux-") and not relative.endswith(".sha256"):
+        return "VetrOFF core"
     if relative.startswith("bin/hiddify-core-linux-") and not relative.endswith(".sha256"):
         return "Hiddify core"
     if relative in {"bin/telemt", "bin/mita", "bin/tuic-server"}:
