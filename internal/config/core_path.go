@@ -7,9 +7,17 @@ import (
 	"runtime"
 )
 
+// UseVetrOFFOwnerCore is an explicit migration opt-in. The legacy package
+// remains the default until installation and rollback support are migrated.
+func UseVetrOFFOwnerCore() bool { return os.Getenv("XUI_OWNER_CORE") == "vetroff" }
+
 // OwnerCoreBinaryPath is shared with sidecars without importing core adapters.
 func OwnerCoreBinaryPath() string {
-	name := fmt.Sprintf("hiddify-core-%s-%s", runtime.GOOS, runtime.GOARCH)
+	prefix := "hiddify-core"
+	if UseVetrOFFOwnerCore() {
+		prefix = "vetroff-core"
+	}
+	name := fmt.Sprintf("%s-%s-%s", prefix, runtime.GOOS, runtime.GOARCH)
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}

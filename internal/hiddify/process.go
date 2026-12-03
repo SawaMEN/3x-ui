@@ -40,7 +40,21 @@ func packagedCoreIdentity() (string, string) {
 	return manifest.Target.Version, manifest.Target.Commit
 }
 
+const VetrOFFTargetVersion = "0.1.2"
+
+func newVetrOFFProcess(path, binary, version string, isolated bool) *singbox.Process {
+	return singbox.NewProcessWithOptions(path, singbox.ProcessOptions{
+		Binary: binary, RunCommand: "srun", VersionPrefix: "VetrOFF-Core ",
+		RequiredVersion: version, RequiredTags: requiredBuildTags,
+		RequiredAnyTags: []string{"with_purego", "with_musl"},
+		Name: "VetrOFF-Core", MASQUE: true,
+	}, isolated)
+}
+
 func NewProcess(path string, isolated bool) *singbox.Process {
+	if config.UseVetrOFFOwnerCore() {
+		return newVetrOFFProcess(path, GetBinaryPath(), VetrOFFTargetVersion, isolated)
+	}
 	version, revision := packagedCoreIdentity()
 	return singbox.NewProcessWithOptions(path, singbox.ProcessOptions{
 		Binary: GetBinaryPath(), RunCommand: "srun", VersionPrefix: "hiddify-core version ",

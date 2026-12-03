@@ -1,6 +1,7 @@
 -- Adapted for 3x-ui from MTProxyL lib/nft.sh, commit 64960f346a1f8f8401910b09f385b16b3f461f3d
 -- Changes: replace shell-generated defaults with validated Go placeholders.
--- This is not an official MTProxyL release.
+-- Reliability fixes adapted from MEKO 1.8.10 (2026-12-02); local listeners only.
+-- This is not an official MTProxyL or MEKO release.
 --[[
 MIT License
 
@@ -87,7 +88,7 @@ local function fake_desync(desync, dis)
 	}
 end
 
-local function send_fakes(desync, state, opt)
+local function send_fakes(desync, opt)
 	local dis = deepcopy(desync.dis)
 	local ok
 	if opt.mode == "badseq" then
@@ -96,6 +97,7 @@ local function send_fakes(desync, state, opt)
 	else
 		ok = ts_shift(dis, opt.tsback)
 	end
+	if not ok then return 0 end
 	dis.payload = ""
 	local fake = {
 		dis = dis,
@@ -127,18 +129,20 @@ local function flush_tail(desync, state)
 		end
 	end
 	state.paws_pending = nil
+	state.paws_bytes = 0
 	return total
 end
 
 local function stash(state, dis, payload, seq_off)
-	if not state.paws_pending then state.paws_pending = {} end
 	local used = state.paws_bytes or 0
-	if used + #payload > TAIL_CAP then return end
+	if used + #payload > TAIL_CAP then return false end
+	if not state.paws_pending then state.paws_pending = {} end
 	local d = deepcopy(dis)
 	d.payload = payload
-	if seq_off and seq_off ~= 0 then d.tcp.th_seq = d.tcp.th_seq + seq_off end
+	d.tcp.th_seq = (d.tcp.th_seq + (seq_off or 0)) % SEQ_SPACE
 	table.insert(state.paws_pending, { dis = d })
 	state.paws_bytes = used + #payload
+	return true
 end
 
 function paws(ctx, desync)
@@ -164,7 +168,7 @@ function paws(ctx, desync)
 			end
 			state.paws_client0 = tcp.th_ack
 			state.paws_sisn = tcp.th_seq
-			local has_ts = find_tcp_option(tcp.options, TCP_KIND_TS) ~= nil
+			local has_ts = tcp.options ~= nil and find_tcp_option(tcp.options, TCP_KIND_TS) ~= nil
 			-- Клиентам без TCP-timestamps отправляем внеоконный вариант.
 			local effmode = mode
 			if mode ~= "chop" and mode ~= "badseq" and not has_ts then effmode = "badseq" end
@@ -185,7 +189,7 @@ function paws(ctx, desync)
 				and bitand(flags, TH_ACK) ~= 0 then
 			local acked = (tcp.th_ack - (state.paws_client0 or 0)) % SEQ_SPACE
 			if state.paws_client0 and acked >= hold then
-				send_fakes(desync, state, {
+				send_fakes(desync, {
 					mode = state.paws_effmode or mode,
 					total = tonumber(desync.arg.total) or DEF_TOTAL,
 					seg = tonumber(desync.arg.seg) or DEF_SEG,
@@ -205,7 +209,9 @@ function paws(ctx, desync)
 			local offset = (tcp.th_seq - (state.paws_sisn + 1)) % SEQ_SPACE
 			if sh > 0 and offset < lim then
 				for off = 0, #payload - 1, sh do
-					rawsend_payload_segmented(desync, payload:sub(off + 1, off + sh), off)
+					if not rawsend_payload_segmented(desync, payload:sub(off + 1, off + sh), off) then
+						return VERDICT_PASS
+					end
 				end
 				DLOG("paws: sh chopped "..#payload.." by "..sh.." at "..offset)
 				return VERDICT_DROP
@@ -227,13 +233,17 @@ function paws(ctx, desync)
 	local offset = (tcp.th_seq - state.paws_client0) % SEQ_SPACE
 	if not state.paws_hold then
 		if offset ~= 0 or #payload <= hold then return VERDICT_PASS end
-		state.paws_hold = true
+		local tail = payload:sub(hold + 1)
+		if (state.paws_bytes or 0) + #tail > TAIL_CAP then return VERDICT_PASS end
 		local head = payload:sub(1, hold)
 		if not rawsend_payload_segmented(desync, head) then return VERDICT_PASS end
-		if #payload > hold then stash(state, dis, payload:sub(hold + 1), hold) end
+		if not stash(state, dis, tail, hold) then return VERDICT_PASS end
+		state.paws_hold = true
 		DLOG("paws: hold "..hold.." of "..#payload)
 		return VERDICT_DROP
 	end
-	stash(state, dis, payload, 0)
-	return VERDICT_DROP
+	if stash(state, dis, payload, 0) then return VERDICT_DROP end
+	state.paws_ready = true
+	flush_tail(desync, state)
+	return VERDICT_PASS
 end

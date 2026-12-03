@@ -37,14 +37,37 @@ func candidateVersion() string {
 	if version := os.Getenv("VETROFF_TEST_VERSION"); version != "" {
 		return version
 	}
-	return "0.1.1"
+	return VetrOFFTargetVersion
 }
 
 func newVetrOFFCandidateProcess(cfg, binary string) *singbox.Process {
-	return singbox.NewProcessWithOptions(cfg, singbox.ProcessOptions{
-		Binary: binary, RunCommand: "srun", VersionPrefix: "VetrOFF-Core ",
-		RequiredVersion: candidateVersion(), RequiredTags: requiredBuildTags,
-		RequiredAnyTags: []string{"with_purego", "with_musl"},
-		Name: "VetrOFF-Core", MASQUE: true,
-	}, true)
+	return newVetrOFFProcess(cfg, binary, candidateVersion(), true)
+}
+
+func TestVetrOFFManagedRuntimeProfile(t *testing.T) {
+	binary := os.Getenv("VETROFF_TEST_BINARY")
+	if binary == "" {
+		t.Skip("set VETROFF_TEST_BINARY to the pinned release binary")
+	}
+	if candidateVersion() != VetrOFFTargetVersion {
+		t.Skip("managed runtime only accepts the pinned production candidate")
+	}
+	t.Setenv("XUI_OWNER_CORE", "vetroff")
+	t.Setenv("XUI_BIN_FOLDER", filepath.Dir(binary))
+	if GetBinaryPath() != binary {
+		t.Fatalf("managed binary path = %q, want %q", GetBinaryPath(), binary)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cfg := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfg, []byte(`{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := NewProcess(cfg, true)
+	if _, err := p.Version(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Validate(ctx); err != nil {
+		t.Fatal(err)
+	}
 }

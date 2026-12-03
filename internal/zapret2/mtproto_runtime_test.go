@@ -158,3 +158,30 @@ func TestMTProtoVerifiedWorkersAreIndependent(t *testing.T) {
 		t.Fatalf("unexpected verified ports: %v", got)
 	}
 }
+
+func TestMTProtoConntrackModuleReadiness(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nf_conntrack_acct")
+	calls := 0
+	load := func() error {
+		calls++
+		return os.WriteFile(path, []byte("0\n"), 0o600)
+	}
+	if err := ensureMTProtoConntrackModule(path, load); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureMTProtoConntrackModule(path, load); err != nil || calls != 1 {
+		t.Fatalf("available module must not be reloaded: calls=%d err=%v", calls, err)
+	}
+	if err := ensureMTProtoConntrackAccounting(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureMTProtoConntrackModule(path, func() error { return os.ErrPermission }); err == nil {
+		t.Fatal("unavailable conntrack module accepted")
+	}
+	if err := ensureMTProtoConntrackModule(path, func() error { return nil }); err == nil {
+		t.Fatal("successful modprobe without sysctl accepted")
+	}
+}
