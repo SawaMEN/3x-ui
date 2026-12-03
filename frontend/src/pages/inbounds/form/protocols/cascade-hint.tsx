@@ -16,7 +16,7 @@ export default function CascadeHint({ protocol }: { protocol: Protocol }) {
     vk:
       forwardType === 'wireguardInbound'
         ? t('pages.inbounds.form.cascadeHints.vkWireguard')
-        : forwardType === 'hysteria2Inbound'
+        : forwardType === 'hysteria2Inbound' || forwardType === 'tuicInbound'
           ? t('pages.inbounds.form.cascadeHints.vkLocal')
           : t('pages.inbounds.form.cascadeHints.vkExternal'),
   };

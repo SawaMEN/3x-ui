@@ -381,7 +381,9 @@
           "pasteManually": "Вставьте приглашение в поле ссылок вручную.",
           "updateProxy": "Обновить VK TURN Proxy",
           "updateDone": "VK TURN Proxy обновлён.",
-          "forward": "Куда направлять трафик",
+          "forward": "Вложенный протокол или UDP-сервер",
+        "destinationHint": "Здесь выбирается получатель UDP-пакетов. Исходящий протокол задаётся общими правилами маршрутизации.",
+        "selectDestination": "Выберите подключение или внешний сервер",
           "forwardType": "Назначение",
           "forwardTypes": {
             "wireguardInbound": "Входящий WireGuard",

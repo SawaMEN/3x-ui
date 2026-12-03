@@ -73,7 +73,7 @@ func TestSidecarRelayPortCollisionAndRemote(t *testing.T) {
 }
 
 func TestVKTurnLocalTargetsKeepIndependentRoutingIdentity(t *testing.T) {
-	for _, kind := range []string{"wireguard", "hysteria2"} {
+	for _, kind := range []string{"wireguard", "hysteria2", "tuic"} {
 		t.Run(kind, func(t *testing.T) {
 			target := &model.Inbound{Id: 1, Enable: true, Protocol: model.WireGuard, Tag: "target", Port: 51820}
 			targetField := "wireguardInboundId"
@@ -85,7 +85,15 @@ func TestVKTurnLocalTargetsKeepIndependentRoutingIdentity(t *testing.T) {
 				target.Protocol = model.Hysteria
 				targetField = "hysteria2InboundId"
 				forwardType = "hysteria2Inbound"
-				cfg.Inbounds = []map[string]any{{"type": "hysteria2", "tag": "target", "listen_port": 51820, "users": []any{map[string]any{"name": "a", "password": "p"}}}}
+				if kind == "tuic" {
+					target.Protocol = model.TUIC
+					targetField = "tuicInboundId"
+					forwardType = "tuicInbound"
+				}
+				cfg.Inbounds = []map[string]any{{"type": kind, "tag": "target", "listen_port": 51820, "users": []any{map[string]any{"name": "a", "password": "p"}}}}
+				if kind == "tuic" {
+					cfg.Inbounds[0]["users"] = []any{map[string]any{"name": "a", "uuid": "f1b1a3e4-62be-45a1-bec8-78980732eb7c", "password": "p"}}
+				}
 			}
 			ib := &model.Inbound{Id: 2, Enable: true, Protocol: model.VKTurnProxy, Tag: "vk", Port: 53000, Settings: fmt.Sprintf(`{"forward":{"type":%q,%q:1}}`, forwardType, targetField)}
 			if err := injectSingBoxSidecarEgress(cfg, []*model.Inbound{target, ib}); err != nil {
