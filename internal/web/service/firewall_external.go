@@ -88,6 +88,7 @@ func nftExternalRules(text string) ([]externalFirewallRule, error) {
 	if err := json.Unmarshal([]byte(text), &doc); err != nil {
 		return nil, err
 	}
+	ownedTrustTunnel := trustTunnelOwnedFirewallTables(doc.Nftables)
 	var out []externalFirewallRule
 	for _, item := range doc.Nftables {
 		raw, ok := item["rule"]
@@ -106,7 +107,7 @@ func nftExternalRules(text string) ([]externalFirewallRule, error) {
 		if rule.Handle == 0 || (rule.Family != "ip" && rule.Family != "ip6" && rule.Family != "inet") {
 			continue
 		}
-		if rule.Table == managedNftTable || rule.Table == "xui_antidpi" || rule.Table == "xui_gateway" || rule.Table == "xui_gateway_nat" {
+		if rule.Table == managedNftTable || rule.Table == "xui_antidpi" || rule.Table == "xui_gateway" || rule.Table == "xui_gateway_nat" || ownedTrustTunnel[rule.Family+"/"+rule.Table] {
 			continue
 		}
 		// Anonymous counters change on every packet, and are not rule identity.

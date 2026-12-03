@@ -156,6 +156,21 @@ func (s *FirewallService) managedDesiredRules(auto bool, safetyPort int) ([]Fire
 		}
 	}
 
+	// Match translated packets only if public UDP 443 is already permitted.
+	// This derived rule never grants direct access to an internal listener.
+	if rule, ok := byKey["443/udp"]; ok && database.GetDB() != nil {
+		var rows []model.Inbound
+		if err := database.GetDB().Where("enable = ? AND node_id IS NULL AND protocol = ?", true, model.TrustTunnel).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if udp := trustTunnelSeparateUDPListener(&row); udp != nil && udp.Port == 443 && row.Port > 0 && row.Port < 65536 && row.Port != 443 {
+				rule.TrustTunnelRedirectPorts = append(rule.TrustTunnelRedirectPorts, row.Port)
+			}
+		}
+		sort.Ints(rule.TrustTunnelRedirectPorts)
+		byKey["443/udp"] = rule
+	}
 	out := make([]FirewallRule, 0, len(byKey))
 	for _, rule := range byKey {
 		out = append(out, rule)
@@ -316,6 +331,7 @@ func nftablesSafeForManagedFirewall(ctx context.Context, binary string) (bool, e
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		return false, fmt.Errorf("decode nftables ruleset: %w", err)
 	}
+	ownedTrustTunnel := trustTunnelOwnedFirewallTables(doc.Nftables)
 	for _, item := range doc.Nftables {
 		raw, ok := item["chain"]
 		if !ok {
@@ -336,6 +352,10 @@ func nftablesSafeForManagedFirewall(ctx context.Context, binary string) (bool, e
 			continue
 		}
 		if chain.Family == "inet" && chain.Table == managedNftTable && chain.Name == managedNftChain {
+			continue
+		}
+		if ownedTrustTunnel[chain.Family+"/"+chain.Table] && chain.Name == "guard_internal" &&
+			chain.Policy == "accept" && chain.Prio == -10 {
 			continue
 		}
 		return false, nil
@@ -715,6 +735,9 @@ func applyManagedNftables(ctx context.Context, binary string, rules []FirewallRu
 		}
 		parts := strings.SplitN(spec, "/", 2)
 		script.WriteString("  " + parts[1] + " dport " + nftPortExpression(rule) + " accept\n")
+		if spec == "443/udp" {
+			script.WriteString(trustTunnelRedirectFirewallRules(rule.TrustTunnelRedirectPorts))
+		}
 	}
 	script.WriteString(" }\n}\n")
 	// Validate and replace in one nft transaction. Deleting first would leave

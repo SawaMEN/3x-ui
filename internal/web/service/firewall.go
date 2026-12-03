@@ -34,6 +34,8 @@ type FirewallRule struct {
 	Label     string `json:"label"`
 	Owned     bool   `json:"owned"`
 	Exists    bool   `json:"exists"`
+	// Internal derived NAT targets are not persistent user-visible rules.
+	TrustTunnelRedirectPorts []int `json:"-"`
 }
 
 type FirewallManualRule struct {
@@ -382,6 +384,12 @@ func (s *FirewallService) desiredRules(auto bool, safetyPort int) ([]FirewallRul
 			label := strings.TrimSpace(ib.Remark)
 			if label == "" {
 				label = string(ib.Protocol)
+			}
+			if udp := trustTunnelSeparateUDPListener(&ib); udp != nil {
+				// The saved public UDP reservation remains the policy-facing port.
+				add(ib.Port, "tcp", "inbound", label)
+				add(udp.Port, "udp", "inbound", label)
+				continue
 			}
 			if ib.Protocol == model.Mieru {
 				for _, binding := range mieru.PortBindingsFromInbound(&ib) {

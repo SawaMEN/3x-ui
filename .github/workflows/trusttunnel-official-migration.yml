@@ -8,6 +8,7 @@ on:
       - '.github/workflows/trusttunnel-official-migration.yml'
       - 'internal/web/service/telemt_web*'
       - 'internal/web/service/port_conflict*'
+      - 'internal/web/service/firewall*'
       - 'tools/trusttunnel/**'
   workflow_dispatch:
 permissions:
@@ -60,4 +61,4 @@ jobs:
       - name: Check shared ingress and port conflict contracts
         run: |
           mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep
-          go test ./internal/web/service -run '^(TestTelemtTrustTunnel|Test.*PortConflict)' -count=1 -v -timeout=5m
+          go test ./internal/web/service -run '^(TestTelemtTrustTunnel|Test.*PortConflict|TestTrustTunnelFirewall|TestStage7ExternalFirewallRules)' -count=1 -v -timeout=5m
