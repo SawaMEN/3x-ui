@@ -30,6 +30,11 @@ import type { VkTurnProxyForward } from '@/schemas/protocols/inbound/vk-turn-pro
 // auto-provisions on save.
 
 const WRAP_MODES = ['off', 'optional', 'required'] as const;
+const TARGET_LABELS: Record<string, string> = {
+  wireguard: 'WireGuard',
+  hysteria: 'Hysteria 2',
+  tuic: 'TUIC',
+};
 
 function destinationSettings(value: string): VkTurnProxyForward {
   const [protocol, rawId] = value.split(':');
@@ -118,46 +123,52 @@ function VkTurnClientRow({ index, onRemove }: { index: number; onRemove: () => v
             label: t('pages.inbounds.protocols.vkTurnProxy.advanced'),
             children: (
               <>
+                <FormField
+                  name={['settings', 'clients', index, 'peerManaged']}
+                  label={t('pages.inbounds.protocols.vkTurnProxy.peerManaged')}
+                  valueProp="checked"
+                >
+                  <Switch />
+                </FormField>
+                {managed ? (
                   <FormField
-                    name={['settings', 'clients', index, 'peerManaged']}
-                    label={t('pages.inbounds.protocols.vkTurnProxy.peerManaged')}
-                    valueProp="checked"
+                    name={['settings', 'clients', index, 'peerPublicKey']}
+                    label={t('pages.inbounds.protocols.vkTurnProxy.peerPublicKey')}
                   >
-                    <Switch />
+                    <Input
+                      disabled
+                      placeholder={t('pages.inbounds.protocols.vkTurnProxy.peerManagedHint')}
+                    />
                   </FormField>
-                  {managed ? (
+                ) : (
+                  <>
                     <FormField
-                      name={['settings', 'clients', index, 'peerPublicKey']}
-                      label={t('pages.inbounds.protocols.vkTurnProxy.peerPublicKey')}
+                      name={['settings', 'clients', index, 'peer', 'privateKey']}
+                      label={t('pages.xray.wireguard.secretKey')}
                     >
-                      <Input disabled placeholder={t('pages.inbounds.protocols.vkTurnProxy.peerManagedHint')} />
+                      <Input />
                     </FormField>
-                  ) : (
-                    <>
-                      <FormField
-                        name={['settings', 'clients', index, 'peer', 'privateKey']}
-                        label={t('pages.xray.wireguard.secretKey')}
-                      >
-                        <Input />
-                      </FormField>
-                      <FormField
-                        name={['settings', 'clients', index, 'peer', 'publicKey']}
-                        label={t('pages.xray.wireguard.publicKey')}
-                      >
-                        <Input />
-                      </FormField>
-                      <FormField name={['settings', 'clients', index, 'peer', 'preSharedKey']} label="PSK">
-                        <Input />
-                      </FormField>
-                      <FormField
-                        name={['settings', 'clients', index, 'peer', 'allowedIPs']}
-                        label={t('pages.xray.wireguard.allowedIPs')}
-                        transform={csvList}
-                      >
-                        <Input placeholder="10.0.0.2/32" />
-                      </FormField>
-                    </>
-                  )}
+                    <FormField
+                      name={['settings', 'clients', index, 'peer', 'publicKey']}
+                      label={t('pages.xray.wireguard.publicKey')}
+                    >
+                      <Input />
+                    </FormField>
+                    <FormField
+                      name={['settings', 'clients', index, 'peer', 'preSharedKey']}
+                      label="PSK"
+                    >
+                      <Input />
+                    </FormField>
+                    <FormField
+                      name={['settings', 'clients', index, 'peer', 'allowedIPs']}
+                      label={t('pages.xray.wireguard.allowedIPs')}
+                      transform={csvList}
+                    >
+                      <Input placeholder="10.0.0.2/32" />
+                    </FormField>
+                  </>
+                )}
               </>
             ),
           },
@@ -216,10 +227,14 @@ export default function VkTurnProxyFields() {
 
   const targetOptions = targets.map((o) => ({
     value: `${o.protocol}:${o.id}`,
-    label: `${o.remark || o.tag || `#${o.id}`} — ${o.protocol === 'hysteria' ? 'Hysteria 2' : o.protocol === 'tuic' ? 'TUIC' : 'WireGuard'}${o.port ? ` (:${o.port})` : ''}`,
+    label: `${o.remark || o.tag || `#${o.id}`} — ${TARGET_LABELS[o.protocol ?? '']}${o.port ? ` (:${o.port})` : ''}`,
     disabled: o.enable === false || (fields.length > 0 && `${o.protocol}:${o.id}` !== targetValue),
   }));
-  if (targetValue && targetValue !== 'external' && !targetOptions.some((o) => o.value === targetValue)) {
+  if (
+    targetValue &&
+    targetValue !== 'external' &&
+    !targetOptions.some((o) => o.value === targetValue)
+  ) {
     targetOptions.push({ value: targetValue, label: targetValue, disabled: true });
   }
   targetOptions.push({
@@ -276,8 +291,7 @@ export default function VkTurnProxyFields() {
           }
           options={targetOptions}
           placeholder={t('pages.inbounds.protocols.vkTurnProxy.selectDestination')}
-          showSearch
-          optionFilterProp="label"
+          showSearch={{ optionFilterProp: 'label' }}
         />
       </Form.Item>
       {(forwardType === 'external' || forwardType === 'host') && (
