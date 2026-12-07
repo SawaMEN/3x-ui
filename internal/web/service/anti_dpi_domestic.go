@@ -61,7 +61,7 @@ func decodeDomesticBlockPolicy(raw string) (DomesticBlockPolicy, error) {
 			return policy, fmt.Errorf("invalid domestic block policy")
 		}
 		var wire struct {
-			Enabled *bool `json:"enabled"`
+			Enabled            *bool `json:"enabled"`
 			ExcludedInboundIDs []int `json:"excludedInboundIds"`
 		}
 		if err := json.Unmarshal([]byte(raw), &wire); err != nil {

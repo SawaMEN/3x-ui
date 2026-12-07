@@ -120,3 +120,41 @@ func TestAntiDPISharedIngressCustomVetroffOrigin(t *testing.T) {
 		t.Fatal("custom port accepted implicit HTTPS 443 origin")
 	}
 }
+
+func TestAntiDPISharedIngressMultipleGroups(t *testing.T) {
+	a, b := 443, 2053
+	rows := []model.Inbound{sharedIngressFixture(1, 18200, "same.example.com"), sharedIngressFixture(2, 18201, "same.example.com")}
+	req := SharedIngressRequest{Groups: []SharedIngressRequest{
+		{Port: &a, InboundIDs: []int{1}},
+		{Port: &b, InboundIDs: []int{2}, IPv6: true},
+	}}
+	out, err := planSharedIngressRequest(rows, req)
+	if err != nil || len(out.Blockers) != 0 || len(out.Groups) != 2 || len(out.Routes) != 2 {
+		t.Fatalf("multi-group plan: %+v (%v)", out, err)
+	}
+	for _, token := range []string{"frontend shared_vpn_443", "frontend shared_vpn_2053", "bind [::]:2053 v4v6", "backend vpn_443_1", "backend vpn_2053_2"} {
+		if !strings.Contains(out.Config, token) {
+			t.Fatalf("missing %s", token)
+		}
+	}
+	if strings.Count(out.Config, "\nglobal\n") > 0 || strings.Count(out.Config, "\ndefaults\n") != 1 {
+		t.Fatal("duplicate global/default sections")
+	}
+	req.Groups[1].Port = &a
+	out, err = planSharedIngressRequest(rows, req)
+	if err != nil || len(out.Blockers) == 0 || out.Config != "" {
+		t.Fatal("duplicate public port accepted")
+	}
+	req.Groups[1].Port = &b
+	req.Groups[1].InboundIDs = []int{1}
+	out, err = planSharedIngressRequest(rows, req)
+	if err != nil || len(out.Blockers) == 0 || out.Config != "" {
+		t.Fatal("duplicate inbound accepted")
+	}
+	req.Groups[1].InboundIDs = []int{2}
+	rows[0].Port = b
+	out, err = planSharedIngressRequest(rows, req)
+	if err != nil || len(out.Blockers) == 0 || out.Config != "" {
+		t.Fatal("public/backend collision accepted")
+	}
+}

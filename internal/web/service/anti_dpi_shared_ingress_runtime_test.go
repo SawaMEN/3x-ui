@@ -42,6 +42,12 @@ func TestAntiDPISharedIngressBinaryValidation(t *testing.T) {
 			t.Fatalf("HAProxy rejected generated configuration: %s (%v)", diagnostic, err)
 		}
 	}
+	multi := sharedIngressHAProxyHeader +
+		renderSharedIngressSection([]telemtIngressProxyRoute{{id: 1, host: "same.example.com", address: "127.0.0.1:18200"}}, 443, false) +
+		renderSharedIngressSection([]telemtIngressProxyRoute{{id: 2, host: "same.example.com", address: "127.0.0.1:18201"}}, 2053, true)
+	if diagnostic, err := checkSharedIngressBinary(context.Background(), binary, multi); err != nil {
+		t.Fatalf("multi-group config rejected: %s (%v)", diagnostic, err)
+	}
 	if _, err := checkSharedIngressBinary(context.Background(), binary, "this is not valid HAProxy syntax"); err == nil {
 		t.Fatal("invalid configuration accepted")
 	}

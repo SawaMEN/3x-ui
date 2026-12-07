@@ -55,14 +55,14 @@ type AntiDPISourceStatus struct {
 }
 
 type AntiDPIStatus struct {
-	Settings      AntiDPISourceSettings `json:"settings"`
-	Sources       []AntiDPISourceStatus `json:"sources"`
-	Refreshing    bool                  `json:"refreshing"`
-	Runtime       AntiDPIRuntime        `json:"runtime"`
-	Policy        AntiDPIPolicyState    `json:"policy"`
-	EligiblePorts []int                 `json:"eligiblePorts"`
-	DomesticBlock bool                  `json:"domesticBlock"`
-	DomesticPolicy DomesticBlockPolicy `json:"domesticPolicy"`
+	Settings         AntiDPISourceSettings   `json:"settings"`
+	Sources          []AntiDPISourceStatus   `json:"sources"`
+	Refreshing       bool                    `json:"refreshing"`
+	Runtime          AntiDPIRuntime          `json:"runtime"`
+	Policy           AntiDPIPolicyState      `json:"policy"`
+	EligiblePorts    []int                   `json:"eligiblePorts"`
+	DomesticBlock    bool                    `json:"domesticBlock"`
+	DomesticPolicy   DomesticBlockPolicy     `json:"domesticPolicy"`
 	DomesticInbounds []DomesticInboundOption `json:"domesticInbounds"`
 }
 

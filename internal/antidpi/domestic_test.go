@@ -15,8 +15,8 @@ func TestApplyDomesticXrayScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	var result struct {
-		DomainStrategy string `json:"domainStrategy"`
-		Rules []map[string]any `json:"rules"`
+		DomainStrategy string           `json:"domainStrategy"`
+		Rules          []map[string]any `json:"rules"`
 	}
 	if err := json.Unmarshal(route, &result); err != nil {
 		t.Fatal(err)

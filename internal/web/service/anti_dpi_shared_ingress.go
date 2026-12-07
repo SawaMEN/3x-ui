@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"strconv"
 	"net"
 	"os/exec"
 	"slices"
@@ -12,10 +13,11 @@ import (
 )
 
 type SharedIngressRequest struct {
-	PublicDomain string `json:"publicDomain"`
-	Port         *int   `json:"port,omitempty"`
-	InboundIDs   []int  `json:"inboundIds"`
-	IPv6         bool   `json:"ipv6"`
+	PublicDomain string                 `json:"publicDomain"`
+	Port         *int                   `json:"port,omitempty"`
+	InboundIDs   []int                  `json:"inboundIds"`
+	IPv6         bool                   `json:"ipv6"`
+	Groups       []SharedIngressRequest `json:"groups,omitempty"`
 }
 
 type SharedIngressCandidate struct {
@@ -38,12 +40,13 @@ type SharedIngressRoute struct {
 }
 
 type SharedIngressPreview struct {
-	Port             int                       `json:"port"`
-	Candidates       []SharedIngressCandidate  `json:"candidates"`
-	Routes           []SharedIngressRoute      `json:"routes"`
-	Blockers         []string                  `json:"blockers"`
-	HAProxyInstalled bool                      `json:"haproxyInstalled"`
-	Config           string                    `json:"config,omitempty"`
+	Port             int                      `json:"port"`
+	Candidates       []SharedIngressCandidate `json:"candidates"`
+	Routes           []SharedIngressRoute     `json:"routes"`
+	Blockers         []string                 `json:"blockers"`
+	HAProxyInstalled bool                     `json:"haproxyInstalled"`
+	Config           string                   `json:"config,omitempty"`
+	Groups           []SharedIngressPreview   `json:"groups,omitempty"`
 }
 
 // Only the read-only planning API is exposed. A future apply operation must
@@ -58,7 +61,7 @@ func PreviewSharedIngress(req SharedIngressRequest) (SharedIngressPreview, error
 	if err := db.Where("node_id IS NULL").Order("id ASC").Find(&rows).Error; err != nil {
 		return out, err
 	}
-	out, err := planSharedIngress(rows, req)
+	out, err := planSharedIngressRequest(rows, req)
 	if err != nil {
 		return out, err
 	}
@@ -71,23 +74,33 @@ func PreviewSharedIngress(req SharedIngressRequest) (SharedIngressPreview, error
 	if err != nil {
 		return out, err
 	}
-	if state.Enabled && out.Port == 443 {
-		out.Blockers = append(out.Blockers, "Telemt WEB already owns a shared ingress configuration")
-	}
-	candidate := &model.Inbound{Protocol: model.HTTP, Listen: "", Port: out.Port, Settings: "{}"}
-	conflict, err := checkPortConflictTx(db, candidate, 0)
-	if err != nil {
-		return out, err
-	}
-	if conflict != nil {
-		out.Blockers = append(out.Blockers, conflict.String())
-	}
-	if !telemtWebPortAvailable(out.Port) {
-		owner := telemtWebPortOwner(out.Port)
-		if owner == "" {
-			owner = "unknown"
+	ports := []int{out.Port}
+	if len(out.Groups) > 0 {
+		ports = nil
+		for _, group := range out.Groups {
+			ports = append(ports, group.Port)
 		}
-		out.Blockers = append(out.Blockers, fmt.Sprintf("TCP %d is occupied: %s", out.Port, owner))
+	}
+	slices.Sort(ports)
+	for _, port := range slices.Compact(ports) {
+		if state.Enabled && port == 443 {
+			out.Blockers = append(out.Blockers, "Telemt WEB already owns TCP 443")
+		}
+		candidate := &model.Inbound{Protocol: model.HTTP, Listen: "", Port: port, Settings: "{}"}
+		conflict, err := checkPortConflictTx(db, candidate, 0)
+		if err != nil {
+			return out, err
+		}
+		if conflict != nil {
+			out.Blockers = append(out.Blockers, conflict.String())
+		}
+		if !telemtWebPortAvailable(port) {
+			owner := telemtWebPortOwner(port)
+			if owner == "" {
+				owner = "unknown"
+			}
+			out.Blockers = append(out.Blockers, fmt.Sprintf("TCP %d is occupied: %s", port, owner))
+		}
 	}
 	return out, nil
 }
@@ -171,9 +184,15 @@ func planSharedIngress(rows []model.Inbound, req SharedIngressRequest) (SharedIn
 
 // TCP passthrough: the VPN backend handles TLS, and unmatched/non-TLS traffic
 // is rejected. No Telegram service, HTTP frontend or certificate is needed.
+const sharedIngressHAProxyHeader = "global\n    maxconn 4096\n\ndefaults\n    mode tcp\n    timeout connect 5s\n    timeout client 1h\n    timeout server 1h\n"
+
 func renderSharedIngressHAProxy(routes []telemtIngressProxyRoute, port int, ipv6 bool) []byte {
+	return []byte(sharedIngressHAProxyHeader + renderSharedIngressSection(routes, port, ipv6))
+}
+
+func renderSharedIngressSection(routes []telemtIngressProxyRoute, port int, ipv6 bool) string {
 	var cfg strings.Builder
-	cfg.WriteString("global\n    maxconn 4096\n\ndefaults\n    mode tcp\n    timeout connect 5s\n    timeout client 1h\n    timeout server 1h\n\nfrontend shared_vpn\n")
+	fmt.Fprintf(&cfg, "\nfrontend shared_vpn_%d\n", port)
 	if ipv6 {
 		fmt.Fprintf(&cfg, "    bind [::]:%d v4v6\n", port)
 	} else {
@@ -185,10 +204,78 @@ func renderSharedIngressHAProxy(routes []telemtIngressProxyRoute, port int, ipv6
 	}
 	cfg.WriteString("    tcp-request content reject if { req.ssl_hello_type 1 } !known_sni\n    tcp-request content accept if { req.ssl_hello_type 1 } known_sni\n    tcp-request content reject if WAIT_END\n")
 	for _, route := range routes {
-		fmt.Fprintf(&cfg, "    use_backend vpn_%d if { req.ssl_sni -i %s }\n", route.id, route.host)
+		fmt.Fprintf(&cfg, "    use_backend vpn_%d_%d if { req.ssl_sni -i %s }\n", port, route.id, route.host)
 	}
 	for _, route := range routes {
-		fmt.Fprintf(&cfg, "\nbackend vpn_%d\n    server local %s\n", route.id, route.address)
+		fmt.Fprintf(&cfg, "\nbackend vpn_%d_%d\n    server local %s\n", port, route.id, route.address)
 	}
-	return []byte(cfg.String())
+	return cfg.String()
+}
+
+const sharedIngressMaxGroups = 16
+
+// The legacy single-group request is retained. The multi-group plan is
+// generated from the same DB snapshot and is never partially deployable.
+func planSharedIngressRequest(rows []model.Inbound, req SharedIngressRequest) (SharedIngressPreview, error) {
+	if req.Groups == nil {
+		return planSharedIngress(rows, req)
+	}
+	out := SharedIngressPreview{Candidates: []SharedIngressCandidate{}, Routes: []SharedIngressRoute{}, Blockers: []string{}, Groups: []SharedIngressPreview{}}
+	if len(req.Groups) == 0 || len(req.Groups) > sharedIngressMaxGroups {
+		return out, fmt.Errorf("shared ingress requires 1–%d groups", sharedIngressMaxGroups)
+	}
+	if req.Port != nil || len(req.InboundIDs) != 0 || req.PublicDomain != "" || req.IPv6 {
+		return out, fmt.Errorf("do not mix single-group and multi-group settings")
+	}
+	ports, ids := map[int]bool{}, map[int]int{}
+	var config strings.Builder
+	config.WriteString(sharedIngressHAProxyHeader)
+	for _, group := range req.Groups {
+		if group.Groups != nil || group.Port == nil {
+			return out, fmt.Errorf("each group requires an explicit port and cannot contain nested groups")
+		}
+		plan, err := planSharedIngress(rows, group)
+		if err != nil {
+			return out, err
+		}
+		if ports[plan.Port] {
+			out.Blockers = append(out.Blockers, fmt.Sprintf("duplicate public TCP port %d", plan.Port))
+		}
+		ports[plan.Port] = true
+		if len(plan.Routes) == 0 {
+			plan.Blockers = append(plan.Blockers, "select at least one compatible inbound")
+		}
+		for _, blocker := range plan.Blockers {
+			out.Blockers = append(out.Blockers, fmt.Sprintf("TCP %d: %s", plan.Port, blocker))
+		}
+		routes := make([]telemtIngressProxyRoute, 0, len(plan.Routes))
+		for _, route := range plan.Routes {
+			if prev, exists := ids[route.ID]; exists {
+				out.Blockers = append(out.Blockers, fmt.Sprintf("inbound %d belongs to both TCP %d and TCP %d", route.ID, prev, plan.Port))
+			}
+			ids[route.ID] = plan.Port
+			routes = append(routes, telemtIngressProxyRoute{id: route.ID, host: route.SNI, address: route.Backend})
+		}
+		out.Routes = append(out.Routes, plan.Routes...)
+		config.WriteString(renderSharedIngressSection(routes, plan.Port, group.IPv6))
+		plan.Config = ""
+		out.Groups = append(out.Groups, plan)
+	}
+	for _, route := range out.Routes {
+		_, portText, err := net.SplitHostPort(route.Backend)
+		if err != nil {
+			return out, err
+		}
+		port, err := strconv.Atoi(portText)
+		if err != nil {
+			return out, err
+		}
+		if ports[port] {
+			out.Blockers = append(out.Blockers, fmt.Sprintf("inbound %d backend port %d overlaps a public port", route.ID, port))
+		}
+	}
+	if len(out.Blockers) == 0 {
+		out.Config = config.String()
+	}
+	return out, nil
 }

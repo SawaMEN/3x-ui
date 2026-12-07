@@ -17,13 +17,13 @@ const (
 )
 
 type SharedIngressValidation struct {
-	Preview SharedIngressPreview `json:"preview"`
-	Valid bool `json:"valid"`
-	Systemd bool `json:"systemd"`
-	UnitName string `json:"unitName"`
-	Unit string `json:"unit,omitempty"`
-	Diagnostic string `json:"diagnostic,omitempty"`
-	ActivationReady bool `json:"activationReady"`
+	Preview         SharedIngressPreview `json:"preview"`
+	Valid           bool                 `json:"valid"`
+	Systemd         bool                 `json:"systemd"`
+	UnitName        string               `json:"unitName"`
+	Unit            string               `json:"unit,omitempty"`
+	Diagnostic      string               `json:"diagnostic,omitempty"`
+	ActivationReady bool                 `json:"activationReady"`
 }
 
 // Only validate the current database-derived config; never execute arbitrary

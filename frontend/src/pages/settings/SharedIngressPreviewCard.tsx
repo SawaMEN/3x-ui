@@ -3,16 +3,16 @@ import { Alert, Button, Card, Input, InputNumber, Select, Space, Switch, Typogra
 import { useTranslation } from 'react-i18next';
 import { HttpUtil } from '@/utils';
 
+type Candidate = {
+  id: number;
+  name: string;
+  protocol: string;
+  port: number;
+  reason?: string;
+};
 type Preview = {
   port: number;
-  candidates: {
-    id: number;
-    name: string;
-    protocol: string;
-    port: number;
-    sni?: string;
-    reason?: string;
-  }[];
+  candidates: Candidate[];
   routes: {
     id: number;
     protocol: string;
@@ -24,56 +24,85 @@ type Preview = {
   blockers: string[];
   haproxyInstalled: boolean;
   config?: string;
+  groups?: Preview[];
+};
+type Validation = {
+  preview: Preview;
+  valid: boolean;
+  systemd: boolean;
+  unitName: string;
+  unit?: string;
+  diagnostic?: string;
+};
+type Group = {
+  key: number;
+  port: number | null;
+  publicDomain: string;
+  inboundIds: number[];
+  ipv6: boolean;
 };
 
-type Validation = { preview: Preview; valid: boolean; systemd: boolean; unitName: string; unit?: string; diagnostic?: string; activationReady: boolean };
-
 const api = '/panel/api/setting/anti-dpi/shared-ingress';
+const validPort = (port: number | null) =>
+  port !== null && Number.isInteger(port) && port >= 1 && port <= 65535;
 
 export default function SharedIngressPreviewCard() {
   const { i18n } = useTranslation();
   const ru = (i18n.resolvedLanguage || i18n.language || '').startsWith('ru');
   const l = (en: string, russian: string) => (ru ? russian : en);
+  const [groups, setGroups] = useState<Group[]>([
+    { key: 1, port: 443, publicDomain: '', inboundIds: [], ipv6: false },
+  ]);
+  const [nextKey, setNextKey] = useState(2);
   const [preview, setPreview] = useState<Preview>();
-  const [domain, setDomain] = useState('');
-  const [port, setPort] = useState<number | null>(443);
-  const portValid = port !== null && Number.isInteger(port) && port >= 1 && port <= 65535;
-  const [ids, setIds] = useState<number[]>([]);
+  const [validation, setValidation] = useState<Validation>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [checked, setChecked] = useState(false);
-  const [ipv6, setIpv6] = useState(false);
-  const [validation, setValidation] = useState<Validation>();
+  const valid = groups.every((group) => validPort(group.port));
 
-  async function load(check: boolean) {
-    if (busy || !portValid) return;
-    setBusy(true);
-    setError('');
-    setChecked(false);
+  function change(key: number, patch: Partial<Group>) {
+    setGroups((old) => old.map((group) => (group.key === key ? { ...group, ...patch } : group)));
     setValidation(undefined);
-    try {
-      const result = await HttpUtil.post<Preview>(api + '/preview', { publicDomain: domain, inboundIds: check ? ids : [], ipv6, port }, { silent: true });
-      if (!result?.success || !result.obj) throw new Error(result?.msg || 'Preview unavailable');
-      setPreview(result.obj);
-      if (!check) setIds((old) => old.filter((id) => result.obj?.candidates.some((row) => row.id === id && !row.reason)));
-      setChecked(check);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
+    if ('port' in patch || 'publicDomain' in patch || 'ipv6' in patch) setPreview(undefined);
   }
 
-  async function validate() {
-    if (busy || !portValid) return;
+  function add() {
+    const used = new Set(groups.map((group) => group.port));
+    let port = 8443;
+    while (used.has(port)) port++;
+    setGroups((old) => [
+      ...old,
+      { key: nextKey, port, publicDomain: '', inboundIds: [], ipv6: false },
+    ]);
+    setNextKey((old) => old + 1);
+    setPreview(undefined);
+    setValidation(undefined);
+  }
+
+  async function load(check: boolean) {
+    if (busy || !valid) return;
     setBusy(true);
     setError('');
     setValidation(undefined);
+    const body = {
+      groups: groups.map((group) => ({
+        port: group.port,
+        publicDomain: group.publicDomain,
+        inboundIds: group.inboundIds,
+        ipv6: group.ipv6,
+      })),
+    };
     try {
-      const result = await HttpUtil.post<Validation>(api + '/validate', { publicDomain: domain, inboundIds: ids, ipv6, port }, { silent: true });
-      if (!result?.success || !result.obj) throw new Error(result?.msg || 'Validation failed');
-      setPreview(result.obj.preview);
-      setValidation(result.obj);
+      if (check) {
+        const result = await HttpUtil.post<Validation>(api + '/validate', body, { silent: true });
+        if (!result?.success || !result.obj) throw new Error(result?.msg || 'Validation failed');
+        setValidation(result.obj);
+        setPreview(result.obj.preview);
+      } else {
+        const result = await HttpUtil.post<Preview>(api + '/preview', body, { silent: true });
+        if (!result?.success || !result.obj) throw new Error(result?.msg || 'Preview unavailable');
+        setPreview(result.obj);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -82,79 +111,115 @@ export default function SharedIngressPreviewCard() {
   }
 
   return (
-    <Card size="small" title={l('Shared TCP port', 'Общий TCP-порт')}>
+    <Card size="small" title={l('Shared TCP ports', 'Общие TCP-порты')}>
       <Space orientation="vertical" style={{ width: '100%' }}>
         <Typography.Text type="secondary">
           {l(
-            'Independent HAProxy planning without MTProto. Preview only: no services, ports or subscriptions are changed.',
-            'Независимый HAProxy без MTProto. Только предварительный план: службы, порты и подписки не изменяются.',
+            'One HAProxy, multiple independent port groups. Preview only.',
+            'Один HAProxy, несколько независимых групп портов. Только предварительный план.',
           )}
         </Typography.Text>
-        <Space>
-          <Typography.Text>{l("Public TCP port", "Внешний TCP-порт")}</Typography.Text>
-          <InputNumber min={1} max={65535} precision={0} value={port} disabled={busy} aria-label={l("Public TCP port", "Внешний TCP-порт")} onChange={(value) => { setPort(value); setPreview(undefined); setChecked(false); setValidation(undefined); }} />
-        </Space>
-        <Button loading={busy} disabled={!portValid} onClick={() => void load(false)}>
-          {l('Find compatible connections', 'Найти совместимые подключения')}
-        </Button>
-        {error && <Alert type="error" title={error} />}
-        {preview && (
-          <>
-            <Input
-              aria-label={l('Public hostname', 'Публичный домен')}
-              placeholder={l('Public hostname for REALITY / ShadowTLS', 'Публичный домен для REALITY / ShadowTLS')}
-              value={domain}
-              disabled={busy}
-              onChange={(e) => { setDomain(e.target.value); setChecked(false); }}
-            />
-            <Select
-              mode="multiple"
-              allowClear
-              disabled={busy}
-              aria-label={l('Connections', 'Подключения')}
-              value={ids}
-              onChange={(value: number[]) => { setIds(value); setChecked(false); }}
-              options={preview.candidates.map((row) => ({
-                value: row.id,
-                label: row.name + ' · ' + row.protocol + ' · ' + row.port + (row.reason ? ' — ' + row.reason : ''),
-                disabled: Boolean(row.reason),
-              }))}
-              placeholder={l('Select local TLS connections', 'Выберите локальные TLS-подключения')}
-              style={{ width: '100%' }}
-            />
-            <Space>
-              <Typography.Text>{l('IPv4 + IPv6', 'IPv4 + IPv6')}</Typography.Text>
-              <Switch checked={ipv6} disabled={busy} onChange={(value) => { setIpv6(value); setChecked(false); setValidation(undefined); }} />
+        {groups.map((group, index) => (
+          <Card
+            key={group.key}
+            size="small"
+            title={l('Group', 'Группа') + ' ' + (index + 1)}
+            extra={
+              <Button
+                danger
+                disabled={busy || groups.length === 1}
+                onClick={() => {
+                  setGroups((old) => old.filter((item) => item.key !== group.key));
+                  setPreview(undefined);
+                  setValidation(undefined);
+                }}
+              >
+                {l('Remove', 'Удалить')}
+              </Button>
+            }
+          >
+            <Space orientation="vertical" style={{ width: '100%' }}>
+              <Space>
+                <Typography.Text>{l('Public TCP port', 'Внешний TCP-порт')}</Typography.Text>
+                <InputNumber
+                  min={1}
+                  max={65535}
+                  precision={0}
+                  value={group.port}
+                  disabled={busy}
+                  onChange={(port) => change(group.key, { port })}
+                />
+                <Typography.Text>IPv6</Typography.Text>
+                <Switch
+                  checked={group.ipv6}
+                  disabled={busy}
+                  onChange={(ipv6) => change(group.key, { ipv6 })}
+                />
+              </Space>
+              <Input
+                placeholder={l('Public hostname for REALITY / ShadowTLS', 'Домен для REALITY / ShadowTLS')}
+                value={group.publicDomain}
+                disabled={busy}
+                onChange={(e) => change(group.key, { publicDomain: e.target.value })}
+              />
+              <Select
+                mode="multiple"
+                allowClear
+                disabled={busy || !preview?.groups?.[index]}
+                value={group.inboundIds}
+                onChange={(inboundIds: number[]) => change(group.key, { inboundIds })}
+                options={(preview?.groups?.[index]?.candidates ?? []).map((row) => ({
+                  value: row.id,
+                  label: row.name + ' · ' + row.protocol + ' · ' + row.port,
+                  disabled:
+                    Boolean(row.reason) ||
+                    groups.some((other) => other.key !== group.key && other.inboundIds.includes(row.id)),
+                }))}
+                placeholder={l('Load and select local TLS inbounds', 'Загрузите и выберите подключения')}
+                style={{ width: '100%' }}
+              />
             </Space>
-            <Button type="primary" loading={busy} disabled={!ids.length || !portValid} onClick={() => void load(true)}>
-              {l('Check configuration', 'Проверить конфигурацию')}
-            </Button>
-            {checked && (
-              <>
-                {preview.blockers.map((blocker, i) => <Alert key={i} type="warning" title={blocker} />)}
-                {preview.routes.map((route) => (
-                  <Typography.Text key={route.id}>
-                    {route.protocol}: {route.publicAddress}:{route.publicPort} · SNI {route.sni} → {route.backend}
-                  </Typography.Text>
-                ))}
-                {preview.config && (
-                  <>
-                    <Input.TextArea readOnly autoSize={{ minRows: 4, maxRows: 14 }} value={preview.config} />
-                    <Button disabled={!preview.haproxyInstalled} loading={busy} onClick={() => void validate()}>
-                      {l('Validate with HAProxy', 'Проверить бинарником HAProxy')}
-                    </Button>
-                  </>
-                )}
-                {validation && (
-                  <>
-                    <Alert type={validation.valid ? 'success' : 'error'} title={validation.valid ? l('HAProxy syntax valid', 'Синтаксис HAProxy корректен') : l('Validation failed', 'Проверка не пройдена')} description={validation.diagnostic} />
-                    <Typography.Text type="secondary">{l('Service', 'Служба')}: {validation.unitName} · systemd: {validation.systemd ? l('available', 'доступен') : l('unavailable', 'недоступен')}</Typography.Text>
-                    {validation.unit && <Input.TextArea readOnly autoSize={{ minRows: 4, maxRows: 12 }} value={validation.unit} />}
-                    <Alert type="info" title={l('Activation is not available yet. No service has been started.', 'Активация пока недоступна. Служба не запущена.')} />
-                  </>
-                )}
-              </>
+          </Card>
+        ))}
+        <Space wrap>
+          <Button disabled={busy || groups.length >= 16} onClick={add}>
+            {l('Add port group', 'Добавить группу портов')}
+          </Button>
+          <Button loading={busy} disabled={!valid} onClick={() => void load(false)}>
+            {l('Refresh plan', 'Обновить план')}
+          </Button>
+          <Button
+            type="primary"
+            loading={busy}
+            disabled={!valid || groups.some((group) => !group.inboundIds.length)}
+            onClick={() => void load(true)}
+          >
+            {l('Validate all groups', 'Проверить все группы')}
+          </Button>
+        </Space>
+        {error && <Alert type="error" title={error} />}
+        {preview?.blockers.map((blocker, index) => (
+          <Alert key={index} type="warning" title={blocker} />
+        ))}
+        {validation && (
+          <>
+            <Alert
+              type={validation.valid ? 'success' : 'error'}
+              title={validation.valid ? l('HAProxy syntax valid', 'Синтаксис HAProxy корректен') : l('Validation failed', 'Проверка не пройдена')}
+              description={validation.diagnostic}
+            />
+            {validation.preview.routes.map((route) => (
+              <Typography.Text key={route.publicPort + ':' + route.id}>
+                {route.protocol}: {route.publicAddress}:{route.publicPort} · SNI {route.sni} → {route.backend}
+              </Typography.Text>
+            ))}
+            {validation.preview.config && (
+              <Input.TextArea readOnly autoSize={{ minRows: 4, maxRows: 14 }} value={validation.preview.config} />
             )}
+            {validation.unit && (
+              <Input.TextArea readOnly autoSize={{ minRows: 4, maxRows: 12 }} value={validation.unit} />
+            )}
+            <Alert type="info" title={l('Activation is not available yet.', 'Активация пока недоступна.')} />
           </>
         )}
       </Space>

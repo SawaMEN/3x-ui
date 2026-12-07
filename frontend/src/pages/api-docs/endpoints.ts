@@ -3863,6 +3863,25 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
+        path: '/panel/api/setting/anti-dpi/shared-ingress',
+        summary: 'List compatible local TLS listeners for independent shared ingress.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/setting/anti-dpi/shared-ingress/preview',
+        summary: 'Preview one or more shared TCP port groups without changing services.',
+        params: [
+          { name: 'port', in: 'body (json)', type: 'integer', desc: 'Single-group public TCP port.' },
+          { name: 'groups', in: 'body (json)', type: 'array', desc: 'Port groups with port, publicDomain, inboundIds and ipv6.' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/setting/anti-dpi/shared-ingress/validate',
+        summary: 'Validate the generated shared ingress configuration with HAProxy.',
+      },
+      {
+        method: 'GET',
         path: '/panel/api/setting/zapret2/status',
         summary: 'Return official zapret2 installation state, version and upgrade availability.',
       },
