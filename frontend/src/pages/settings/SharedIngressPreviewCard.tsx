@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Input, Select, Space, Typography } from 'antd';
+import { Alert, Button, Card, Input, Select, Space, Switch, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { HttpUtil } from '@/utils';
 
@@ -25,6 +25,8 @@ type Preview = {
   config?: string;
 };
 
+type Validation = { preview: Preview; valid: boolean; systemd: boolean; unitName: string; unit?: string; diagnostic?: string; activationReady: boolean };
+
 const api = '/panel/api/setting/anti-dpi/shared-ingress';
 
 export default function SharedIngressPreviewCard() {
@@ -37,20 +39,40 @@ export default function SharedIngressPreviewCard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [checked, setChecked] = useState(false);
+  const [ipv6, setIpv6] = useState(false);
+  const [validation, setValidation] = useState<Validation>();
 
   async function load(check: boolean) {
     if (busy) return;
     setBusy(true);
     setError('');
     setChecked(false);
+    setValidation(undefined);
     try {
       const result = check
-        ? await HttpUtil.post<Preview>(api + '/preview', { publicDomain: domain, inboundIds: ids }, { silent: true })
+        ? await HttpUtil.post<Preview>(api + '/preview', { publicDomain: domain, inboundIds: ids, ipv6 }, { silent: true })
         : await HttpUtil.get<Preview>(api, undefined, { silent: true });
       if (!result?.success || !result.obj) throw new Error(result?.msg || 'Preview unavailable');
       setPreview(result.obj);
       if (!check) setIds((old) => old.filter((id) => result.obj?.candidates.some((row) => row.id === id && !row.reason)));
       setChecked(check);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function validate() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setValidation(undefined);
+    try {
+      const result = await HttpUtil.post<Validation>(api + '/validate', { publicDomain: domain, inboundIds: ids, ipv6 }, { silent: true });
+      if (!result?.success || !result.obj) throw new Error(result?.msg || 'Validation failed');
+      setPreview(result.obj.preview);
+      setValidation(result.obj);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -95,6 +117,10 @@ export default function SharedIngressPreviewCard() {
               placeholder={l('Select local TLS connections', 'Выберите локальные TLS-подключения')}
               style={{ width: '100%' }}
             />
+            <Space>
+              <Typography.Text>{l('IPv4 + IPv6', 'IPv4 + IPv6')}</Typography.Text>
+              <Switch checked={ipv6} disabled={busy} onChange={(value) => { setIpv6(value); setChecked(false); setValidation(undefined); }} />
+            </Space>
             <Button type="primary" loading={busy} disabled={!ids.length} onClick={() => void load(true)}>
               {l('Check configuration', 'Проверить конфигурацию')}
             </Button>
@@ -107,7 +133,20 @@ export default function SharedIngressPreviewCard() {
                   </Typography.Text>
                 ))}
                 {preview.config && (
-                  <Input.TextArea readOnly autoSize={{ minRows: 4, maxRows: 14 }} value={preview.config} />
+                  <>
+                    <Input.TextArea readOnly autoSize={{ minRows: 4, maxRows: 14 }} value={preview.config} />
+                    <Button disabled={!preview.haproxyInstalled} loading={busy} onClick={() => void validate()}>
+                      {l('Validate with HAProxy', 'Проверить бинарником HAProxy')}
+                    </Button>
+                  </>
+                )}
+                {validation && (
+                  <>
+                    <Alert type={validation.valid ? 'success' : 'error'} title={validation.valid ? l('HAProxy syntax valid', 'Синтаксис HAProxy корректен') : l('Validation failed', 'Проверка не пройдена')} description={validation.diagnostic} />
+                    <Typography.Text type="secondary">{l('Service', 'Служба')}: {validation.unitName} · systemd: {validation.systemd ? l('available', 'доступен') : l('unavailable', 'недоступен')}</Typography.Text>
+                    {validation.unit && <Input.TextArea readOnly autoSize={{ minRows: 4, maxRows: 12 }} value={validation.unit} />}
+                    <Alert type="info" title={l('Activation is not available yet. No service has been started.', 'Активация пока недоступна. Служба не запущена.')} />
+                  </>
                 )}
               </>
             )}

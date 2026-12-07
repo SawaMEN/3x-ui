@@ -14,6 +14,7 @@ import (
 type SharedIngressRequest struct {
 	PublicDomain string `json:"publicDomain"`
 	InboundIDs   []int  `json:"inboundIds"`
+	IPv6         bool   `json:"ipv6"`
 }
 
 type SharedIngressCandidate struct {
@@ -155,16 +156,22 @@ func planSharedIngress(rows []model.Inbound, req SharedIngressRequest) (SharedIn
 		out.Routes = append(out.Routes, SharedIngressRoute{ID: route.id, Protocol: string(route.protocol), SNI: route.host, Backend: route.address, PublicAddress: route.publicAddress, Security: route.security})
 	}
 	if len(routes) > 0 && len(out.Blockers) == 0 {
-		out.Config = string(renderSharedIngressHAProxy(routes))
+		out.Config = string(renderSharedIngressHAProxy(routes, req.IPv6))
 	}
 	return out, nil
 }
 
 // TCP passthrough: the VPN backend handles TLS, and unmatched/non-TLS traffic
 // is rejected. No Telegram service, HTTP frontend or certificate is needed.
-func renderSharedIngressHAProxy(routes []telemtIngressProxyRoute) []byte {
+func renderSharedIngressHAProxy(routes []telemtIngressProxyRoute, ipv6 bool) []byte {
 	var cfg strings.Builder
-	cfg.WriteString("global\n    maxconn 4096\n\ndefaults\n    mode tcp\n    timeout connect 5s\n    timeout client 1h\n    timeout server 1h\n\nfrontend shared_vpn\n    bind 0.0.0.0:443\n    tcp-request inspect-delay 5s\n")
+	cfg.WriteString("global\n    maxconn 4096\n\ndefaults\n    mode tcp\n    timeout connect 5s\n    timeout client 1h\n    timeout server 1h\n\nfrontend shared_vpn\n")
+	if ipv6 {
+		cfg.WriteString("    bind [::]:443 v4v6\n")
+	} else {
+		cfg.WriteString("    bind 0.0.0.0:443\n")
+	}
+	cfg.WriteString("    tcp-request inspect-delay 5s\n")
 	for _, route := range routes {
 		fmt.Fprintf(&cfg, "    acl known_sni req.ssl_sni -i %s\n", route.host)
 	}
