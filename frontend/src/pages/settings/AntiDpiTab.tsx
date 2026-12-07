@@ -325,7 +325,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
           <Card size="small" title={l('Block domestic resources', 'Блокировка российских ресурсов')}>
             <Space orientation="vertical" style={{ width: '100%' }}>
               <div className="anti-dpi-row">
-                <Typography.Text>{l('Saved Xray policy', 'Сохранённая политика Xray')}</Typography.Text>
+                <Typography.Text>{l('Saved filtering policy', 'Сохранённая политика блокировки')}</Typography.Text>
                 <Switch
                   aria-label={l('Block Russian resources', 'Блокировать российские ресурсы')}
                   checked={Boolean(status.domesticBlock)}
@@ -335,15 +335,15 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
               </div>
               <Typography.Text type="secondary">
                 {l(
-                  'Russian domains (.ru, .su, .рф), GeoSite category-ru and GeoIP RU. Applies to eligible local Xray client inbounds only.',
-                  'Домены .ru, .su, .рф, GeoSite category-ru и GeoIP RU. Только подходящие локальные клиентские подключения Xray.',
+                  'Russian domains (.ru, .su, .рф), GeoSite category-ru and GeoIP RU. Applies to eligible local Xray and sing-box client inbounds only.',
+                  'Домены .ru, .su, .рф, GeoSite category-ru и GeoIP RU. Только подходящие локальные клиентские подключения Xray и sing-box.',
                 )}
               </Typography.Text>
               <Alert
                 type="info"
                 title={l(
-                  'Restart Xray to apply changes. The switch shows saved settings, not live status. Other cores are not covered yet.',
-                  'Для применения перезапустите Xray. Переключатель показывает сохранённые настройки, а не активное состояние. Другие ядра пока не поддерживаются.',
+                  'Restart the active core to apply changes. The switch shows saved settings, not live status. Independent external cores are not covered yet.',
+                  'Для применения перезапустите активное ядро. Переключатель показывает сохранённые настройки, а не активное состояние. Независимые внешние ядра пока не поддерживаются.',
                 )}
               />
             </Space>

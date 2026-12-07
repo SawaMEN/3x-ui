@@ -770,6 +770,9 @@ func (s *SingBoxService) generateNativeConfig(snapshot *nativeConfigSnapshot, ed
 				unmeteredTags = append(unmeteredTags, inbound.Tag)
 			}
 		}
+		if err := applyNativeDomesticBlock(cfg, snapshot, inbounds); err != nil {
+			return nil, err
+		}
 		if err := hiddify.FinalizeServerConfig(cfg, unmeteredTags...); err != nil {
 			return nil, err
 		}

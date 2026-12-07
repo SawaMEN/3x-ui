@@ -13,6 +13,10 @@ import (
 
 const antiDPIDomesticKey = "antiDPIDomesticBlockV1"
 
+func init() {
+	defaultValueMap[antiDPIDomesticKey] = "false"
+}
+
 // AntiDPIDomesticBlock returns the saved policy, not a live-core status.
 func AntiDPIDomesticBlock() (bool, error) {
 	raw, err := firewallSetting(antiDPIDomesticKey, "false")
@@ -36,7 +40,7 @@ func validateDomesticGeoData() error {
 }
 
 // SaveAntiDPIDomesticBlock validates the local assets before enabling.
-// Applying the saved policy requires restarting the selected Xray core.
+// Applying the saved policy requires restarting the selected native core.
 func SaveAntiDPIDomesticBlock(enabled bool) error {
 	if enabled {
 		if err := validateDomesticGeoData(); err != nil {
@@ -53,12 +57,7 @@ func applyXrayDomesticBlock(cfg *xray.Config, inbounds []*model.Inbound) error {
 	}
 	// Limit the policy to local, enabled panel inbounds that actually exist in
 	// the generated config. Infrastructure and independent sidecars are excluded.
-	allowed := make(map[string]bool)
-	for _, in := range inbounds {
-		if in != nil && in.Enable && in.NodeID == nil && in.Tag != "" && !excludedInfrastructure(in.Tag) {
-			allowed[in.Tag] = true
-		}
-	}
+	allowed := domesticInboundTags(inbounds)
 	tags := []string{}
 	for _, in := range cfg.InboundConfigs {
 		if allowed[in.Tag] {
@@ -89,4 +88,15 @@ func applyXrayDomesticBlock(cfg *xray.Config, inbounds []*model.Inbound) error {
 	cfg.RouterConfig = json_util.RawMessage(routing)
 	cfg.OutboundConfigs = json_util.RawMessage(outbounds)
 	return nil
+}
+
+// domesticInboundTags scopes filtering to client listeners owned by this panel.
+func domesticInboundTags(inbounds []*model.Inbound) map[string]bool {
+	allowed := make(map[string]bool)
+	for _, in := range inbounds {
+		if in != nil && in.Enable && in.NodeID == nil && in.Tag != "" && !excludedInfrastructure(in.Tag) {
+			allowed[in.Tag] = true
+		}
+	}
+	return allowed
 }
