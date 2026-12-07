@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Input, Select, Space, Switch, Typography } from 'antd';
+import { Alert, Button, Card, Input, InputNumber, Select, Space, Switch, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { HttpUtil } from '@/utils';
 
@@ -19,6 +19,7 @@ type Preview = {
     sni: string;
     backend: string;
     publicAddress: string;
+    publicPort: number;
   }[];
   blockers: string[];
   haproxyInstalled: boolean;
@@ -35,6 +36,8 @@ export default function SharedIngressPreviewCard() {
   const l = (en: string, russian: string) => (ru ? russian : en);
   const [preview, setPreview] = useState<Preview>();
   const [domain, setDomain] = useState('');
+  const [port, setPort] = useState<number | null>(443);
+  const portValid = port !== null && Number.isInteger(port) && port >= 1 && port <= 65535;
   const [ids, setIds] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -43,15 +46,13 @@ export default function SharedIngressPreviewCard() {
   const [validation, setValidation] = useState<Validation>();
 
   async function load(check: boolean) {
-    if (busy) return;
+    if (busy || !portValid) return;
     setBusy(true);
     setError('');
     setChecked(false);
     setValidation(undefined);
     try {
-      const result = check
-        ? await HttpUtil.post<Preview>(api + '/preview', { publicDomain: domain, inboundIds: ids, ipv6 }, { silent: true })
-        : await HttpUtil.get<Preview>(api, undefined, { silent: true });
+      const result = await HttpUtil.post<Preview>(api + '/preview', { publicDomain: domain, inboundIds: check ? ids : [], ipv6, port }, { silent: true });
       if (!result?.success || !result.obj) throw new Error(result?.msg || 'Preview unavailable');
       setPreview(result.obj);
       if (!check) setIds((old) => old.filter((id) => result.obj?.candidates.some((row) => row.id === id && !row.reason)));
@@ -64,12 +65,12 @@ export default function SharedIngressPreviewCard() {
   }
 
   async function validate() {
-    if (busy) return;
+    if (busy || !portValid) return;
     setBusy(true);
     setError('');
     setValidation(undefined);
     try {
-      const result = await HttpUtil.post<Validation>(api + '/validate', { publicDomain: domain, inboundIds: ids, ipv6 }, { silent: true });
+      const result = await HttpUtil.post<Validation>(api + '/validate', { publicDomain: domain, inboundIds: ids, ipv6, port }, { silent: true });
       if (!result?.success || !result.obj) throw new Error(result?.msg || 'Validation failed');
       setPreview(result.obj.preview);
       setValidation(result.obj);
@@ -81,7 +82,7 @@ export default function SharedIngressPreviewCard() {
   }
 
   return (
-    <Card size="small" title={l('Shared TCP port 443', 'Общий TCP-порт 443')}>
+    <Card size="small" title={l('Shared TCP port', 'Общий TCP-порт')}>
       <Space orientation="vertical" style={{ width: '100%' }}>
         <Typography.Text type="secondary">
           {l(
@@ -89,7 +90,11 @@ export default function SharedIngressPreviewCard() {
             'Независимый HAProxy без MTProto. Только предварительный план: службы, порты и подписки не изменяются.',
           )}
         </Typography.Text>
-        <Button loading={busy} onClick={() => void load(false)}>
+        <Space>
+          <Typography.Text>{l("Public TCP port", "Внешний TCP-порт")}</Typography.Text>
+          <InputNumber min={1} max={65535} precision={0} value={port} disabled={busy} aria-label={l("Public TCP port", "Внешний TCP-порт")} onChange={(value) => { setPort(value); setPreview(undefined); setChecked(false); setValidation(undefined); }} />
+        </Space>
+        <Button loading={busy} disabled={!portValid} onClick={() => void load(false)}>
           {l('Find compatible connections', 'Найти совместимые подключения')}
         </Button>
         {error && <Alert type="error" title={error} />}
@@ -121,7 +126,7 @@ export default function SharedIngressPreviewCard() {
               <Typography.Text>{l('IPv4 + IPv6', 'IPv4 + IPv6')}</Typography.Text>
               <Switch checked={ipv6} disabled={busy} onChange={(value) => { setIpv6(value); setChecked(false); setValidation(undefined); }} />
             </Space>
-            <Button type="primary" loading={busy} disabled={!ids.length} onClick={() => void load(true)}>
+            <Button type="primary" loading={busy} disabled={!ids.length || !portValid} onClick={() => void load(true)}>
               {l('Check configuration', 'Проверить конфигурацию')}
             </Button>
             {checked && (
@@ -129,7 +134,7 @@ export default function SharedIngressPreviewCard() {
                 {preview.blockers.map((blocker, i) => <Alert key={i} type="warning" title={blocker} />)}
                 {preview.routes.map((route) => (
                   <Typography.Text key={route.id}>
-                    {route.protocol}: {route.publicAddress}:443 · SNI {route.sni} → {route.backend}
+                    {route.protocol}: {route.publicAddress}:{route.publicPort} · SNI {route.sni} → {route.backend}
                   </Typography.Text>
                 ))}
                 {preview.config && (

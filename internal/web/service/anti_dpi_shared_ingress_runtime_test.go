@@ -34,8 +34,8 @@ func TestAntiDPISharedIngressBinaryValidation(t *testing.T) {
 		t.Skip("HAProxy not installed")
 	}
 	for _, ipv6 := range []bool{false, true} {
-		config := renderSharedIngressHAProxy([]telemtIngressProxyRoute{{id: 1, host: "vpn.example.com", address: "127.0.0.1:8443"}, {id: 2, host: "web.example.com", address: "[::1]:8444"}}, ipv6)
-		if ipv6 != strings.Contains(string(config), "bind [::]:443 v4v6") {
+		config := renderSharedIngressHAProxy([]telemtIngressProxyRoute{{id: 1, host: "vpn.example.com", address: "127.0.0.1:8443"}, {id: 2, host: "web.example.com", address: "[::1]:8444"}}, 8443, ipv6)
+		if ipv6 != strings.Contains(string(config), "bind [::]:8443 v4v6") {
 			t.Fatal("wrong IP family bind")
 		}
 		if diagnostic, err := checkSharedIngressBinary(context.Background(), binary, string(config)); err != nil {

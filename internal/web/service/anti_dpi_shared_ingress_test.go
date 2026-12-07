@@ -78,3 +78,45 @@ func TestAntiDPISharedIngressRealityAddress(t *testing.T) {
 		t.Fatal("URL accepted as a hostname")
 	}
 }
+
+func TestAntiDPISharedIngressCustomPort(t *testing.T) {
+	port := 2053
+	req := SharedIngressRequest{Port: &port, InboundIDs: []int{1}}
+	row := sharedIngressFixture(1, 443, "vpn.example.com")
+	out, err := planSharedIngress([]model.Inbound{row}, req)
+	if err != nil || len(out.Blockers) != 0 || len(out.Routes) != 1 || out.Port != port || out.Routes[0].PublicPort != port || !strings.Contains(out.Config, "bind 0.0.0.0:2053") || !strings.Contains(out.Config, "server local 127.0.0.1:443") {
+		t.Fatalf("custom port plan: %+v (%v)", out, err)
+	}
+	req.IPv6 = true
+	out, err = planSharedIngress([]model.Inbound{row}, req)
+	if err != nil || !strings.Contains(out.Config, "bind [::]:2053 v4v6") {
+		t.Fatalf("custom dual-stack plan: %+v (%v)", out, err)
+	}
+	row.Port = port
+	out, err = planSharedIngress([]model.Inbound{row}, req)
+	if err != nil || len(out.Blockers) == 0 || out.Config != "" {
+		t.Fatalf("self-referencing backend accepted: %+v (%v)", out, err)
+	}
+	for _, invalid := range []int{0, -1, 65536} {
+		req.Port = &invalid
+		if _, err := planSharedIngress(nil, req); err == nil {
+			t.Fatalf("invalid public port %d accepted", invalid)
+		}
+	}
+}
+
+func TestAntiDPISharedIngressCustomVetroffOrigin(t *testing.T) {
+	row := sharedIngressFixture(1, 8443, "vpn.example.com")
+	row.Protocol = model.VetroffProxy
+	row.Settings = `{"hostname":"vpn.example.com","vetroff":{"transport":"h2-connect","publicServer":"https://vpn.example.com:2053"}}`
+	if _, _, _, _, err := sharedIngressProxyEndpoint(&row, "", 2053); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, err := telemtIngressProxyEndpoint(&row, ""); err == nil {
+		t.Fatal("legacy 443 ingress accepted mismatched public origin")
+	}
+	row.Settings = `{"hostname":"vpn.example.com","vetroff":{"transport":"h2-connect","publicServer":"https://vpn.example.com"}}`
+	if _, _, _, _, err := sharedIngressProxyEndpoint(&row, "", 2053); err == nil {
+		t.Fatal("custom port accepted implicit HTTPS 443 origin")
+	}
+}

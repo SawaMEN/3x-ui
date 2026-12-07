@@ -13,6 +13,7 @@ import (
 
 type SharedIngressRequest struct {
 	PublicDomain string `json:"publicDomain"`
+	Port         *int   `json:"port,omitempty"`
 	InboundIDs   []int  `json:"inboundIds"`
 	IPv6         bool   `json:"ipv6"`
 }
@@ -32,6 +33,7 @@ type SharedIngressRoute struct {
 	SNI           string `json:"sni"`
 	Backend       string `json:"backend"`
 	PublicAddress string `json:"publicAddress"`
+	PublicPort    int    `json:"publicPort"`
 	Security      string `json:"security"`
 }
 
@@ -69,10 +71,10 @@ func PreviewSharedIngress(req SharedIngressRequest) (SharedIngressPreview, error
 	if err != nil {
 		return out, err
 	}
-	if state.Enabled {
+	if state.Enabled && out.Port == 443 {
 		out.Blockers = append(out.Blockers, "Telemt WEB already owns a shared ingress configuration")
 	}
-	candidate := &model.Inbound{Protocol: model.HTTP, Listen: "", Port: 443, Settings: "{}"}
+	candidate := &model.Inbound{Protocol: model.HTTP, Listen: "", Port: out.Port, Settings: "{}"}
 	conflict, err := checkPortConflictTx(db, candidate, 0)
 	if err != nil {
 		return out, err
@@ -80,18 +82,24 @@ func PreviewSharedIngress(req SharedIngressRequest) (SharedIngressPreview, error
 	if conflict != nil {
 		out.Blockers = append(out.Blockers, conflict.String())
 	}
-	if !telemtWebPortAvailable(443) {
-		owner := telemtWebPortOwner(443)
+	if !telemtWebPortAvailable(out.Port) {
+		owner := telemtWebPortOwner(out.Port)
 		if owner == "" {
 			owner = "unknown"
 		}
-		out.Blockers = append(out.Blockers, "TCP 443 is occupied: "+owner)
+		out.Blockers = append(out.Blockers, fmt.Sprintf("TCP %d is occupied: %s", out.Port, owner))
 	}
 	return out, nil
 }
 
 func planSharedIngress(rows []model.Inbound, req SharedIngressRequest) (SharedIngressPreview, error) {
 	out := SharedIngressPreview{Port: 443, Candidates: []SharedIngressCandidate{}, Routes: []SharedIngressRoute{}, Blockers: []string{}}
+	if req.Port != nil {
+		if *req.Port < 1 || *req.Port > 65535 {
+			return out, fmt.Errorf("shared TCP port must be between 1 and 65535")
+		}
+		out.Port = *req.Port
+	}
 	domain := strings.ToLower(strings.TrimSpace(req.PublicDomain))
 	if domain != "" && (len(domain) > 253 || !telemtWebDomainPattern.MatchString(domain)) {
 		return out, fmt.Errorf("enter a valid public DNS hostname without scheme or port")
@@ -117,7 +125,7 @@ func planSharedIngress(rows []model.Inbound, req SharedIngressRequest) (SharedIn
 		}
 		item := SharedIngressCandidate{ID: in.Id, Name: name, Protocol: string(in.Protocol), Port: in.Port}
 		seen[in.Id] = true
-		host, backend, public, security, endpointErr := telemtIngressProxyEndpoint(in, domain)
+		host, backend, public, security, endpointErr := sharedIngressProxyEndpoint(in, domain, out.Port)
 		switch {
 		case endpointErr != nil:
 			item.Reason = endpointErr.Error()
@@ -153,23 +161,23 @@ func planSharedIngress(rows []model.Inbound, req SharedIngressRequest) (SharedIn
 			out.Blockers = append(out.Blockers, "duplicate backend: "+route.address)
 		}
 		hosts[route.host], backends[route.address] = true, true
-		out.Routes = append(out.Routes, SharedIngressRoute{ID: route.id, Protocol: string(route.protocol), SNI: route.host, Backend: route.address, PublicAddress: route.publicAddress, Security: route.security})
+		out.Routes = append(out.Routes, SharedIngressRoute{ID: route.id, Protocol: string(route.protocol), SNI: route.host, Backend: route.address, PublicAddress: route.publicAddress, PublicPort: out.Port, Security: route.security})
 	}
 	if len(routes) > 0 && len(out.Blockers) == 0 {
-		out.Config = string(renderSharedIngressHAProxy(routes, req.IPv6))
+		out.Config = string(renderSharedIngressHAProxy(routes, out.Port, req.IPv6))
 	}
 	return out, nil
 }
 
 // TCP passthrough: the VPN backend handles TLS, and unmatched/non-TLS traffic
 // is rejected. No Telegram service, HTTP frontend or certificate is needed.
-func renderSharedIngressHAProxy(routes []telemtIngressProxyRoute, ipv6 bool) []byte {
+func renderSharedIngressHAProxy(routes []telemtIngressProxyRoute, port int, ipv6 bool) []byte {
 	var cfg strings.Builder
 	cfg.WriteString("global\n    maxconn 4096\n\ndefaults\n    mode tcp\n    timeout connect 5s\n    timeout client 1h\n    timeout server 1h\n\nfrontend shared_vpn\n")
 	if ipv6 {
-		cfg.WriteString("    bind [::]:443 v4v6\n")
+		fmt.Fprintf(&cfg, "    bind [::]:%d v4v6\n", port)
 	} else {
-		cfg.WriteString("    bind 0.0.0.0:443\n")
+		fmt.Fprintf(&cfg, "    bind 0.0.0.0:%d\n", port)
 	}
 	cfg.WriteString("    tcp-request inspect-delay 5s\n")
 	for _, route := range routes {

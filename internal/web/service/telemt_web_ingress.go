@@ -202,13 +202,17 @@ func telemtIngressLocalIP(listen string) net.IP {
 }
 
 func telemtIngressNaiveEndpoint(inbound *model.Inbound) (host, address string, err error) {
+	return sharedIngressNaiveEndpoint(inbound, 443)
+}
+
+func sharedIngressNaiveEndpoint(inbound *model.Inbound, publicPort int) (host, address string, err error) {
 	if inbound == nil {
 		return "", "", errors.New("missing Naive inbound")
 	}
 	ip := telemtIngressLocalIP(inbound.Listen)
 	if inbound.Protocol != model.NaiveProxy || inbound.NodeID != nil || !inbound.Enable ||
-		ip == nil || !ip.IsLoopback() || inbound.Port <= 0 || inbound.Port >= 65536 || inbound.Port == 443 {
-		return "", "", fmt.Errorf("Naive ingress requires an enabled local Naive inbound on a loopback or wildcard IP and a non-443 port")
+		ip == nil || !ip.IsLoopback() || inbound.Port <= 0 || inbound.Port >= 65536 || inbound.Port == publicPort {
+		return "", "", fmt.Errorf("Naive ingress requires an enabled local Naive inbound on a loopback or wildcard IP and a port other than %d", publicPort)
 	}
 	var settings struct {
 		Network string `json:"network"`
@@ -232,6 +236,10 @@ func telemtIngressNaiveEndpoint(inbound *model.Inbound) (host, address string, e
 // not in the Xray streamSettings object. Only TCP profiles are publishable
 // through the HAProxy TLS passthrough listener.
 func telemtIngressNativeTLS(inbound *model.Inbound) (string, error) {
+	return sharedIngressNativeTLS(inbound, 443)
+}
+
+func sharedIngressNativeTLS(inbound *model.Inbound, publicPort int) (string, error) {
 	var settings struct {
 		Hostname  string          `json:"hostname"`
 		Version   json.RawMessage `json:"version"`
@@ -284,15 +292,21 @@ func telemtIngressNativeTLS(inbound *model.Inbound) (string, error) {
 			return "", errors.New("VetroffProxy shared TCP ingress requires a TCP transport; HTTP/3 uses UDP")
 		}
 		// Explicit public origins override the endpoint during link export.
-		// Do not publish a misleading 443 route if that override disagrees.
+		// Do not publish a misleading route if that override disagrees.
 		if origin := strings.TrimSpace(settings.Vetroff.PublicServer); origin != "" {
 			u, err := url.Parse(origin)
-			if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), host) ||
-				(u.Port() != "" && u.Port() != "443") {
-				return "", errors.New("VetroffProxy public HTTPS origin must match the shared SNI and port 443")
+			if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), host) {
+				return "", fmt.Errorf("VetroffProxy public HTTPS origin must match the shared SNI and port %d", publicPort)
+			}
+			originPort := u.Port()
+			if originPort == "" {
+				originPort = "443"
+			}
+			if originPort != strconv.Itoa(publicPort) {
+				return "", fmt.Errorf("VetroffProxy public HTTPS origin must match the shared SNI and port %d", publicPort)
 			}
 		} else if settings.Vetroff.BondHub || settings.Vetroff.Discover {
-			return "", errors.New("VetroffProxy Bond hub/discovery requires an explicit public HTTPS origin on port 443")
+			return "", fmt.Errorf("VetroffProxy Bond hub/discovery requires an explicit public HTTPS origin on port %d", publicPort)
 		}
 	case model.TrustTunnel:
 	default:
@@ -305,24 +319,28 @@ func telemtIngressNativeTLS(inbound *model.Inbound) (string, error) {
 }
 
 func telemtIngressProxyEndpoint(inbound *model.Inbound, publicDomain string) (host, address, publicAddress, security string, err error) {
+	return sharedIngressProxyEndpoint(inbound, publicDomain, 443)
+}
+
+func sharedIngressProxyEndpoint(inbound *model.Inbound, publicDomain string, publicPort int) (host, address, publicAddress, security string, err error) {
 	if inbound == nil {
 		return "", "", "", "", errors.New("missing shared ingress inbound")
 	}
 	if inbound.Protocol == model.NaiveProxy {
-		host, address, err = telemtIngressNaiveEndpoint(inbound)
+		host, address, err = sharedIngressNaiveEndpoint(inbound, publicPort)
 		return host, address, host, "tls", err
 	}
 	ip := telemtIngressLocalIP(inbound.Listen)
 	if inbound.NodeID != nil || !inbound.Enable || ip == nil || !ip.IsLoopback() ||
-		inbound.Port <= 0 || inbound.Port >= 65536 || inbound.Port == 443 {
-		return "", "", "", "", errors.New("shared ingress requires an enabled local inbound on a loopback or wildcard IP and a non-443 port")
+		inbound.Port <= 0 || inbound.Port >= 65536 || inbound.Port == publicPort {
+		return "", "", "", "", fmt.Errorf("shared ingress requires an enabled local inbound on a loopback or wildcard IP and a port other than %d", publicPort)
 	}
 	if model.ShadowTLSTransport(inbound.Settings) != nil {
 		return "", "", "", "", errors.New("shared TLS ingress does not support an additional ShadowTLS wrapper")
 	}
 	switch inbound.Protocol {
 	case model.VetroffProxy, model.AnyTLS, model.TrustTunnel, model.MASQUE, model.ShadowTLS:
-		host, err = telemtIngressNativeTLS(inbound)
+		host, err = sharedIngressNativeTLS(inbound, publicPort)
 		if err != nil {
 			return "", "", "", "", err
 		}
