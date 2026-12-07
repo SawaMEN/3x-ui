@@ -342,8 +342,8 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
               <Alert
                 type="info"
                 title={l(
-                  'Restart the active core to apply changes. The switch shows saved settings, not live status. Independent external cores are not covered yet.',
-                  'Для применения перезапустите активное ядро. Переключатель показывает сохранённые настройки, а не активное состояние. Независимые внешние ядра пока не поддерживаются.',
+                  'Restart the active core to apply changes. The switch shows saved settings, not live status. Core-routed relays and local server endpoints are included; independent external cores are excluded.',
+                  'Для применения перезапустите активное ядро. Переключатель показывает сохранённые настройки, а не активное состояние. Учитываются реле через ядро и локальные серверные endpoints; независимые внешние ядра исключены.',
                 )}
               />
             </Space>

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/singbox"
 	"github.com/SawaMEN/3x-ui/v3/internal/xray/geodata"
 	xraygeodata "github.com/xtls/xray-core/common/geodata"
@@ -127,5 +128,67 @@ func TestAntiDPIDomesticNativeSnapshotDisabled(t *testing.T) {
 	after, _ := json.Marshal(cfg.Route)
 	if string(before) != string(after) {
 		t.Fatal("disabled policy changed routing")
+	}
+}
+
+func TestAntiDPIDomesticSidecarScope(t *testing.T) {
+	remote := 17
+	rows := []*model.Inbound{
+		{Enable: true, Protocol: model.Mieru, Tag: "mieru"},
+		{Enable: true, Protocol: model.TrustTunnel, Tag: "trust"},
+		{Enable: true, Protocol: model.Pingtunnel, Tag: "ping"},
+		{Enable: true, Protocol: model.AmneziaWG, Tag: "awg"},
+		{Enable: true, Protocol: model.TUIC, Tag: "tuic"},
+		{Enable: true, Protocol: model.WireGuard, Tag: "wg"},
+		{Enable: true, Protocol: model.MASQUE, Tag: "masque"},
+		{Enable: true, Protocol: model.VKTurnProxy, Tag: "vk-local", Settings: `{"forward":{"type":"wireguardInbound","wireguardInboundId":1}}`},
+		{Enable: true, Protocol: model.VKTurnProxy, Tag: "vk-external", Settings: `{"forward":{"type":"external","host":"203.0.113.7","port":51820}}`},
+		{Enable: true, Protocol: model.VKTurnProxy, Tag: "vk-broken", Settings: "{"},
+		{Enable: true, Protocol: model.FPTN, Tag: "fptn"},
+		{Enable: true, Protocol: model.VetroffProxy, Tag: "vetroff"},
+		{Enable: true, Protocol: model.OpenFlux, Tag: "openflux"},
+		{Enable: true, Protocol: model.Sudoku, Tag: "sudoku"},
+		{Enable: true, Protocol: model.MTProto, Tag: "telegram"},
+		{Enable: true, Protocol: model.VLESS, Tag: "remote", NodeID: &remote},
+		{Enable: false, Protocol: model.VLESS, Tag: "disabled"},
+		nil,
+	}
+	want := map[string]bool{"mieru": true, "trust": true, "ping": true, "awg": true, "tuic": true, "wg": true, "masque": true, "vk-local": true}
+	if got := domesticInboundTags(rows); !reflect.DeepEqual(got, want) {
+		t.Fatalf("wrong decoded client scope: %v", got)
+	}
+}
+
+func TestAntiDPIDomesticNativeEndpointAndRelayScope(t *testing.T) {
+	cfg := singbox.NewConfig()
+	cfg.Inbounds = []map[string]any{
+		{"type": "socks", "tag": "mieru"},
+		{"type": "socks", "tag": "trust"},
+		{"type": "direct", "tag": "vk-raw", "network": "udp", "override_address": "203.0.113.7"},
+	}
+	cfg.Endpoints = []map[string]any{
+		{"type": "wireguard", "tag": "wg", "listen_port": 51820},
+		{"type": "masque-server", "tag": "masque", "listen_port": 443},
+		{"type": "wireguard", "tag": "vk-local", "listen_port": 53000},
+		{"type": "wireguard", "tag": "subscription", "listen_port": 51900},
+		{"type": "wireguard", "tag": "outbound"},
+	}
+	allowed := map[string]bool{"mieru": true, "trust": true, "vk-raw": true, "wg": true, "masque": true, "vk-local": true, "outbound": true}
+	if err := applyNativeDomesticRules(cfg, allowed, domesticTestGeoData(t)); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := nativeRuleArray(cfg.Route["rules"])
+	if err != nil || len(rules) != 3 {
+		t.Fatalf("wrong rules: %v (%v)", rules, err)
+	}
+	want := []string{"masque", "mieru", "trust", "vk-local", "wg"}
+	if !reflect.DeepEqual(rules[0]["inbound"], want) {
+		t.Fatalf("wrong endpoint/relay scope: %v", rules[0])
+	}
+	for _, rule := range rules[1:] {
+		children, err := nativeRuleArray(rule["rules"])
+		if err != nil || len(children) != 2 || !reflect.DeepEqual(children[0]["inbound"], want) {
+			t.Fatalf("wrong reject scope: %v (%v)", rule, err)
+		}
 	}
 }

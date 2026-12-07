@@ -94,9 +94,27 @@ func applyXrayDomesticBlock(cfg *xray.Config, inbounds []*model.Inbound) error {
 func domesticInboundTags(inbounds []*model.Inbound) map[string]bool {
 	allowed := make(map[string]bool)
 	for _, in := range inbounds {
-		if in != nil && in.Enable && in.NodeID == nil && in.Tag != "" && !excludedInfrastructure(in.Tag) {
-			allowed[in.Tag] = true
+		if in == nil || !in.Enable || in.NodeID != nil || in.Tag == "" || excludedInfrastructure(in.Tag) {
+			continue
 		}
+		// Telegram and independent external servers do not expose ordinary
+		// client destinations through this core. A matching relay/tag must not
+		// be mistaken for a decoded web connection.
+		switch in.Protocol {
+		case model.MTProto, model.FPTN, model.VetroffProxy, model.OpenFlux, model.Sudoku:
+			continue
+		case model.VKTurnProxy:
+			settings, err := (&InboundService{}).getVKTurnProxySettings(in.Settings)
+			if err != nil || settings.Forward.Type == VKTurnProxyForwardExternal {
+				continue
+			}
+			switch settings.Forward.Type {
+			case VKTurnProxyForwardWireGuardInbound, VKTurnProxyForwardHysteria2Inbound, VKTurnProxyForwardTUICInbound:
+			default:
+				continue
+			}
+		}
+		allowed[in.Tag] = true
 	}
 	return allowed
 }

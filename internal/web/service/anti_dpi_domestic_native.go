@@ -39,7 +39,27 @@ func applyNativeDomesticRules(cfg *singbox.Config, allowed map[string]bool, stor
 	for _, in := range cfg.Inbounds {
 		tag, _ := in["tag"].(string)
 		if tag != "" && allowed[tag] && !excludedInfrastructure(tag) {
+			// A UDP forwarding relay carries encrypted transport packets,
+			// not their decoded destinations. Leave its existing route intact.
+			if in["type"] == "direct" && in["override_address"] != nil {
+				continue
+			}
 			tags = append(tags, tag)
+		}
+	}
+	// WireGuard and MASQUE terminate on endpoints rather than inbounds.
+	// Only include real server endpoints tied to enabled panel listeners,
+	// never subscription/outbound endpoints or arbitrary native templates.
+	for _, endpoint := range cfg.Endpoints {
+		tag, _ := endpoint["tag"].(string)
+		if tag == "" || !allowed[tag] || excludedInfrastructure(tag) {
+			continue
+		}
+		switch endpoint["type"] {
+		case "wireguard", "masque-server":
+			if singBoxInboundPort(endpoint) > 0 {
+				tags = append(tags, tag)
+			}
 		}
 	}
 	slices.Sort(tags)
