@@ -66,6 +66,8 @@ type Status = {
   policy: PolicyState;
   eligiblePorts: number[];
   domesticBlock?: boolean;
+  domesticPolicy?: { enabled: boolean; excludedInboundIds: number[] };
+  domesticInbounds?: { id: number; label: string }[];
 };
 
 const api = '/panel/api/setting/anti-dpi/sources';
@@ -83,6 +85,8 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
   const [geoDraft, setGeoDraft] = useState('');
   const [geoAction, setGeoAction] = useState<'allow' | 'deny'>('deny');
   const [geoNew, setGeoNew] = useState(false);
+  const [domesticOpen, setDomesticOpen] = useState(false);
+  const [domesticExcluded, setDomesticExcluded] = useState<number[]>([]);
 
   useEffect(() => {
     if (!active || busy) return;
@@ -117,7 +121,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
 
   async function mutate(
     path: string,
-    settings?: Settings | { mode: Mode } | Policy | { id: string } | { enabled: boolean },
+    settings?: Settings | { mode: Mode } | Policy | { id: string } | { enabled: boolean; excludedInboundIds?: number[] },
   ): Promise<boolean> {
     if (busy) return false;
     setBusy(true);
@@ -322,7 +326,24 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
               </Typography.Text>
             </Space>
           </Card>
-          <Card size="small" title={l('Block domestic resources', 'Блокировка российских ресурсов')}>
+          <Card
+            size="small"
+            title={l('Block domestic resources', 'Блокировка российских ресурсов')}
+            extra={
+              <Button
+                disabled={disabled}
+                onClick={() => {
+                  const existing = new Set((status.domesticInbounds ?? []).map((item) => item.id));
+                  setDomesticExcluded(
+                    (status.domesticPolicy?.excludedInboundIds ?? []).filter((id) => existing.has(id)),
+                  );
+                  setDomesticOpen(true);
+                }}
+              >
+                {l('Exceptions', 'Исключения')}
+              </Button>
+            }
+          >
             <Space orientation="vertical" style={{ width: '100%' }}>
               <div className="anti-dpi-row">
                 <Typography.Text>{l('Saved filtering policy', 'Сохранённая политика блокировки')}</Typography.Text>
@@ -339,6 +360,44 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
                   'Домены .ru, .su, .рф, GeoSite category-ru и GeoIP RU. Только подходящие локальные клиентские подключения Xray и sing-box.',
                 )}
               </Typography.Text>
+              <Typography.Text type="secondary">
+                {l('Excluded local connections', 'Исключённые локальные подключения')}: {status.domesticPolicy?.excludedInboundIds?.length ?? 0}
+              </Typography.Text>
+              <Modal
+                open={domesticOpen}
+                title={l('Domestic filtering exceptions', 'Исключения блокировки ресурсов')}
+                confirmLoading={busy}
+                onCancel={() => !busy && setDomesticOpen(false)}
+                onOk={async () => {
+                  if (await mutate('/domestic', {
+                    enabled: Boolean(status.domesticBlock),
+                    excludedInboundIds: domesticExcluded,
+                  })) setDomesticOpen(false);
+                }}
+              >
+                <Space orientation="vertical" style={{ width: '100%' }}>
+                  <Typography.Text>
+                    {l(
+                      'Selected connections skip only domestic filtering and retain their existing routes.',
+                      'Выбранные подключения исключаются только из блокировки российских ресурсов, сохраняя обычную маршрутизацию.',
+                    )}
+                  </Typography.Text>
+                  <Select
+                    mode="multiple"
+                    allowClear
+                    disabled={busy}
+                    value={domesticExcluded}
+                    onChange={setDomesticExcluded}
+                    options={(status.domesticInbounds ?? []).map((item) => ({
+                      value: item.id,
+                      label: item.label,
+                    }))}
+                    aria-label={l('Excluded connections', 'Исключённые подключения')}
+                    placeholder={l('Select connections', 'Выберите подключения')}
+                    style={{ width: '100%' }}
+                  />
+                </Space>
+              </Modal>
               <Alert
                 type="info"
                 title={l(

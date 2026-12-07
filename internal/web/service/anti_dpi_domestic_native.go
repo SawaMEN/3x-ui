@@ -3,7 +3,6 @@ package service
 import (
 	"fmt"
 	"slices"
-	"strconv"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/singbox"
@@ -18,17 +17,17 @@ const (
 // applyNativeDomesticBlock consumes the same settings snapshot as listeners and
 // routing. Never persist generated rules in the native editor's source template.
 func applyNativeDomesticBlock(cfg *singbox.Config, snapshot *nativeConfigSnapshot, inbounds []*model.Inbound) error {
-	var enabled bool
+	var policy DomesticBlockPolicy
 	var err error
 	if snapshot != nil {
-		enabled, err = strconv.ParseBool(snapshot.setting(antiDPIDomesticKey))
+		policy, err = decodeDomesticBlockPolicy(snapshot.setting(antiDPIDomesticKey))
 	} else {
-		enabled, err = AntiDPIDomesticBlock()
+		policy, err = readDomesticBlockPolicy()
 	}
-	if err != nil || !enabled {
+	if err != nil || !policy.Enabled {
 		return err
 	}
-	return applyNativeDomesticRules(cfg, domesticInboundTags(inbounds), assetStore())
+	return applyNativeDomesticRules(cfg, domesticPolicyInbounds(inbounds, policy), assetStore())
 }
 
 // Inline native rule sets reuse the installed .dat categories via the existing

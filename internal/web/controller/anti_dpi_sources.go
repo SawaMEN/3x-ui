@@ -95,15 +95,16 @@ func (a *SettingController) antiDPISourceRollback(c *gin.Context) {
 }
 
 func (a *SettingController) antiDPIDomesticBlock(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	var req struct {
 		Enabled *bool `json:"enabled" binding:"required"`
+		ExcludedInboundIDs []int `json:"excludedInboundIds"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonObj(c, nil, err)
 		return
 	}
-	if err := service.SaveAntiDPIDomesticBlock(*req.Enabled); err != nil {
+	if err := service.SaveAntiDPIDomesticBlock(*req.Enabled, req.ExcludedInboundIDs); err != nil {
 		jsonObj(c, nil, err)
 		return
 	}
