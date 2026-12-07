@@ -16,6 +16,7 @@ import { ReloadOutlined, SafetyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { HttpUtil } from '@/utils';
 import AntiDpiPolicyCard, { type Policy, type PolicyState } from './AntiDpiPolicyCard';
+import SharedIngressPreviewCard from './SharedIngressPreviewCard';
 import './AntiDpiTab.css';
 
 type Settings = {
@@ -220,6 +221,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
           </div>
         </div>
       </Card>
+      {active && <SharedIngressPreviewCard />}
       {!status && !error && <Spin />}
       {!status && error && (
         <Button onClick={() => setRevision((value) => value + 1)}>{l('Retry', 'Повторить')}</Button>

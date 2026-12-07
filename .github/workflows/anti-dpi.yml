@@ -5,6 +5,7 @@ on:
     branches: [main, Anti-DPI]
     paths:
       - 'frontend/src/pages/settings/AntiDpi*'
+      - 'frontend/src/pages/settings/SharedIngressPreviewCard.tsx'
       - 'frontend/src/test/anti-dpi*'
       - 'internal/antidpi/**'
       - 'internal/web/service/anti_dpi*'
