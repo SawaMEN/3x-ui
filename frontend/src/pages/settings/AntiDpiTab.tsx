@@ -65,6 +65,7 @@ type Status = {
   runtime: Runtime;
   policy: PolicyState;
   eligiblePorts: number[];
+  domesticBlock?: boolean;
 };
 
 const api = '/panel/api/setting/anti-dpi/sources';
@@ -116,7 +117,7 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
 
   async function mutate(
     path: string,
-    settings?: Settings | { mode: Mode } | Policy | { id: string },
+    settings?: Settings | { mode: Mode } | Policy | { id: string } | { enabled: boolean },
   ): Promise<boolean> {
     if (busy) return false;
     setBusy(true);
@@ -319,6 +320,32 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
                   'Счётчики сбрасываются при замене правил. Функция не охватывает UDP и все виды фильтрации.',
                 )}
               </Typography.Text>
+            </Space>
+          </Card>
+          <Card size="small" title={l('Block domestic resources', 'Блокировка российских ресурсов')}>
+            <Space orientation="vertical" style={{ width: '100%' }}>
+              <div className="anti-dpi-row">
+                <Typography.Text>{l('Saved Xray policy', 'Сохранённая политика Xray')}</Typography.Text>
+                <Switch
+                  aria-label={l('Block Russian resources', 'Блокировать российские ресурсы')}
+                  checked={Boolean(status.domesticBlock)}
+                  disabled={disabled}
+                  onChange={(enabled) => void mutate('/domestic', { enabled })}
+                />
+              </div>
+              <Typography.Text type="secondary">
+                {l(
+                  'Russian domains (.ru, .su, .рф), GeoSite category-ru and GeoIP RU. Applies to eligible local Xray client inbounds only.',
+                  'Домены .ru, .su, .рф, GeoSite category-ru и GeoIP RU. Только подходящие локальные клиентские подключения Xray.',
+                )}
+              </Typography.Text>
+              <Alert
+                type="info"
+                title={l(
+                  'Restart Xray to apply changes. The switch shows saved settings, not live status. Other cores are not covered yet.',
+                  'Для применения перезапустите Xray. Переключатель показывает сохранённые настройки, а не активное состояние. Другие ядра пока не поддерживаются.',
+                )}
+              />
             </Space>
           </Card>
           {status.policy && (

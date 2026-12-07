@@ -61,6 +61,7 @@ type AntiDPIStatus struct {
 	Runtime       AntiDPIRuntime        `json:"runtime"`
 	Policy        AntiDPIPolicyState    `json:"policy"`
 	EligiblePorts []int                 `json:"eligiblePorts"`
+	DomesticBlock bool                  `json:"domesticBlock"`
 }
 
 var (
@@ -257,6 +258,10 @@ func GetAntiDPIStatus() (AntiDPIStatus, error) {
 			entry.CanRollback = true
 		}
 		status.Sources = append(status.Sources, entry)
+	}
+	status.DomesticBlock, err = AntiDPIDomesticBlock()
+	if err != nil {
+		return status, err
 	}
 	status.Policy, err = readAntiDPIPolicy()
 	if err != nil {

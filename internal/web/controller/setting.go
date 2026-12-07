@@ -138,6 +138,7 @@ func (a *SettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/anti-dpi/sources/mode", a.antiDPISourceMode)
 	g.POST("/anti-dpi/sources/policy", a.antiDPISourcePolicy)
 	g.POST("/anti-dpi/sources/policy/rollback", a.antiDPISourcePolicyRollback)
+	g.POST("/anti-dpi/sources/domestic", a.antiDPIDomesticBlock)
 	g.POST("/zapret2/update", a.zapret2Update)
 	g.POST("/zapret2/remove", a.zapret2Remove)
 	g.POST("/zapret2/diagnose", a.zapret2Diagnose)
