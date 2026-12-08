@@ -9,6 +9,7 @@ type Candidate = {
   protocol: string;
   port: number;
   reason?: string;
+  migratable?: boolean;
 };
 type Preview = {
   port: number;
@@ -25,6 +26,7 @@ type Preview = {
   haproxyInstalled: boolean;
   config?: string;
   groups?: Preview[];
+  migrations?: { id: number; oldListen: string; oldPort: number; newListen: string; newPort: number }[];
 };
 type Validation = {
   preview: Preview;
@@ -182,7 +184,12 @@ export default function SharedIngressPreviewCard() {
             {l('Release saved ports', 'Освободить сохранённые порты')}
           </Button>
         </Space>
-        {saved && <Alert type="success" title={l('Saved draft synchronized', 'Сохранённый план синхронизирован')} />}
+        {saved && (
+          <Alert
+            type="success"
+            title={l('Saved draft synchronized', 'Сохранённый план синхронизирован')}
+          />
+        )}
         {groups.map((group, index) => (
           <Card
             key={group.key}
@@ -238,9 +245,15 @@ export default function SharedIngressPreviewCard() {
                 onChange={(inboundIds: number[]) => change(group.key, { inboundIds })}
                 options={(preview?.groups?.[index]?.candidates ?? []).map((row) => ({
                   value: row.id,
-                  label: row.name + ' · ' + row.protocol + ' · ' + row.port,
+                  label:
+                    row.name +
+                    ' · ' +
+                    row.protocol +
+                    ' · ' +
+                    row.port +
+                    (row.migratable ? ' · ' + l('migration required', 'требуется перенос') : ''),
                   disabled:
-                    Boolean(row.reason) ||
+                    (Boolean(row.reason) && !row.migratable) ||
                     groups.some(
                       (other) => other.key !== group.key && other.inboundIds.includes(row.id),
                     ),
@@ -273,6 +286,16 @@ export default function SharedIngressPreviewCard() {
         {error && <Alert type="error" title={error} />}
         {preview?.blockers.map((blocker, index) => (
           <Alert key={index} type="warning" title={blocker} />
+        ))}
+        {preview?.migrations?.map((move) => (
+          <Alert
+            key={move.id}
+            type="info"
+            title={l('Proposed migration', 'Предлагаемый перенос') + ' #' + move.id}
+            description={
+              (move.oldListen || '*') + ':' + move.oldPort + ' → ' + move.newListen + ':' + move.newPort
+            }
+          />
         ))}
         {validation && (
           <>

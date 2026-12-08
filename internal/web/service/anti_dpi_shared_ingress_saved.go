@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"sync"
 
+	"gorm.io/gorm"
+
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
-	"gorm.io/gorm"
 )
 
 const sharedIngressDraftKey = "sharedIngressDraftV1"
@@ -90,7 +91,7 @@ func SaveSharedIngressDraft(draft SharedIngressDraft) (SharedIngressDraft, error
 	if err != nil {
 		return draft, err
 	}
-	err = db.Transaction(func(tx *gorm.DB) error {
+	err = runSerializedTx(func(tx *gorm.DB) error {
 		if len(draft.Groups) > 0 {
 			var rows []model.Inbound
 			if err := tx.Where("node_id IS NULL").Order("id ASC").Find(&rows).Error; err != nil {
@@ -117,4 +118,43 @@ func SaveSharedIngressDraft(draft SharedIngressDraft) (SharedIngressDraft, error
 		return saveSettingIn(tx, sharedIngressDraftKey, string(raw))
 	})
 	return draft, err
+}
+
+func sharedIngressDraftGroup(db *gorm.DB, id int) (*SharedIngressRequest, error) {
+	draft, err := readSharedIngressDraft(db)
+	if err != nil {
+		return nil, err
+	}
+	for i := range draft.Groups {
+		for _, selected := range draft.Groups[i].InboundIDs {
+			if selected == id {
+				return &draft.Groups[i], nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// Preserve the identity of a saved route. Ordinary client/remark edits are
+// allowed if the resolved endpoint stays identical. Disabling remains possible
+// for recovery; a disabled route cannot pass a fresh activation preview.
+func protectSharedIngressDraftInbound(db *gorm.DB, old, next *model.Inbound) error {
+	group, err := sharedIngressDraftGroup(db, old.Id)
+	if err != nil || group == nil {
+		return err
+	}
+	if next == nil {
+		return fmt.Errorf("remove inbound %d from the saved shared ingress groups before deleting it", old.Id)
+	}
+	if old.Protocol != next.Protocol || old.Listen != next.Listen || old.Port != next.Port || old.Tag != next.Tag {
+		return fmt.Errorf("remove inbound %d from the saved shared ingress groups before changing its listener", old.Id)
+	}
+	before, after := *old, *next
+	before.Enable, after.Enable = true, true
+	h1, a1, p1, s1, e1 := sharedIngressProxyEndpoint(&before, group.PublicDomain, *group.Port)
+	h2, a2, p2, s2, e2 := sharedIngressProxyEndpoint(&after, group.PublicDomain, *group.Port)
+	if e1 != nil || e2 != nil || h1 != h2 || a1 != a2 || p1 != p2 || s1 != s2 {
+		return fmt.Errorf("remove inbound %d from the saved shared ingress groups before changing its TLS route", old.Id)
+	}
+	return nil
 }

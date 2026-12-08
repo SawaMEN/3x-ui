@@ -1598,6 +1598,9 @@ func (s *InboundService) delInbound(id int) (bool, func(), error) {
 	var ib model.Inbound
 	loadErr := db.Model(model.Inbound{}).Where("id = ?", id).First(&ib).Error
 	if loadErr == nil {
+		if err := protectSharedIngressDraftInbound(db, &ib, nil); err != nil {
+			return false, nil, err
+		}
 		naiveSingBox := false
 		if ib.Protocol == model.MASQUE || ib.Protocol == model.Snell || ib.Protocol == model.NaiveProxy || ib.Protocol == model.AnyTLS || ib.Protocol == model.ShadowTLS {
 			if core, coreErr := s.coreTypeForInbound(&ib); coreErr == nil {
@@ -1654,6 +1657,11 @@ func (s *InboundService) delInbound(id int) (bool, func(), error) {
 	}
 
 	if err := runSerializedTx(func(tx *gorm.DB) error {
+		if loadErr == nil {
+			if err := protectSharedIngressDraftInbound(tx, &ib, nil); err != nil {
+				return err
+			}
+		}
 		if err := s.clientService.DetachInbound(tx, id); err != nil {
 			return err
 		}
@@ -2133,6 +2141,9 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 				((oldUDP != nil || currentUDP != nil) && (oldInbound.Listen != current.Listen || oldInbound.Port != current.Port)) {
 				return fmt.Errorf("TrustTunnel migration changed; reopen the inbound editor")
 			}
+		}
+		if err := protectSharedIngressDraftInbound(tx, &current, inbound); err != nil {
+			return err
 		}
 		conflict, cErr := checkPortConflictTx(tx, inbound, inbound.Id)
 		if cErr != nil {

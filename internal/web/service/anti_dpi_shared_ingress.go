@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os/exec"
@@ -21,12 +22,13 @@ type SharedIngressRequest struct {
 }
 
 type SharedIngressCandidate struct {
-	ID       int    `json:"id"`
-	Name     string `json:"name"`
-	Protocol string `json:"protocol"`
-	Port     int    `json:"port"`
-	SNI      string `json:"sni,omitempty"`
-	Reason   string `json:"reason,omitempty"`
+	ID         int    `json:"id"`
+	Name       string `json:"name"`
+	Protocol   string `json:"protocol"`
+	Port       int    `json:"port"`
+	SNI        string `json:"sni,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	Migratable bool   `json:"migratable,omitempty"`
 }
 
 type SharedIngressRoute struct {
@@ -47,6 +49,7 @@ type SharedIngressPreview struct {
 	HAProxyInstalled bool                     `json:"haproxyInstalled"`
 	Config           string                   `json:"config,omitempty"`
 	Groups           []SharedIngressPreview   `json:"groups,omitempty"`
+	Migrations       []SharedIngressMove      `json:"migrations,omitempty"`
 }
 
 // Only the read-only planning API is exposed. A future apply operation must
@@ -102,6 +105,10 @@ func PreviewSharedIngress(req SharedIngressRequest) (SharedIngressPreview, error
 			out.Blockers = append(out.Blockers, fmt.Sprintf("TCP %d is occupied: %s", port, owner))
 		}
 	}
+	out.Migrations, err = suggestSharedIngressMoves(context.Background(), rows, req)
+	if err != nil {
+		return out, err
+	}
 	return out, nil
 }
 
@@ -148,6 +155,9 @@ func planSharedIngress(rows []model.Inbound, req SharedIngressRequest) (SharedIn
 			item.Reason = "public DNS hostname required for REALITY or ShadowTLS"
 		default:
 			item.SNI = host
+		}
+		if item.Reason != "" {
+			_, item.Migratable = sharedIngressMigrationCandidate(*in, domain, out.Port)
 		}
 		out.Candidates = append(out.Candidates, item)
 		if !selected[in.Id] {
