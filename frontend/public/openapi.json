@@ -23683,6 +23683,96 @@
         }
       }
     },
+    "/panel/api/setting/anti-dpi/shared-ingress/runtime": {
+      "get": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Read independent shared ingress service status.",
+        "operationId": "get_panel_api_setting_anti_dpi_shared_ingress_runtime",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/setting/anti-dpi/shared-ingress/start": {
+      "post": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Start saved shared ingress groups with prepared loopback backends.",
+        "operationId": "post_panel_api_setting_anti_dpi_shared_ingress_start",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/setting/anti-dpi/shared-ingress/stop": {
+      "post": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Stop and remove the panel-owned shared ingress service.",
+        "operationId": "post_panel_api_setting_anti_dpi_shared_ingress_stop",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/setting/zapret2/status": {
       "get": {
         "tags": [

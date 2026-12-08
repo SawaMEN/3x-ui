@@ -59,8 +59,7 @@ func ValidateSharedIngress(ctx context.Context, req SharedIngressRequest) (Share
 		return out, nil
 	}
 	out.Valid = true
-	// A successful syntax check is not deployment approval. The lifecycle
-	// must first reserve the selected TCP port and protect backend identities.
+	// Start separately rechecks the saved plan and live listeners.
 	return out, nil
 }
 

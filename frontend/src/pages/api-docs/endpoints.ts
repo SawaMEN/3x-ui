@@ -3902,6 +3902,21 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
+        path: '/panel/api/setting/anti-dpi/shared-ingress/runtime',
+        summary: 'Read independent shared ingress service status.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/setting/anti-dpi/shared-ingress/start',
+        summary: 'Start saved shared ingress groups with prepared loopback backends.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/setting/anti-dpi/shared-ingress/stop',
+        summary: 'Stop and remove the panel-owned shared ingress service.',
+      },
+      {
+        method: 'GET',
         path: '/panel/api/setting/zapret2/status',
         summary: 'Return official zapret2 installation state, version and upgrade availability.',
       },

@@ -26,7 +26,13 @@ type Preview = {
   haproxyInstalled: boolean;
   config?: string;
   groups?: Preview[];
-  migrations?: { id: number; oldListen: string; oldPort: number; newListen: string; newPort: number }[];
+  migrations?: {
+    id: number;
+    oldListen: string;
+    oldPort: number;
+    newListen: string;
+    newPort: number;
+  }[];
 };
 type Validation = {
   preview: Preview;
@@ -36,6 +42,7 @@ type Validation = {
   unit?: string;
   diagnostic?: string;
 };
+type Runtime = { installed: boolean; managed: boolean; running: boolean };
 type Draft = { groups: Omit<Group, 'key'>[] };
 type Group = {
   key: number;
@@ -64,6 +71,26 @@ export default function SharedIngressPreviewCard() {
   const valid = groups.every((group) => validPort(group.port));
 
   const [saved, setSaved] = useState(false);
+  const [runtime, setRuntime] = useState<Runtime>();
+
+  async function manage(action: 'runtime' | 'start' | 'stop') {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result =
+        action === 'runtime'
+          ? await HttpUtil.get<Runtime>(api + '/runtime', undefined, { silent: true })
+          : await HttpUtil.post<Runtime>(api + '/' + action, {}, { silent: true });
+      if (!result?.success || !result.obj) throw new Error(result?.msg || 'Runtime unavailable');
+      setRuntime(result.obj);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setRuntime(undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function draft(action: 'load' | 'save' | 'clear') {
     if (busy) return;
@@ -166,8 +193,8 @@ export default function SharedIngressPreviewCard() {
       <Space orientation="vertical" style={{ width: '100%' }}>
         <Typography.Text type="secondary">
           {l(
-            'One HAProxy, multiple independent port groups. Preview only.',
-            'Один HAProxy, несколько независимых групп портов. Только предварительный план.',
+            'Start saved groups only after preparing all local backends. Boot autostart is disabled.',
+            'Запуск сохранённых групп только после подготовки локальных подключений. Автозапуск отключён.',
           )}
         </Typography.Text>
         <Space wrap>
@@ -175,15 +202,45 @@ export default function SharedIngressPreviewCard() {
             {l('Load saved groups', 'Загрузить сохранённые группы')}
           </Button>
           <Button
-            disabled={busy || !valid || groups.some((group) => !group.inboundIds.length)}
+            disabled={busy || runtime?.managed || !valid || groups.some((group) => !group.inboundIds.length)}
             onClick={() => void draft('save')}
           >
             {l('Save and reserve ports', 'Сохранить и зарезервировать порты')}
           </Button>
-          <Button danger disabled={busy} onClick={() => void draft('clear')}>
+          <Button danger disabled={busy || runtime?.managed} onClick={() => void draft('clear')}>
             {l('Release saved ports', 'Освободить сохранённые порты')}
           </Button>
         </Space>
+        <Space wrap>
+          <Button disabled={busy} onClick={() => void manage('runtime')}>
+            {l('Service status', 'Статус службы')}
+          </Button>
+          <Button
+            type="primary"
+            disabled={busy || !runtime?.installed || runtime.managed || !saved}
+            onClick={() => void manage('start')}
+          >
+            {l('Start saved groups', 'Запустить сохранённые группы')}
+          </Button>
+          <Button danger disabled={busy} onClick={() => void manage('stop')}>
+            {l('Stop and clean up', 'Остановить и очистить')}
+          </Button>
+        </Space>
+        {runtime && (
+          <Alert
+            type={runtime.running ? 'success' : 'info'}
+            title={
+              runtime.running
+                ? l('HAProxy running', 'HAProxy работает')
+                : l('HAProxy stopped', 'HAProxy остановлен')
+            }
+            description={
+              runtime.managed
+                ? l('Stop before editing saved groups.', 'Остановите службу перед изменением групп.')
+                : undefined
+            }
+          />
+        )}
         {saved && (
           <Alert
             type="success"
@@ -293,7 +350,13 @@ export default function SharedIngressPreviewCard() {
             type="info"
             title={l('Proposed migration', 'Предлагаемый перенос') + ' #' + move.id}
             description={
-              (move.oldListen || '*') + ':' + move.oldPort + ' → ' + move.newListen + ':' + move.newPort
+              (move.oldListen || '*') +
+              ':' +
+              move.oldPort +
+              ' → ' +
+              move.newListen +
+              ':' +
+              move.newPort
             }
           />
         ))}
@@ -330,7 +393,7 @@ export default function SharedIngressPreviewCard() {
             )}
             <Alert
               type="info"
-              title={l('Activation is not available yet.', 'Активация пока недоступна.')}
+              title={l('Save groups and start the service separately.', 'Сохраните группы и запустите службу отдельно.')}
             />
           </>
         )}

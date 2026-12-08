@@ -47,3 +47,18 @@ func (a *SettingController) sharedIngressDraft(c *gin.Context) {
 	result, err := service.SaveSharedIngressDraft(draft)
 	jsonObj(c, result, err)
 }
+
+func (a *SettingController) sharedIngressRuntime(c *gin.Context) {
+	status, err := service.SharedIngressRuntimeStatus()
+	jsonObj(c, status, err)
+}
+
+func (a *SettingController) sharedIngressStart(c *gin.Context) {
+	status, err := service.StartSharedIngress(c.Request.Context())
+	jsonObj(c, status, err)
+}
+
+func (a *SettingController) sharedIngressStop(c *gin.Context) {
+	status, err := service.StopSharedIngress()
+	jsonObj(c, status, err)
+}

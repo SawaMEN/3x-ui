@@ -69,6 +69,13 @@ func sharedIngressReservedPort(db *gorm.DB, spans []listenerSpan) (*portConflict
 func SaveSharedIngressDraft(draft SharedIngressDraft) (SharedIngressDraft, error) {
 	sharedIngressDraftMu.Lock()
 	defer sharedIngressDraftMu.Unlock()
+	managed, err := sharedIngressJournalPresent()
+	if err != nil {
+		return draft, err
+	}
+	if managed {
+		return draft, fmt.Errorf("stop shared ingress before changing saved groups")
+	}
 	db := database.GetDB()
 	if db == nil {
 		return draft, fmt.Errorf("database unavailable")
