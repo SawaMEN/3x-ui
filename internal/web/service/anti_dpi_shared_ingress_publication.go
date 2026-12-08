@@ -31,6 +31,7 @@ func publishSharedIngress(plan SharedIngressPreview) error {
 		return err
 	}
 	InvalidateSubData()
+	TriggerFirewallSync()
 	return nil
 }
 
@@ -40,6 +41,7 @@ func unpublishSharedIngress() error {
 		err = nil
 	}
 	InvalidateSubData()
+	TriggerFirewallSync()
 	return err
 }
 

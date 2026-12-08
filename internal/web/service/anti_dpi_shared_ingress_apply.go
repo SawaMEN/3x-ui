@@ -317,12 +317,14 @@ func restoreSharedIngressMigrationLocked() error {
 		return err
 	}
 	InvalidateSubData()
+	TriggerFirewallSync()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if err := NativeCore(coreType).Restart(ctx); err != nil {
 		return err
 	}
 	defer InvalidateSubData()
+	defer TriggerFirewallSync()
 	return runSerializedTx(func(tx *gorm.DB) error {
 		if err := saveSettingIn(tx, sharedIngressDraftKey, `{"groups":[]}`); err != nil {
 			return err
@@ -427,6 +429,7 @@ func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequ
 		return status, err
 	}
 	InvalidateSubData()
+	TriggerFirewallSync()
 	rollback := func(cause error) (SharedIngressRuntime, error) {
 		err := restoreSharedIngressMigrationLocked()
 		out, statusErr := sharedIngressRuntimeStatus()

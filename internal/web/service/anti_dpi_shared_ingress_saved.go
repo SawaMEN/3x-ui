@@ -142,6 +142,10 @@ func SaveSharedIngressDraft(draft SharedIngressDraft) (SharedIngressDraft, error
 		}
 		return saveSettingIn(tx, sharedIngressDraftKey, string(raw))
 	})
+	if err == nil {
+		InvalidateSubData()
+		TriggerFirewallSync()
+	}
 	return draft, err
 }
 

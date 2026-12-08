@@ -189,5 +189,6 @@ func RecoverSharedIngressAutostart(ctx context.Context) error {
 		return fmt.Errorf("shared ingress did not stay active after recovery")
 	}
 	InvalidateSubData()
+	TriggerFirewallSync()
 	return nil
 }

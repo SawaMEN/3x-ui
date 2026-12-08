@@ -372,10 +372,21 @@ func (s *FirewallService) desiredRules(auto bool, safetyPort int) ([]FirewallRul
 	for _, r := range manual {
 		add(r.Port, r.Protocol, "manual", "Manual rule")
 	}
+	selected, err := sharedIngressFirewallSelection()
+	if err != nil {
+		return nil, err
+	}
+	sharedRules, err := activeSharedIngressFirewallRules(selected)
+	if err != nil {
+		return nil, err
+	}
+	for _, rule := range sharedRules {
+		addRule(rule)
+	}
 	if auto {
 		var inbounds []model.Inbound
 		err := database.GetDB().Model(&model.Inbound{}).
-			Select("port", "protocol", "stream_settings", "settings", "remark", "enable", "node_id").
+			Select("id", "listen", "port", "protocol", "stream_settings", "settings", "remark", "enable", "node_id").
 			Where("enable = ? AND node_id IS NULL", true).Find(&inbounds).Error
 		if err != nil {
 			return nil, err
@@ -384,6 +395,14 @@ func (s *FirewallService) desiredRules(auto bool, safetyPort int) ([]FirewallRul
 			label := strings.TrimSpace(ib.Remark)
 			if label == "" {
 				label = string(ib.Protocol)
+			}
+			if sharedIngressPrivateFirewallInbound(&ib, selected) {
+				// The primary listener is loopback-only. Preserve explicitly
+				// separate public UDP listeners, not the internal backend port.
+				if udp := trustTunnelSeparateUDPListener(&ib); udp != nil {
+					add(udp.Port, "udp", "inbound", label)
+				}
+				continue
 			}
 			if udp := trustTunnelSeparateUDPListener(&ib); udp != nil {
 				// The saved public UDP reservation remains the policy-facing port.
@@ -427,7 +446,7 @@ func firewallSourcePriority(s string) int {
 		return 40
 	case "subscription":
 		return 30
-	case "domain-gateway", "telemt":
+	case "domain-gateway", "telemt", "shared-ingress":
 		return 28
 	case "certificate-renewal":
 		return 26

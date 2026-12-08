@@ -131,15 +131,19 @@ func (s *FirewallService) managedDesiredRules(auto bool, safetyPort int) ([]Fire
 	// hints are often absent for it, so explicitly keep both reachable instead
 	// of silently defaulting to TCP only.
 	if auto {
+		selected, err := sharedIngressFirewallSelection()
+		if err != nil {
+			return nil, err
+		}
 		var inbounds []model.Inbound
 		if err := database.GetDB().Model(&model.Inbound{}).
-			Select("port", "protocol", "remark", "enable", "node_id").
+			Select("id", "listen", "port", "protocol", "remark", "enable", "node_id").
 			Where("enable = ? AND node_id IS NULL AND protocol = ?", true, model.Shadowsocks).
 			Find(&inbounds).Error; err != nil {
 			return nil, err
 		}
 		for _, inbound := range inbounds {
-			if inbound.Port < 1 || inbound.Port > 65535 {
+			if sharedIngressPrivateFirewallInbound(&inbound, selected) || inbound.Port < 1 || inbound.Port > 65535 {
 				continue
 			}
 			label := strings.TrimSpace(inbound.Remark)
