@@ -436,8 +436,8 @@ export default function SharedIngressPreviewCard() {
           <Popconfirm
             title={l('Migrate and restart the VPN core?', 'Перенести и перезапустить VPN-ядро?')}
             description={l(
-              'Only native VLESS/VMess/Trojan TLS. Client connections may disconnect; subscriptions are not updated yet.',
-              'Только нативные VLESS/VMess/Trojan TLS. Подключения могут прерваться; подписки пока не обновляются.',
+              'Only native VLESS/VMess/Trojan TLS. Client connections may disconnect; refresh subscriptions after migration.',
+              'Только нативные VLESS/VMess/Trojan TLS. Подключения могут прерваться; обновите подписки после переноса.',
             )}
             onConfirm={() => void applyMigration()}
           >

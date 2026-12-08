@@ -128,6 +128,9 @@ func removeSharedIngressRuntime() error {
 	if err != nil || state != "not-found" {
 		return fmt.Errorf("shared ingress unit still exists: %s: %w", state, err)
 	}
+	if err := unpublishSharedIngress(); err != nil {
+		return err
+	}
 	if err := os.Remove(sharedIngressConfigPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -151,7 +154,11 @@ func StartSharedIngress(ctx context.Context) (SharedIngressRuntime, error) {
 	if out.Migrated {
 		return out, fmt.Errorf("restore the interrupted or active shared ingress migration first")
 	}
-	return startSharedIngressLocked(ctx)
+	out, err = startSharedIngressLocked(ctx)
+	if err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 func startSharedIngressLocked(ctx context.Context) (SharedIngressRuntime, error) {
@@ -231,6 +238,11 @@ func startSharedIngressLocked(ctx context.Context) (SharedIngressRuntime, error)
 	out, err = sharedIngressRuntimeStatus()
 	if err != nil || !out.Running {
 		return rollback(fmt.Errorf("HAProxy service failed to stay active: %w", err))
+	}
+	if !out.Migrated {
+		if err := publishSharedIngress(validation.Preview); err != nil {
+			return rollback(err)
+		}
 	}
 	return out, nil
 }

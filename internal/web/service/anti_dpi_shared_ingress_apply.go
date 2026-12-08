@@ -322,6 +322,7 @@ func restoreSharedIngressMigrationLocked() error {
 	if err := NativeCore(coreType).Restart(ctx); err != nil {
 		return err
 	}
+	defer InvalidateSubData()
 	return runSerializedTx(func(tx *gorm.DB) error {
 		if err := saveSettingIn(tx, sharedIngressDraftKey, `{"groups":[]}`); err != nil {
 			return err
@@ -452,6 +453,9 @@ func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequ
 				return rollback(fmt.Errorf("published route %d: %w", route.ID, err))
 			}
 		}
+	}
+	if err := publishSharedIngress(plan); err != nil {
+		return rollback(err)
 	}
 	return out, nil
 }
