@@ -39,6 +39,8 @@ type Preview = {
   groups?: Preview[];
   migrations?: {
     id: number;
+    publicPort: number;
+    revision: string;
     oldListen: string;
     oldPort: number;
     newListen: string;
@@ -53,7 +55,7 @@ type Validation = {
   unit?: string;
   diagnostic?: string;
 };
-type Runtime = { installed: boolean; managed: boolean; running: boolean };
+type Runtime = { installed: boolean; managed: boolean; running: boolean; migrated: boolean };
 type Draft = { groups: Omit<Group, 'key'>[] };
 type Group = {
   key: number;
@@ -84,7 +86,7 @@ export default function SharedIngressPreviewCard() {
   const [saved, setSaved] = useState(false);
   const [runtime, setRuntime] = useState<Runtime>();
 
-  async function manage(action: 'runtime' | 'start' | 'stop' | 'install') {
+  async function manage(action: 'runtime' | 'start' | 'stop' | 'install' | 'restore') {
     if (busy) return;
     setBusy(true);
     setError('');
@@ -95,6 +97,42 @@ export default function SharedIngressPreviewCard() {
           : await HttpUtil.post<Runtime>(api + '/' + action, {}, { silent: true });
       if (!result?.success || !result.obj) throw new Error(result?.msg || 'Runtime unavailable');
       setRuntime(result.obj);
+      if (action === 'restore') {
+        setSaved(false);
+        setPreview(undefined);
+        setValidation(undefined);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setRuntime(undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function applyMigration() {
+    if (busy || !preview?.migrations?.length || !valid) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await HttpUtil.post<Runtime>(
+        api + '/apply',
+        {
+          groups: groups.map(({ port, publicDomain, inboundIds, ipv6 }) => ({
+            port,
+            publicDomain,
+            inboundIds,
+            ipv6,
+          })),
+          moves: preview.migrations,
+        },
+        { silent: true },
+      );
+      if (!result?.success || !result.obj) throw new Error(result?.msg || 'Migration failed');
+      setRuntime(result.obj);
+      setSaved(true);
+      setPreview(undefined);
+      setValidation(undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setRuntime(undefined);
@@ -151,6 +189,7 @@ export default function SharedIngressPreviewCard() {
     setSaved(false);
     setGroups((old) => old.map((group) => (group.key === key ? { ...group, ...patch } : group)));
     setValidation(undefined);
+    setPreview((old) => old && { ...old, migrations: undefined });
     if ('port' in patch || 'publicDomain' in patch || 'ipv6' in patch) setPreview(undefined);
   }
 
@@ -393,6 +432,30 @@ export default function SharedIngressPreviewCard() {
             }
           />
         ))}
+        {Boolean(preview?.migrations?.length) && !runtime?.migrated && (
+          <Popconfirm
+            title={l('Migrate and restart the VPN core?', 'Перенести и перезапустить VPN-ядро?')}
+            description={l(
+              'Only native VLESS/VMess/Trojan TLS. Client connections may disconnect; subscriptions are not updated yet.',
+              'Только нативные VLESS/VMess/Trojan TLS. Подключения могут прерваться; подписки пока не обновляются.',
+            )}
+            onConfirm={() => void applyMigration()}
+          >
+            <Button type="primary" disabled={busy || !runtime?.installed || runtime.managed}>
+              {l('Apply migration', 'Применить перенос')}
+            </Button>
+          </Popconfirm>
+        )}
+        {runtime?.migrated && (
+          <Popconfirm
+            title={l('Restore original listeners?', 'Восстановить исходные порты?')}
+            onConfirm={() => void manage('restore')}
+          >
+            <Button danger disabled={busy}>
+              {l('Restore listeners', 'Восстановить подключения')}
+            </Button>
+          </Popconfirm>
+        )}
         {validation && (
           <>
             <Alert

@@ -61,6 +61,17 @@ func sharedIngressReservedPort(db *gorm.DB, spans []listenerSpan) (*portConflict
 			return &portConflictDetail{Tag: "shared ingress draft", Listen: "", Port: overlap, Transports: transportTCP}, nil
 		}
 	}
+	journal, err := readSharedIngressMigration(db)
+	if err != nil {
+		return nil, err
+	}
+	if journal != nil {
+		for _, move := range journal.Moves {
+			if overlap, _ := spansOverlap(spans, []listenerSpan{{move.OldPort, move.OldPort, transportTCP}}); overlap > 0 {
+				return &portConflictDetail{Tag: "shared ingress rollback", Listen: "", Port: overlap, Transports: transportTCP}, nil
+			}
+		}
+	}
 	return nil, nil
 }
 
@@ -79,6 +90,13 @@ func SaveSharedIngressDraft(draft SharedIngressDraft) (SharedIngressDraft, error
 	db := database.GetDB()
 	if db == nil {
 		return draft, fmt.Errorf("database unavailable")
+	}
+	journal, err := readSharedIngressMigration(db)
+	if err != nil {
+		return draft, err
+	}
+	if journal != nil {
+		return draft, fmt.Errorf("restore migrated listeners before changing saved groups")
 	}
 	if draft.Groups == nil {
 		return draft, fmt.Errorf("groups must be provided")

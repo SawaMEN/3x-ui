@@ -3921,6 +3921,16 @@ export const sections: readonly Section[] = [
         summary: 'Install HAProxy from the distribution repository for independent shared ingress.',
       },
       {
+        method: 'POST',
+        path: '/panel/api/setting/anti-dpi/shared-ingress/apply',
+        summary: 'Migrate confirmed native TLS listeners and start shared ingress.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/setting/anti-dpi/shared-ingress/restore',
+        summary: 'Stop shared ingress and restore original migrated listeners.',
+      },
+      {
         method: 'GET',
         path: '/panel/api/setting/zapret2/status',
         summary: 'Return official zapret2 installation state, version and upgrade availability.',

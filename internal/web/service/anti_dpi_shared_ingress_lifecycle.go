@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/database"
 )
 
 const (
@@ -22,6 +24,7 @@ type SharedIngressRuntime struct {
 	Installed bool `json:"installed"`
 	Managed   bool `json:"managed"`
 	Running   bool `json:"running"`
+	Migrated  bool `json:"migrated"`
 }
 
 func sharedIngressJournalPresent() (bool, error) {
@@ -40,6 +43,13 @@ func sharedIngressRuntimeStatus() (SharedIngressRuntime, error) {
 		return out, err
 	}
 	out.Running = out.Managed && systemctl("is-active", "--quiet", sharedIngressUnit) == nil
+	if db := database.GetDB(); db != nil {
+		journal, err := readSharedIngressMigration(db)
+		if err != nil {
+			return out, err
+		}
+		out.Migrated = journal != nil
+	}
 	return out, nil
 }
 
@@ -130,8 +140,21 @@ func removeSharedIngressRuntime() error {
 // Start only an already saved, conflict-free plan with live loopback
 // backends. Do not migrate listeners, install packages or enable at boot.
 func StartSharedIngress(ctx context.Context) (SharedIngressRuntime, error) {
+	telemtWebOperationMu.Lock()
+	defer telemtWebOperationMu.Unlock()
 	sharedIngressDraftMu.Lock()
 	defer sharedIngressDraftMu.Unlock()
+	out, err := sharedIngressRuntimeStatus()
+	if err != nil {
+		return out, err
+	}
+	if out.Migrated {
+		return out, fmt.Errorf("restore the interrupted or active shared ingress migration first")
+	}
+	return startSharedIngressLocked(ctx)
+}
+
+func startSharedIngressLocked(ctx context.Context) (SharedIngressRuntime, error) {
 	out, err := sharedIngressRuntimeStatus()
 	if err != nil {
 		return out, err
@@ -216,8 +239,14 @@ func StopSharedIngress() (SharedIngressRuntime, error) {
 	sharedIngressDraftMu.Lock()
 	defer sharedIngressDraftMu.Unlock()
 	out, err := sharedIngressRuntimeStatus()
-	if err != nil || !out.Managed {
+	if err != nil {
 		return out, err
+	}
+	if out.Migrated {
+		return out, fmt.Errorf("restore migrated listeners instead of stopping the frontend alone")
+	}
+	if !out.Managed {
+		return out, nil
 	}
 	err = removeSharedIngressRuntime()
 	out, statusErr := sharedIngressRuntimeStatus()

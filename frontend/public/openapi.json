@@ -23803,6 +23803,66 @@
         }
       }
     },
+    "/panel/api/setting/anti-dpi/shared-ingress/apply": {
+      "post": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Migrate confirmed native TLS listeners and start shared ingress.",
+        "operationId": "post_panel_api_setting_anti_dpi_shared_ingress_apply",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/setting/anti-dpi/shared-ingress/restore": {
+      "post": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Stop shared ingress and restore original migrated listeners.",
+        "operationId": "post_panel_api_setting_anti_dpi_shared_ingress_restore",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/setting/zapret2/status": {
       "get": {
         "tags": [

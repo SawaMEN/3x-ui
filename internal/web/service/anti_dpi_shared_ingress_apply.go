@@ -1,0 +1,457 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/database"
+	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
+)
+
+const sharedIngressMigrationKey = "sharedIngressMigrationV1"
+
+type SharedIngressApplyRequest struct {
+	Groups []SharedIngressRequest `json:"groups"`
+	Moves  []SharedIngressMove    `json:"moves"`
+}
+
+type sharedIngressMigrationRow struct {
+	SharedIngressMove
+	Protocol model.Protocol `json:"protocol"`
+	Tag      string         `json:"tag"`
+}
+
+type sharedIngressMigrationJournal struct {
+	Core  string                      `json:"core"`
+	Moves []sharedIngressMigrationRow `json:"moves"`
+}
+
+func readSharedIngressMigration(db *gorm.DB) (*sharedIngressMigrationJournal, error) {
+	var setting model.Setting
+	err := db.Where("key = ?", sharedIngressMigrationKey).First(&setting).Error
+	if database.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var journal sharedIngressMigrationJournal
+	if err := json.Unmarshal([]byte(setting.Value), &journal); err != nil {
+		return nil, err
+	}
+	if len(journal.Moves) == 0 || !IsNativeCore(journal.Core) {
+		return nil, fmt.Errorf("invalid shared ingress recovery journal")
+	}
+	return &journal, nil
+}
+
+// Initially restrict changes to plain native TLS listeners. Other protocols
+// can already use prepared loopback listeners, but require distinct probes
+// and dependency handling before automatic migration.
+func sharedIngressApplyProjection(rows []model.Inbound, req SharedIngressApplyRequest) ([]model.Inbound, *sharedIngressMigrationJournal, SharedIngressPreview, error) {
+	var empty SharedIngressPreview
+	if len(req.Groups) == 0 || len(req.Groups) > sharedIngressMaxGroups || len(req.Moves) == 0 || len(req.Moves) > 256 {
+		return nil, nil, empty, fmt.Errorf("invalid shared ingress migration selection")
+	}
+	projected := append([]model.Inbound(nil), rows...)
+	byID := map[int]int{}
+	for i, row := range rows {
+		byID[row.Id] = i
+	}
+	selected := map[int]SharedIngressRequest{}
+	publicPorts, newPorts := map[int]bool{}, map[int]bool{}
+	for _, group := range req.Groups {
+		if group.Port == nil || *group.Port < 1 || *group.Port > 65535 || group.Groups != nil || publicPorts[*group.Port] {
+			return nil, nil, empty, fmt.Errorf("invalid or duplicate public port")
+		}
+		publicPorts[*group.Port] = true
+		for _, id := range group.InboundIDs {
+			if _, exists := selected[id]; exists {
+				return nil, nil, empty, fmt.Errorf("duplicate selected inbound %d", id)
+			}
+			selected[id] = group
+		}
+	}
+	journal := &sharedIngressMigrationJournal{}
+	seen := map[int]bool{}
+	for _, move := range req.Moves {
+		i, exists := byID[move.ID]
+		group, selectedOK := selected[move.ID]
+		if !exists || !selectedOK || seen[move.ID] || move.PublicPort != *group.Port || move.NewListen != "127.0.0.1" ||
+			move.NewPort < 18200 || move.NewPort > 19999 || publicPorts[move.NewPort] || newPorts[move.NewPort] {
+			return nil, nil, empty, fmt.Errorf("invalid migration for inbound %d", move.ID)
+		}
+		row := rows[i]
+		if row.Listen != move.OldListen || row.Port != move.OldPort || telemtVPNMigrationRevision(row) != move.Revision {
+			return nil, nil, empty, fmt.Errorf("inbound %d changed; refresh the preview", row.Id)
+		}
+		switch row.Protocol {
+		case model.VLESS, model.VMESS, model.Trojan:
+		default:
+			return nil, nil, empty, fmt.Errorf("inbound %d requires manual migration", row.Id)
+		}
+		candidate, ok := sharedIngressMigrationCandidate(row, strings.ToLower(strings.TrimSpace(group.PublicDomain)), move.PublicPort)
+		if !ok {
+			return nil, nil, empty, fmt.Errorf("inbound %d cannot be migrated automatically", row.Id)
+		}
+		candidate.Port = move.NewPort
+		_, _, _, security, err := sharedIngressProxyEndpoint(&candidate, group.PublicDomain, move.PublicPort)
+		if err != nil {
+			return nil, nil, empty, err
+		}
+		if security != "tls" {
+			return nil, nil, empty, fmt.Errorf("inbound %d needs a dedicated REALITY or other protocol probe", row.Id)
+		}
+		for _, other := range rows {
+			if port, _ := spansOverlap(inboundListenerSpans(&other), []listenerSpan{{move.NewPort, move.NewPort, transportTCP}}); port > 0 {
+				return nil, nil, empty, fmt.Errorf("proposed backend port %d is already configured", move.NewPort)
+			}
+		}
+		seen[move.ID], newPorts[move.NewPort] = true, true
+		projected[i] = candidate
+		journal.Moves = append(journal.Moves, sharedIngressMigrationRow{SharedIngressMove: move, Protocol: row.Protocol, Tag: row.Tag})
+	}
+	plan, err := planSharedIngressRequest(projected, SharedIngressRequest{Groups: req.Groups})
+	if err != nil {
+		return nil, nil, empty, err
+	}
+	if len(plan.Blockers) != 0 || plan.Config == "" {
+		return nil, nil, plan, fmt.Errorf("projected plan is not valid: %v", plan.Blockers)
+	}
+	return projected, journal, plan, nil
+}
+
+// Store the recovery journal and the draft in the same transaction as the
+// listener changes. No credentials or full client settings are copied.
+func stageSharedIngressMigration(req SharedIngressApplyRequest, coreType, expectedConfig string) error {
+	return runSerializedTx(func(tx *gorm.DB) error {
+		draft, err := readSharedIngressDraft(tx)
+		if err != nil {
+			return err
+		}
+		pending, err := readSharedIngressMigration(tx)
+		if err != nil {
+			return err
+		}
+		if pending != nil || len(draft.Groups) != 0 {
+			return fmt.Errorf("clear saved groups or restore the previous migration first")
+		}
+		var rows []model.Inbound
+		if err := tx.Where("node_id IS NULL").Order("id ASC").Find(&rows).Error; err != nil {
+			return err
+		}
+		projected, journal, plan, err := sharedIngressApplyProjection(rows, req)
+		if err != nil {
+			return err
+		}
+		if plan.Config != expectedConfig {
+			return fmt.Errorf("shared ingress plan changed; refresh preview")
+		}
+		journal.Core = coreType
+		for _, move := range journal.Moves {
+			var refs int64
+			if err := tx.Model(&model.InboundFallback{}).Where("master_id = ? OR child_id = ?", move.ID, move.ID).Count(&refs).Error; err != nil {
+				return err
+			}
+			if refs != 0 {
+				return fmt.Errorf("inbound %d has dependent fallbacks", move.ID)
+			}
+			for i := range projected {
+				if projected[i].Id != move.ID {
+					continue
+				}
+				conflict, err := checkPortConflictTx(tx, &projected[i], move.ID)
+				if err != nil {
+					return err
+				}
+				if conflict != nil {
+					return errors.New(conflict.String())
+				}
+				break
+			}
+			if err := tx.Model(&model.Inbound{}).Where("id = ?", move.ID).Updates(map[string]any{"listen": move.NewListen, "port": move.NewPort}).Error; err != nil {
+				return err
+			}
+		}
+		for _, group := range req.Groups {
+			candidate := &model.Inbound{Protocol: model.HTTP, Port: *group.Port, Settings: "{}"}
+			conflict, err := checkPortConflictWithSharedIngress(tx, candidate, 0, true)
+			if err != nil {
+				return err
+			}
+			if conflict != nil {
+				return errors.New(conflict.String())
+			}
+		}
+		raw, err := json.Marshal(journal)
+		if err != nil {
+			return err
+		}
+		if err := saveSettingIn(tx, sharedIngressMigrationKey, string(raw)); err != nil {
+			return err
+		}
+		raw, err = json.Marshal(SharedIngressDraft{Groups: req.Groups})
+		if err != nil {
+			return err
+		}
+		return saveSettingIn(tx, sharedIngressDraftKey, string(raw))
+	})
+}
+
+func restoreSharedIngressMigrationRows() error {
+	return runSerializedTx(func(tx *gorm.DB) error {
+		journal, err := readSharedIngressMigration(tx)
+		if err != nil || journal == nil {
+			return err
+		}
+		for _, move := range journal.Moves {
+			var row model.Inbound
+			if err := tx.First(&row, move.ID).Error; err != nil {
+				return err
+			}
+			if row.NodeID != nil || row.Protocol != move.Protocol || row.Tag != move.Tag {
+				return fmt.Errorf("inbound %d identity changed; recovery requires manual inspection", move.ID)
+			}
+			if row.Listen == move.OldListen && row.Port == move.OldPort {
+				continue
+			}
+			if row.Listen != move.NewListen || row.Port != move.NewPort {
+				return fmt.Errorf("inbound %d listener changed; refusing unsafe recovery", move.ID)
+			}
+			row.Listen, row.Port = move.OldListen, move.OldPort
+			conflict, err := checkPortConflictWithSharedIngress(tx, &row, row.Id, true)
+			if err != nil {
+				return err
+			}
+			if conflict != nil {
+				return errors.New(conflict.String())
+			}
+			if err := tx.Model(&model.Inbound{}).Where("id = ?", row.Id).Updates(map[string]any{"listen": row.Listen, "port": row.Port}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func sharedIngressVerifyOwner(ctx context.Context, port int, binary string) error {
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(probe, "ss", "-lntpH", fmt.Sprintf("sport = :%d", port)).Output()
+	if err != nil {
+		return err
+	}
+	return validateTelemtVPNListenerOwners(strings.Split(string(output), "\n"), []string{binary}, func(pid string) (string, error) {
+		return os.Readlink(filepath.Join("/proc", pid, "exe"))
+	})
+}
+
+// Compare certificates on local sockets only. This is a route identity
+// check, not a public CA or an authenticated VPN-client test.
+func sharedIngressLocalLeaf(ctx context.Context, address, sni string, expected []byte) ([]byte, error) {
+	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var leaf []byte
+	dialer := tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: 3 * time.Second},
+		Config: &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			ServerName:         sni,
+			NextProtos:         []string{"h2", "http/1.1"},
+			InsecureSkipVerify: true, // local certificate identity comparison
+			VerifyConnection: func(state tls.ConnectionState) error {
+				if len(state.PeerCertificates) == 0 {
+					return fmt.Errorf("missing TLS certificate")
+				}
+				leaf = state.PeerCertificates[0].Raw
+				if expected != nil && !bytes.Equal(leaf, expected) {
+					return fmt.Errorf("TLS route certificate changed")
+				}
+				return nil
+			},
+		},
+	}
+	conn, err := dialer.DialContext(probe, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.Close()
+	return leaf, nil
+}
+
+func restoreSharedIngressMigrationLocked() error {
+	journal, err := readSharedIngressMigration(database.GetDB())
+	if err != nil || journal == nil {
+		return err
+	}
+	coreType, err := (&SettingService{}).GetCoreType()
+	if err != nil {
+		return err
+	}
+	if coreType != journal.Core {
+		return fmt.Errorf("select the original VPN core before restoring listeners")
+	}
+	managed, err := sharedIngressJournalPresent()
+	if err != nil {
+		return err
+	}
+	if managed {
+		if err := removeSharedIngressRuntime(); err != nil {
+			return err
+		}
+	}
+	if err := restoreSharedIngressMigrationRows(); err != nil {
+		return err
+	}
+	InvalidateSubData()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	if err := NativeCore(coreType).Restart(ctx); err != nil {
+		return err
+	}
+	return runSerializedTx(func(tx *gorm.DB) error {
+		if err := saveSettingIn(tx, sharedIngressDraftKey, `{"groups":[]}`); err != nil {
+			return err
+		}
+		return tx.Where("key = ?", sharedIngressMigrationKey).Delete(&model.Setting{}).Error
+	})
+}
+
+func RestoreSharedIngressMigration() (SharedIngressRuntime, error) {
+	telemtWebOperationMu.Lock()
+	defer telemtWebOperationMu.Unlock()
+	sharedIngressDraftMu.Lock()
+	defer sharedIngressDraftMu.Unlock()
+	err := restoreSharedIngressMigrationLocked()
+	status, statusErr := sharedIngressRuntimeStatus()
+	return status, errors.Join(err, statusErr)
+}
+
+func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequest) (SharedIngressRuntime, error) {
+	telemtWebOperationMu.Lock()
+	defer telemtWebOperationMu.Unlock()
+	sharedIngressDraftMu.Lock()
+	defer sharedIngressDraftMu.Unlock()
+	status, err := sharedIngressRuntimeStatus()
+	if err != nil {
+		return status, err
+	}
+	if os.Geteuid() != 0 || !status.Installed || status.Managed || status.Migrated {
+		return status, fmt.Errorf("migration requires root, HAProxy and no existing managed runtime")
+	}
+	db := database.GetDB()
+	if db == nil {
+		return status, fmt.Errorf("database unavailable")
+	}
+	draft, err := readSharedIngressDraft(db)
+	if err != nil {
+		return status, err
+	}
+	if len(draft.Groups) != 0 {
+		return status, fmt.Errorf("release existing saved groups before migration")
+	}
+	coreType, err := (&SettingService{}).GetCoreType()
+	if err != nil {
+		return status, err
+	}
+	if !IsNativeCore(coreType) || !NativeCore(coreType).IsRunning() {
+		return status, fmt.Errorf("migration requires a running selected native core")
+	}
+	core := NativeCore(coreType)
+	var rows []model.Inbound
+	if err := db.Where("node_id IS NULL").Order("id ASC").Find(&rows).Error; err != nil {
+		return status, err
+	}
+	_, journal, plan, err := sharedIngressApplyProjection(rows, req)
+	if err != nil {
+		return status, err
+	}
+	state, err := readTelemtWebState()
+	if err != nil {
+		return status, err
+	}
+	oldPorts := map[int]bool{}
+	for _, move := range journal.Moves {
+		oldPorts[move.OldPort] = true
+	}
+	for _, group := range req.Groups {
+		if state.Enabled && *group.Port == 443 {
+			return status, fmt.Errorf("Telemt already owns TCP 443")
+		}
+		if !oldPorts[*group.Port] && !telemtWebPortAvailable(*group.Port) {
+			return status, fmt.Errorf("TCP %d is occupied", *group.Port)
+		}
+	}
+	binary, err := exec.LookPath("haproxy")
+	if err != nil {
+		return status, err
+	}
+	if _, err := checkSharedIngressBinary(ctx, binary, plan.Config); err != nil {
+		return status, err
+	}
+	certs := map[int][]byte{}
+	for _, move := range journal.Moves {
+		if err := sharedIngressVerifyOwner(ctx, move.OldPort, core.BinaryPath()); err != nil {
+			return status, fmt.Errorf("inbound %d socket owner: %w", move.ID, err)
+		}
+		if !telemtWebPortAvailable(move.NewPort) {
+			return status, fmt.Errorf("backend port %d is occupied", move.NewPort)
+		}
+		for _, route := range plan.Routes {
+			if route.ID != move.ID {
+				continue
+			}
+			address := net.JoinHostPort(telemtRealityOriginalProbeHost(move.OldListen), strconv.Itoa(move.OldPort))
+			cert, err := sharedIngressLocalLeaf(ctx, address, route.SNI, nil)
+			if err != nil {
+				return status, fmt.Errorf("original TLS listener %d: %w", move.ID, err)
+			}
+			certs[move.ID] = cert
+		}
+	}
+	if err := stageSharedIngressMigration(req, coreType, plan.Config); err != nil {
+		return status, err
+	}
+	InvalidateSubData()
+	rollback := func(cause error) (SharedIngressRuntime, error) {
+		err := restoreSharedIngressMigrationLocked()
+		out, statusErr := sharedIngressRuntimeStatus()
+		return out, errors.Join(cause, err, statusErr)
+	}
+	if err := core.Restart(ctx); err != nil {
+		return rollback(err)
+	}
+	for _, route := range plan.Routes {
+		if cert := certs[route.ID]; cert != nil {
+			if _, err := sharedIngressLocalLeaf(ctx, route.Backend, route.SNI, cert); err != nil {
+				return rollback(fmt.Errorf("migrated backend %d: %w", route.ID, err))
+			}
+		}
+	}
+	out, err := startSharedIngressLocked(ctx)
+	if err != nil {
+		return rollback(err)
+	}
+	for _, route := range plan.Routes {
+		if cert := certs[route.ID]; cert != nil {
+			address := net.JoinHostPort("127.0.0.1", strconv.Itoa(route.PublicPort))
+			if _, err := sharedIngressLocalLeaf(ctx, address, route.SNI, cert); err != nil {
+				return rollback(fmt.Errorf("published route %d: %w", route.ID, err))
+			}
+		}
+	}
+	return out, nil
+}

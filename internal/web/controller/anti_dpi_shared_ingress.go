@@ -67,3 +67,19 @@ func (a *SettingController) sharedIngressInstall(c *gin.Context) {
 	status, err := service.InstallSharedIngressHAProxy(c.Request.Context())
 	jsonObj(c, status, err)
 }
+
+func (a *SettingController) sharedIngressApply(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10)
+	var req service.SharedIngressApplyRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	status, err := service.ApplySharedIngressMigration(c.Request.Context(), req)
+	jsonObj(c, status, err)
+}
+
+func (a *SettingController) sharedIngressRestore(c *gin.Context) {
+	status, err := service.RestoreSharedIngressMigration()
+	jsonObj(c, status, err)
+}
