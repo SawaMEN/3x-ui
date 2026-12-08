@@ -62,49 +62,71 @@ func PrepareMtprotoRoutingOnStartup() (int, error) {
 	if db == nil {
 		return 0, fmt.Errorf("database unavailable")
 	}
-	count := 0
-	err := runSerializedTx(func(tx *gorm.DB) error {
-		var rows []model.Inbound
-		if err := tx.Where("protocol = ? AND node_id IS NULL", model.MTProto).Order("id ASC").Find(&rows).Error; err != nil {
-			return err
-		}
-		used := make(map[int]bool)
-		for _, row := range rows {
+	var rows []model.Inbound
+	if err := db.Where("node_id IS NULL").Order("id ASC").Find(&rows).Error; err != nil {
+		return 0, err
+	}
+	type update struct {
+		id       int
+		previous string
+		settings string
+	}
+	var updates []update
+	used := make(map[int]bool)
+	for _, row := range rows {
+		if row.Protocol == model.MTProto {
 			if port := parseRouteXrayPort(row.Settings); port > 0 {
 				used[port] = true
 			}
 		}
-		svc := &InboundService{}
-		for i := range rows {
-			row := &rows[i]
-			if mtproto.WebProxyInbound(row) || mtprotoRoutesThroughXray(row) && parseRouteXrayPort(row.Settings) > 0 {
-				continue
+	}
+	svc := &InboundService{}
+	for i := range rows {
+		row := &rows[i]
+		if row.Protocol != model.MTProto || mtproto.WebProxyInbound(row) ||
+			mtprotoRoutesThroughXray(row) && parseRouteXrayPort(row.Settings) > 0 {
+			continue
+		}
+		old := row.Settings
+		if err := svc.prepareMtprotoRouting(row, old); err != nil {
+			return 0, err
+		}
+		if row.Settings == old {
+			continue
+		}
+		port := parseRouteXrayPort(row.Settings)
+		if port > 0 {
+			if used[port] {
+				return 0, fmt.Errorf("MTProto bridge port %d already allocated", port)
 			}
-			old := row.Settings
-			if err := svc.prepareMtprotoRouting(row, old); err != nil {
-				return err
+			for j := range rows {
+				if overlap, _ := spansOverlap(inboundListenerSpans(&rows[j]), []listenerSpan{{port, port, transportTCP}}); overlap != 0 {
+					return 0, fmt.Errorf("MTProto bridge port %d overlaps a configured listener", port)
+				}
 			}
-			if row.Settings == old {
-				continue
+			used[port] = true
+		}
+		updates = append(updates, update{row.Id, old, row.Settings})
+	}
+	if len(updates) == 0 {
+		return 0, nil
+	}
+	err := runSerializedTx(func(tx *gorm.DB) error {
+		for _, change := range updates {
+			result := tx.Model(&model.Inbound{}).Where("id = ? AND settings = ? AND node_id IS NULL", change.id, change.previous).Update("settings", change.settings)
+			if result.Error != nil {
+				return result.Error
 			}
-			port := parseRouteXrayPort(row.Settings)
-			if port > 0 && used[port] {
-				return fmt.Errorf("MTProto bridge port %d already allocated", port)
+			if result.RowsAffected != 1 {
+				return fmt.Errorf("MTProto inbound %d changed during startup preparation", change.id)
 			}
-			if port > 0 {
-				used[port] = true
-			}
-			if err := tx.Model(&model.Inbound{}).Where("id = ?", row.Id).Update("settings", row.Settings).Error; err != nil {
-				return err
-			}
-			count++
 		}
 		return nil
 	})
 	if err != nil {
 		return 0, err
 	}
-	return count, nil
+	return len(updates), nil
 }
 
 // Legacy outbound selections remain a fallback, not an override of a

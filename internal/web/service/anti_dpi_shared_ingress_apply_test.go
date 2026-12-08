@@ -132,7 +132,7 @@ func TestAntiDPISharedIngressTrustTunnelCustomPort(t *testing.T) {
 func TestAntiDPISharedIngressTransactionalRecovery(t *testing.T) {
 	setupConflictDB(t)
 	db := database.GetDB()
-	port := 2053
+	port := 24553
 	row := sharedIngressFixture(1, port, "vpn.example.com")
 	row.Listen = "0.0.0.0"
 	if err := db.Create(&row).Error; err != nil {
@@ -186,7 +186,7 @@ func TestAntiDPISharedIngressTransactionalRecovery(t *testing.T) {
 func TestAntiDPISharedIngressRecoveryRejectsCorruptJournal(t *testing.T) {
 	journal := &sharedIngressMigrationJournal{Core: CoreTypeSingBox, Moves: []sharedIngressMigrationRow{{
 		SharedIngressMove: SharedIngressMove{ID: 1, OldPort: 2053, PublicPort: 2053, NewPort: 18200, NewListen: "127.0.0.1"},
-		Protocol: model.VLESS, Tag: "test",
+		Protocol:          model.VLESS, Tag: "test",
 	}}}
 	if err := validateSharedIngressMigrationJournal(journal); err != nil {
 		t.Fatal(err)

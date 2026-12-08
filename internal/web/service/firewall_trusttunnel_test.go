@@ -25,7 +25,7 @@ func TestTrustTunnelFirewallTranslatedRules(t *testing.T) {
 
 func TestTrustTunnelFirewallMultiplePublicPorts(t *testing.T) {
 	rules := map[string]FirewallRule{
-		"443/udp": {Port: 443, Protocol: "udp"},
+		"443/udp":  {Port: 443, Protocol: "udp"},
 		"2053/udp": {Port: 2053, Protocol: "udp"},
 	}
 	rows := []model.Inbound{
