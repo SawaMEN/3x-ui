@@ -1,5 +1,5 @@
 import { openFluxMAXChannels } from '@/lib/openflux';
-import { useServerLinks } from '../useServerLinks';
+import { sharedLoopbackLink, usesServerLinks, useServerLinks } from '../useServerLinks';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Collapse, Modal, Typography, Spin } from 'antd';
@@ -180,15 +180,16 @@ export default function QrCodeModal({
     dbInbound?.id,
     dbInbound?.protocol,
     client?.email,
+    sharedLoopbackLink(dbInbound),
   );
   const displayLinks = useMemo(
     () =>
-      ['fptn', 'openflux', 'trusttunnel', 'vetroff'].includes(dbInbound?.protocol ?? '')
+      usesServerLinks(dbInbound)
         ? maxChannels.only
           ? []
           : (serverLinks.data ?? [])
         : links,
-    [dbInbound?.protocol, serverLinks.data, links, maxChannels.only],
+    [dbInbound, serverLinks.data, links, maxChannels.only],
   );
 
   const qrItems = useMemo<QrItem[]>(() => {

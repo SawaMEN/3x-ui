@@ -1,5 +1,5 @@
 import { openFluxMAXChannels } from '@/lib/openflux';
-import { useServerLinks } from '../useServerLinks';
+import { sharedLoopbackLink, usesServerLinks, useServerLinks } from '../useServerLinks';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Button, Divider, Modal, Typography, Space, Spin, Tabs, Tag, Tooltip } from 'antd';
@@ -64,6 +64,7 @@ export default function InboundInfoModal({
     dbInbound?.id,
     dbInbound?.protocol,
     clientSettings?.email,
+    sharedLoopbackLink(dbInbound),
   );
   const [clientStats, setClientStats] = useState<ClientStats | null>(null);
   const [links, setLinks] = useState<{ remark?: string; link: string }[]>([]);
@@ -329,7 +330,7 @@ export default function InboundInfoModal({
     );
   }
 
-  const displayLinks = ['fptn', 'openflux', 'trusttunnel', 'vetroff'].includes(dbInbound.protocol)
+  const displayLinks = usesServerLinks(dbInbound)
     ? maxChannels.only
       ? []
       : (serverLinks.data ?? [])

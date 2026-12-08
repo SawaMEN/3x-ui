@@ -41,6 +41,7 @@ import { useWebSocket } from '@/hooks/useWebSocket';
 import { useNodesQuery } from '@/api/queries/useNodesQuery';
 import { useHostsQuery } from '@/api/queries/useHostsQuery';
 import { withMtprotoHostEndpoints } from '@/lib/hosts/host-link';
+import { fetchScopedLinks, sharedLoopbackLink } from './useServerLinks';
 import AppSidebar from '@/layouts/AppSidebar';
 const TextModal = lazy(() => import('@/components/feedback/TextModal'));
 import type { TextModalTab } from '@/components/feedback/TextModal';
@@ -336,7 +337,20 @@ export default function InboundsPage() {
   }, []);
 
   const exportInboundLinks = useCallback(
-    (dbInbound: DBInbound) => {
+    async (dbInbound: DBInbound) => {
+      if (sharedLoopbackLink(dbInbound)) {
+        try {
+          const links = await fetchScopedLinks(dbInbound.id);
+          openText({
+            title: t('pages.inbounds.exportLinksTitle'),
+            content: links.join('\n'),
+            fileName: dbInbound.remark || 'inbound',
+          });
+        } catch {
+          // HttpUtil displays the server error; never fall back to the internal port.
+        }
+        return;
+      }
       const projected = checkFallback(dbInbound);
       const hostOverride = hostOverrideFor(dbInbound);
       const fallbackHostname = preferPublicHost(window.location.hostname, subSettings.publicHost);

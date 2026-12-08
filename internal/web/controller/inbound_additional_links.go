@@ -25,6 +25,11 @@ func (a *InboundController) getScopedInboundLinks(c *gin.Context) {
 		jsonObj(c, nil, fmt.Errorf("inbound is not available to this user"))
 		return
 	}
+	if c.Query("all") == "1" && c.Query("email") == "" {
+		links, err := a.inboundService.GetScopedInboundAllLinks(resolveHost(c), ib)
+		jsonObj(c, links, err)
+		return
+	}
 	links, err := a.inboundService.GetScopedInboundLinks(resolveHost(c), ib, c.Query("email"))
 	jsonObj(c, links, err)
 }

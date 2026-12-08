@@ -2,6 +2,7 @@ package sub
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/url"
 	"reflect"
 	"strings"
@@ -199,5 +200,25 @@ func TestLinksForClient_UsesClientsTableUUIDWhenSettingsStale(t *testing.T) {
 	}
 	if strings.Contains(links[0], stale) {
 		t.Fatalf("link still carries stale settings UUID %q: %s", stale, links[0])
+	}
+}
+
+func TestLinksForClient_SharedIngressDraftDoesNotExposeBackend(t *testing.T) {
+	seedSubDB(t)
+	inbound := seedSubInbound(t, "shared-sub", "shared", 18200, 1, wsTLSStream)
+	inbound.Listen = "127.0.0.1"
+	if err := database.GetDB().Save(inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	draft := &model.Setting{Key: "sharedIngressDraftV1", Value: fmt.Sprintf(`{"groups":[{"port":2053,"inboundIds":[%d]}]}`, inbound.Id)}
+	if err := database.GetDB().Create(draft).Error; err != nil {
+		t.Fatal(err)
+	}
+	provider := NewLinkProvider()
+	if links := provider.LinksForClient("panel.example.com", inbound, "shared@e"); len(links) != 0 {
+		t.Fatalf("inactive shared route exposed %d client links", len(links))
+	}
+	if links := provider.LinksForInbounds("panel.example.com", []*model.Inbound{inbound}); len(links) != 0 {
+		t.Fatalf("inactive shared route exposed %d exported links", len(links))
 	}
 }

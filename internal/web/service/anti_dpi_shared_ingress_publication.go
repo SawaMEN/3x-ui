@@ -99,3 +99,36 @@ func sharedIngressSubscriptionHost(inbound *model.Inbound, route SharedIngressRo
 	}
 	return entry
 }
+
+// SharedIngressHosts supplies the same managed endpoint to subscriptions and scoped link exports.
+func SharedIngressHosts(inbounds []*model.Inbound) (map[int][]*model.Host, error) {
+	out := map[int][]*model.Host{}
+	sharedRoutes := sharedIngressPublishedRoutes()
+	var sharedDraft SharedIngressDraft
+	if len(inbounds) > 0 {
+		var draftErr error
+		sharedDraft, draftErr = GetSharedIngressDraft()
+		if draftErr != nil {
+			return out, draftErr
+		}
+	}
+	selected := map[int]bool{}
+	for _, group := range sharedDraft.Groups {
+		for _, id := range group.InboundIDs {
+			selected[id] = true
+		}
+	}
+	for _, inbound := range inbounds {
+		if inbound == nil {
+			continue
+		}
+		if host := sharedIngressSubscriptionHost(inbound, sharedRoutes[inbound.Id]); host != nil {
+			out[inbound.Id] = append(out[inbound.Id], host)
+		} else if ip := net.ParseIP(inbound.Listen); selected[inbound.Id] && ip != nil && ip.IsLoopback() {
+			// An inactive shared route must not fall back to advertising its
+			// internal port. Explicit Hosts remain available to their clients.
+			out[inbound.Id] = append(out[inbound.Id], &model.Host{InboundId: inbound.Id, ExcludeFromSubTypes: []string{"raw", "json", "clash", "singbox", "sing-box"}})
+		}
+	}
+	return out, nil
+}

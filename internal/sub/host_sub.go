@@ -12,6 +12,7 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
 	"github.com/SawaMEN/3x-ui/v3/internal/util/random"
+	"github.com/SawaMEN/3x-ui/v3/internal/web/service"
 )
 
 // hostEndpoints loads an inbound's enabled hosts for the given subscription
@@ -31,6 +32,14 @@ func (s *SubService) hostEndpoints(inbound *model.Inbound, format string) []map[
 			Find(&hosts).Error; err != nil {
 			logger.Warning("SubService - hostEndpoints:", err)
 			return nil
+		}
+		if format != "" {
+			managed, err := service.SharedIngressHosts([]*model.Inbound{inbound})
+			if err != nil {
+				logger.Warning("SubService - shared ingress hosts:", err)
+				return []map[string]any{}
+			}
+			hosts = append(hosts, managed[inbound.Id]...)
 		}
 	}
 	if len(hosts) == 0 {

@@ -117,3 +117,19 @@ func subLinkProvider() SubLinkProvider {
 	defer subLinkProviderMu.RUnlock()
 	return registeredSubLinkProvider
 }
+
+// GetScopedInboundAllLinks exports one inbound after the controller checks ownership.
+func (s *InboundService) GetScopedInboundAllLinks(host string, inbound *model.Inbound) ([]string, error) {
+	provider := subLinkProvider()
+	if provider == nil {
+		return nil, common.NewError("sub link provider not registered")
+	}
+	if inbound == nil {
+		return nil, errNoConnectionLinks
+	}
+	links := provider.LinksForInbounds(host, []*model.Inbound{inbound})
+	if len(links) == 0 {
+		return nil, errNoConnectionLinks
+	}
+	return links, nil
+}
