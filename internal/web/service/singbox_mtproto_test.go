@@ -95,3 +95,19 @@ func TestSingBoxMtprotoFallbackOutbounds(t *testing.T) {
 		t.Fatal("missing fallback outbound must be rejected before publishing config")
 	}
 }
+
+func TestSingBoxMtprotoQuickRouteOverridesLegacy(t *testing.T) {
+	ib := &model.Inbound{Id: 7, Enable: true, Protocol: model.MTProto, Tag: "telegram", Settings: `{"routeThroughXray":true,"routeXrayPort":32123,"outboundTag":"removed","fallbackOutboundTags":["missing"]}`}
+	cfg := &singbox.Config{
+		Route: map[string]any{"rules": []map[string]any{
+			{"comment": "panel-quick:inbound:test", "inbound": []string{"telegram"}, "action": "route", "outbound": "direct"},
+		}},
+		Outbounds: []map[string]any{{"tag": "direct", "type": "direct"}},
+	}
+	if err := injectSingBoxMtprotoEgress(cfg, ib); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Inbounds) != 1 || len(cfg.Outbounds) != 1 || len(singBoxRouteRules(cfg.Route)) != 1 {
+		t.Fatal("legacy route or failover group overrode explicit routing")
+	}
+}

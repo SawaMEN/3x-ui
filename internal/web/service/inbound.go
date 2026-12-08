@@ -1261,7 +1261,7 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 			return inbound, false, keyErr
 		}
 	}
-	if err := s.normalizeMtprotoXrayPort(inbound, ""); err != nil {
+	if err := s.prepareMtprotoRouting(inbound, ""); err != nil {
 		return inbound, false, err
 	}
 	if err := s.normalizeAmneziaWGSettings(inbound, ""); err != nil {
@@ -2080,7 +2080,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	oldProtocol := oldInbound.Protocol
 	oldRoutedMtproto := mtprotoRoutesThroughXray(oldInbound)
 	oldRoutedSidecar := usesCoreSidecarRelay(oldInbound)
-	if err := s.normalizeMtprotoXrayPort(inbound, oldInbound.Settings); err != nil {
+	if err := s.prepareMtprotoRouting(inbound, oldInbound.Settings); err != nil {
 		return inbound, false, err
 	}
 

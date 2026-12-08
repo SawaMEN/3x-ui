@@ -1015,3 +1015,13 @@ func TestInjectAmneziawgV6Egress_UsesConfiguredRoutesBeforeIPv6Fallback(t *testi
 		t.Fatalf("unmatched traffic must retain the IPv6 fallback, got %+v", routing.Rules[1])
 	}
 }
+
+func TestInjectMtprotoEgressQuickRouteOverridesLegacy(t *testing.T) {
+	cfg := egressTestConfig()
+	cfg.RouterConfig = json_util.RawMessage(`{"rules":[{"type":"field","ruleTag":"panel-quick:inbound:test","inboundTag":["telegram"],"outboundTag":"direct"}]}`)
+	before := string(cfg.RouterConfig)
+	injectMtprotoEgress(cfg, mtprotoInbound("telegram", `{"routeThroughXray":true,"routeXrayPort":50000,"outboundTag":"removed"}`))
+	if len(cfg.InboundConfigs) != 2 || string(cfg.RouterConfig) != before {
+		t.Fatal("explicit routing did not supersede legacy target")
+	}
+}

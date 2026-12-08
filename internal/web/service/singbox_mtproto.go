@@ -32,6 +32,20 @@ func injectSingBoxMtprotoEgress(cfg *singbox.Config, inbound *model.Inbound) err
 		}
 	}
 	settings.Outbound = strings.TrimSpace(settings.Outbound)
+	var existingRules []map[string]any
+	if cfg.Route != nil {
+		raw, err := json.Marshal(cfg.Route["rules"])
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &existingRules); err != nil {
+			return err
+		}
+	}
+	if mtprotoHasExplicitAssignment(existingRules, inbound.Tag, "inbound") {
+		settings.Outbound = ""
+		settings.FallbackOutboundTags = nil
+	}
 	if len(settings.FallbackOutboundTags) > 0 {
 		if settings.Outbound == "" || len(settings.FallbackOutboundTags) > 3 {
 			return fmt.Errorf("MTProto inbound %q has invalid fallback outbound settings", inbound.Tag)
@@ -71,7 +85,7 @@ func injectSingBoxMtprotoEgress(cfg *singbox.Config, inbound *model.Inbound) err
 		if cfg.Route == nil {
 			cfg.Route = map[string]any{}
 		}
-		if err := prependSingBoxMtprotoRule(cfg, map[string]any{"inbound": []string{inbound.Tag}, "action": "route", "outbound": settings.Outbound}); err != nil {
+		if err := prependSingBoxMtprotoRule(cfg, inbound.Tag, map[string]any{"inbound": []string{inbound.Tag}, "action": "route", "outbound": settings.Outbound}); err != nil {
 			return err
 		}
 	}
@@ -79,7 +93,7 @@ func injectSingBoxMtprotoEgress(cfg *singbox.Config, inbound *model.Inbound) err
 	return nil
 }
 
-func prependSingBoxMtprotoRule(cfg *singbox.Config, rule map[string]any) error {
+func prependSingBoxMtprotoRule(cfg *singbox.Config, tag string, rule map[string]any) error {
 	data, err := json.Marshal(cfg.Route["rules"])
 	if err != nil {
 		return err
@@ -88,6 +102,7 @@ func prependSingBoxMtprotoRule(cfg *singbox.Config, rule map[string]any) error {
 	if err := json.Unmarshal(data, &rules); err != nil {
 		return err
 	}
-	cfg.Route["rules"] = append([]map[string]any{rule}, rules...)
+	position := mtprotoScopedRulePosition(rules, tag, "inbound")
+	cfg.Route["rules"] = append(append(append([]map[string]any{}, rules[:position]...), rule), rules[position:]...)
 	return nil
 }

@@ -6,7 +6,6 @@ import { useFormContext, useWatch } from 'react-hook-form';
 
 import { FormField } from '@/components/form/rhf';
 import SniSearchInput from '../security/SniSearchInput';
-import { useTelemtOutboundTags } from '@/api/queries/useOutboundTags';
 import MtprotoWebStatus from './MtprotoWebStatus';
 import { completeTelemtWebSettings, TelemtWebProxyRequestSchema } from '@/schemas/telemt-web';
 import MtprotoMekoStatus from './MtprotoMekoStatus';
@@ -46,19 +45,8 @@ export default function MtprotoFields({
   }, [webProxyEnabled, getValues, setValue]);
   const mekoEnabled = useWatch({ control, name: 'settings.mekoFix' }) as boolean | undefined;
   const mekoProfile = useWatch({ control, name: 'settings.mekoProfile' }) ?? 'meko-v3';
-  const routeThroughXray = useWatch({ control, name: 'settings.routeThroughXray' }) as
-    | boolean
-    | undefined;
-  const primaryOutbound = useWatch({ control, name: 'settings.outboundTag' }) as string | undefined;
   const proxyProtocolEnabled = useWatch({ control, name: 'settings.proxyProtocolListener' });
   const legacyFronting = useWatch({ control, name: 'settings.domainFronting' });
-  const { data: outboundTags, isFetching: outboundTagsLoading } = useTelemtOutboundTags(
-    Boolean(routeThroughXray && !webProxyEnabled),
-    nodeId,
-  );
-  const routeThroughXrayHint = i18n.resolvedLanguage?.startsWith('ru')
-    ? 'Направляет трафик MTProto через выбранное ядро. Оставьте поле «Исходящее» пустым и выберите тег этого входящего в правилах маршрутизации, чтобы применить их к Telemt.'
-    : 'Routes MTProto traffic through the selected core. Leave Outbound empty and match this inbound’s tag in Routing to apply rules to Telemt.';
 
   return (
     <>
@@ -397,56 +385,12 @@ export default function MtprotoFields({
           >
             <InputNumber min={0} placeholder="0" style={{ width: '100%' }} />
           </FormField>
-          <FormField
-            name={['settings', 'routeThroughXray']}
-            label={t('pages.inbounds.form.mtgRouteThroughXray')}
-            tooltip={routeThroughXrayHint}
-            valueProp="checked"
-          >
-            <Switch />
-          </FormField>
-          {routeThroughXray && (
-            <>
-              <FormField
-                name={['settings', 'outboundTag']}
-                label={t('pages.inbounds.form.mtgRouteOutbound')}
-                tooltip={t('pages.inbounds.form.mtgRouteOutboundHint')}
-              >
-                <Select
-                  id="mtprotoOutboundTag"
-                  allowClear
-                  showSearch
-                  loading={outboundTagsLoading}
-                  placeholder={t('pages.inbounds.form.mtgRouteOutboundPlaceholder')}
-                  options={(outboundTags ?? []).map((tag) => ({ value: tag, label: tag }))}
-                />
-              </FormField>
-              {primaryOutbound && (
-                <FormField
-                  name={['settings', 'fallbackOutboundTags']}
-                  label={
-                    ru
-                      ? 'Резервные выходы Telegram (Sing-box)'
-                      : 'Fallback Telegram outbounds (Sing-box)'
-                  }
-                  extra={
-                    ru
-                      ? 'Необязательно. До 3 резервных outbound. Каждые 2 минуты проверяется HTTPS core.telegram.org через каждый выход. При недоступности основного выбирается живой резервный, после восстановления возвращается основной. Работает только в ядрах Sing-box, не в Xray.'
-                      : 'Optional: up to 3 backup outbounds. HTTPS core.telegram.org is checked every 2 minutes per route; available backup is used if primary is down. Returns to primary when it recovers. Sing-box cores only.'
-                  }
-                >
-                  <Select
-                    mode="multiple"
-                    maxCount={3}
-                    showSearch
-                    options={(outboundTags ?? [])
-                      .filter((tag) => tag !== primaryOutbound)
-                      .map((tag) => ({ value: tag, label: tag }))}
-                  />
-                </FormField>
-              )}
-            </>
-          )}
+          <Alert
+            type="info"
+            showIcon
+            title={t('pages.inbounds.form.mtgRouteThroughXray')}
+            description={t('pages.inbounds.form.mtgRouteThroughXrayHint')}
+          />
           <Collapse
             items={[
               {

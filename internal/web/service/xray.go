@@ -688,27 +688,37 @@ func injectMtprotoEgress(cfg *xray.Config, inbound *model.Inbound) {
 				return
 			}
 		}
-		if !routingTargetExists(routing, cfg.OutboundConfigs, parsed.OutboundTag) {
+		var rules []map[string]any
+		raw, err := json.Marshal(routing["rules"])
+		if err != nil || json.Unmarshal(raw, &rules) != nil {
+			return
+		}
+		if mtprotoHasExplicitAssignment(rules, tag, "inboundTag") {
+			parsed.OutboundTag = ""
+		}
+		if parsed.OutboundTag != "" && !routingTargetExists(routing, cfg.OutboundConfigs, parsed.OutboundTag) {
 			logger.Warning("mtproto egress: target tag [", parsed.OutboundTag, "] not found, skipping injection")
 			return
 		}
-		rules, _ := routing["rules"].([]any)
-		rule := map[string]any{
-			"type":       "field",
-			"inboundTag": []any{tag},
+		if parsed.OutboundTag != "" {
+			rule := map[string]any{
+				"type":       "field",
+				"inboundTag": []any{tag},
+			}
+			if routingTagIsBalancer(routing, parsed.OutboundTag) {
+				rule["balancerTag"] = parsed.OutboundTag
+			} else {
+				rule["outboundTag"] = parsed.OutboundTag
+			}
+			position := mtprotoScopedRulePosition(rules, tag, "inboundTag")
+			routing["rules"] = append(append(append([]map[string]any{}, rules[:position]...), rule), rules[position:]...)
+			newRouting, err := json.Marshal(routing)
+			if err != nil {
+				logger.Warning("mtproto egress: failed to rebuild routing section, skipping injection:", err)
+				return
+			}
+			cfg.RouterConfig = json_util.RawMessage(newRouting)
 		}
-		if routingTagIsBalancer(routing, parsed.OutboundTag) {
-			rule["balancerTag"] = parsed.OutboundTag
-		} else {
-			rule["outboundTag"] = parsed.OutboundTag
-		}
-		routing["rules"] = append([]any{rule}, rules...)
-		newRouting, err := json.Marshal(routing)
-		if err != nil {
-			logger.Warning("mtproto egress: failed to rebuild routing section, skipping injection:", err)
-			return
-		}
-		cfg.RouterConfig = json_util.RawMessage(newRouting)
 	}
 
 	cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{

@@ -146,6 +146,11 @@ func runWebServer() {
 	if err := (&service.SettingService{}).SetCoreType(service.CoreTypeSingBox); err != nil {
 		log.Fatalf("Error saving core identity: %v", err)
 	}
+	if count, err := service.PrepareMtprotoRoutingOnStartup(); err != nil {
+		logger.Warning("MTProto automatic routing preparation failed: ", err)
+	} else if count > 0 {
+		logger.Info("Prepared MTProto core routing for ", count, " inbounds")
+	}
 	if count, err := (&service.SettingService{}).MigrateHiddifySubscriptionURLs(); err != nil {
 		logger.Warning("Could not migrate imported Hiddify subscription URLs: ", err)
 	} else if count > 0 {
