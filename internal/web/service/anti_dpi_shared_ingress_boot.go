@@ -14,8 +14,10 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 )
 
-const sharedIngressAutostartPath = sharedIngressDir + "/autostart"
-const sharedIngressAutostartMark = "shared ingress autostart v1\n"
+const (
+	sharedIngressAutostartPath = sharedIngressDir + "/autostart"
+	sharedIngressAutostartMark = "shared ingress autostart v1\n"
+)
 
 func sharedIngressAutostartEnabled() (bool, error) {
 	raw, err := os.ReadFile(sharedIngressAutostartPath)

@@ -27,11 +27,11 @@ func sharedIngressMigrationCandidate(in model.Inbound, domain string, publicPort
 		return in, false
 	}
 	switch in.Protocol {
-	case model.VLESS, model.VMESS, model.Trojan, model.Shadowsocks, model.AnyTLS, model.NaiveProxy, model.MASQUE, model.ShadowTLS:
+	case model.VLESS, model.VMESS, model.Trojan, model.Shadowsocks, model.AnyTLS, model.NaiveProxy, model.MASQUE, model.ShadowTLS, model.VetroffProxy, model.TrustTunnel:
 	default:
 		return in, false
 	}
-	if inboundTransports(in.Protocol, in.StreamSettings, in.Settings) != transportTCP || independentUDPListener(&in) != nil {
+	if in.Protocol != model.VetroffProxy && in.Protocol != model.TrustTunnel && (inboundTransports(in.Protocol, in.StreamSettings, in.Settings) != transportTCP || independentUDPListener(&in) != nil) {
 		return in, false
 	}
 	if !isAnyListen(in.Listen) {
@@ -52,6 +52,13 @@ func sharedIngressMigrationCandidate(in model.Inbound, domain string, publicPort
 	}
 	if ip := net.ParseIP(in.Listen); ip != nil && ip.IsLoopback() && in.Port != publicPort {
 		return in, false
+	}
+	if in.Protocol == model.VetroffProxy || in.Protocol == model.TrustTunnel {
+		_, settings, err := sharedIngressSidecarMigration(in, publicPort)
+		if err != nil {
+			return in, false
+		}
+		in.Settings = settings
 	}
 	in.Listen = "127.0.0.1"
 	in.Port = 18200
@@ -115,7 +122,7 @@ func sharedIngressMigrationSecuritySupported(protocol model.Protocol, security s
 	switch protocol {
 	case model.VLESS:
 		return security == "tls" || security == "reality"
-	case model.VMESS, model.Trojan, model.Shadowsocks, model.AnyTLS, model.NaiveProxy, model.MASQUE, model.ShadowTLS:
+	case model.VMESS, model.Trojan, model.Shadowsocks, model.AnyTLS, model.NaiveProxy, model.MASQUE, model.ShadowTLS, model.VetroffProxy, model.TrustTunnel:
 		return security == "tls"
 	default:
 		return false

@@ -178,6 +178,10 @@ func protectSharedIngressDraftInbound(db *gorm.DB, old, next *model.Inbound) err
 	if old.Protocol != next.Protocol || old.Listen != next.Listen || old.Port != next.Port || old.Tag != next.Tag {
 		return fmt.Errorf("remove inbound %d from the saved shared ingress groups before changing its listener", old.Id)
 	}
+	u1, u2 := independentUDPListener(old), independentUDPListener(next)
+	if (u1 == nil) != (u2 == nil) || (u1 != nil && (u1.Listen != u2.Listen || u1.Port != u2.Port)) {
+		return fmt.Errorf("restore inbound %d before changing its independent UDP listener", old.Id)
+	}
 	before, after := *old, *next
 	before.Enable, after.Enable = true, true
 	h1, a1, p1, s1, e1 := sharedIngressProxyEndpoint(&before, group.PublicDomain, *group.Port)

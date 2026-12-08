@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
@@ -33,7 +34,7 @@ func TestAntiDPISharedIngressApplyProjection(t *testing.T) {
 }
 
 func TestAntiDPISharedIngressMigrationSecurity(t *testing.T) {
-	for _, protocol := range []model.Protocol{model.VLESS, model.VMESS, model.Trojan, model.Shadowsocks, model.AnyTLS, model.NaiveProxy, model.MASQUE, model.ShadowTLS} {
+	for _, protocol := range []model.Protocol{model.VLESS, model.VMESS, model.Trojan, model.Shadowsocks, model.AnyTLS, model.NaiveProxy, model.MASQUE, model.ShadowTLS, model.VetroffProxy, model.TrustTunnel} {
 		if !sharedIngressMigrationSecuritySupported(protocol, "tls") {
 			t.Fatalf("TLS migration rejected: %s", protocol)
 		}
@@ -44,7 +45,7 @@ func TestAntiDPISharedIngressMigrationSecurity(t *testing.T) {
 			t.Fatalf("unencrypted migration accepted: %s", protocol)
 		}
 	}
-	for _, protocol := range []model.Protocol{model.TrustTunnel, model.VetroffProxy, model.TUIC, model.WireGuard} {
+	for _, protocol := range []model.Protocol{model.TUIC, model.WireGuard} {
 		if sharedIngressMigrationSecuritySupported(protocol, "tls") {
 			t.Fatalf("unsupported automatic migration accepted: %s", protocol)
 		}
@@ -63,5 +64,44 @@ func TestAntiDPISharedIngressMigrationSecurity(t *testing.T) {
 	_, _, plan, err := sharedIngressApplyProjection([]model.Inbound{row}, req)
 	if err != nil || len(plan.Routes) != 1 || plan.Routes[0].Security != "reality" {
 		t.Fatalf("REALITY projection failed: %v", err)
+	}
+}
+
+func TestAntiDPISharedIngressSidecarVetroff(t *testing.T) {
+	row := sharedIngressFixture(1, 2053, "vpn.example.com")
+	row.Protocol = model.VetroffProxy
+	row.Listen = "0.0.0.0"
+	row.Settings = `{"hostname":"vpn.example.com","vetroff":{"transport":"h2-connect","http3":true},"clients":[]}`
+	move, settings, err := sharedIngressSidecarMigration(row, 2053)
+	if err != nil || move.VetroffH3Bind != "0.0.0.0:2053" || !move.VetroffPinH3 {
+		t.Fatalf("VetrOFF plan: %v", err)
+	}
+	row.Settings = settings
+	row.Listen, row.Port = "127.0.0.1", 18200
+	udp := independentUDPListener(&row)
+	if udp == nil || udp.Port != 2053 || udp.Listen != "0.0.0.0" {
+		t.Fatal("HTTP/3 bind changed")
+	}
+	restored, err := restoreSharedIngressSidecarSettings(settings, move)
+	if err != nil || strings.Contains(restored, "h3Listen") {
+		t.Fatalf("VetrOFF rollback: %v", err)
+	}
+}
+
+func TestAntiDPISharedIngressSidecarTrustTunnel(t *testing.T) {
+	row := sharedIngressFixture(1, 443, "vpn.example.com")
+	row.Protocol = model.TrustTunnel
+	row.Listen = "0.0.0.0"
+	row.Settings = `{"hostname":"vpn.example.com","trustTunnelTcpOnly":false,"clients":[]}`
+	move, settings, err := sharedIngressSidecarMigration(row, 443)
+	if err != nil || move.TrustTunnelQUICBind != "0.0.0.0:443" {
+		t.Fatalf("TrustTunnel plan: %v", err)
+	}
+	if _, _, err := sharedIngressSidecarMigration(row, 2053); err == nil {
+		t.Fatal("unsupported QUIC redirect port accepted")
+	}
+	restored, err := restoreSharedIngressSidecarSettings(settings, move)
+	if err != nil || strings.Contains(restored, "trustTunnelQuicBind") {
+		t.Fatalf("TrustTunnel rollback: %v", err)
 	}
 }

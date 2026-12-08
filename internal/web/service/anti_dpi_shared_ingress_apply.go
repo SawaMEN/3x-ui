@@ -33,6 +33,7 @@ type sharedIngressMigrationRow struct {
 	SharedIngressMove
 	Protocol model.Protocol `json:"protocol"`
 	Tag      string         `json:"tag"`
+	Sidecar  *telemtVPNMigrationPlan `json:"sidecar,omitempty"`
 }
 
 type sharedIngressMigrationJournal struct {
@@ -117,7 +118,14 @@ func sharedIngressApplyProjection(rows []model.Inbound, req SharedIngressApplyRe
 		}
 		seen[move.ID], newPorts[move.NewPort] = true, true
 		projected[i] = candidate
-		journal.Moves = append(journal.Moves, sharedIngressMigrationRow{SharedIngressMove: move, Protocol: row.Protocol, Tag: row.Tag})
+		sidecar, _, err := sharedIngressSidecarMigration(row, move.PublicPort)
+		if err != nil {
+			return nil, nil, empty, err
+		}
+		if sidecar != nil {
+			sidecar.NewListen, sidecar.NewPort = move.NewListen, move.NewPort
+		}
+		journal.Moves = append(journal.Moves, sharedIngressMigrationRow{SharedIngressMove: move, Protocol: row.Protocol, Tag: row.Tag, Sidecar: sidecar})
 	}
 	plan, err := planSharedIngressRequest(projected, SharedIngressRequest{Groups: req.Groups})
 	if err != nil {
@@ -164,6 +172,7 @@ func stageSharedIngressMigration(req SharedIngressApplyRequest, coreType, expect
 			if refs != 0 {
 				return fmt.Errorf("inbound %d has dependent fallbacks", move.ID)
 			}
+			updates := map[string]any{"listen": move.NewListen, "port": move.NewPort}
 			for i := range projected {
 				if projected[i].Id != move.ID {
 					continue
@@ -175,9 +184,12 @@ func stageSharedIngressMigration(req SharedIngressApplyRequest, coreType, expect
 				if conflict != nil {
 					return errors.New(conflict.String())
 				}
+				if move.Sidecar != nil {
+					updates["settings"] = projected[i].Settings
+				}
 				break
 			}
-			if err := tx.Model(&model.Inbound{}).Where("id = ?", move.ID).Updates(map[string]any{"listen": move.NewListen, "port": move.NewPort}).Error; err != nil {
+			if err := tx.Model(&model.Inbound{}).Where("id = ?", move.ID).Updates(updates).Error; err != nil {
 				return err
 			}
 		}
@@ -227,6 +239,10 @@ func restoreSharedIngressMigrationRows() error {
 				return fmt.Errorf("inbound %d listener changed; refusing unsafe recovery", move.ID)
 			}
 			row.Listen, row.Port = move.OldListen, move.OldPort
+			row.Settings, err = restoreSharedIngressSidecarSettings(row.Settings, move.Sidecar)
+			if err != nil {
+				return err
+			}
 			conflict, err := checkPortConflictWithSharedIngress(tx, &row, row.Id, true)
 			if err != nil {
 				return err
@@ -234,7 +250,7 @@ func restoreSharedIngressMigrationRows() error {
 			if conflict != nil {
 				return errors.New(conflict.String())
 			}
-			if err := tx.Model(&model.Inbound{}).Where("id = ?", row.Id).Updates(map[string]any{"listen": row.Listen, "port": row.Port}).Error; err != nil {
+			if err := tx.Model(&model.Inbound{}).Where("id = ?", row.Id).Updates(map[string]any{"listen": row.Listen, "port": row.Port, "settings": row.Settings}).Error; err != nil {
 				return err
 			}
 		}
@@ -315,7 +331,7 @@ func restoreSharedIngressMigrationLocked() error {
 	TriggerFirewallSync()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	if err := NativeCore(coreType).Restart(ctx); err != nil {
+	if err := restartTelemtMigrationRuntime(ctx, NativeCore(coreType), sharedIngressSidecarMoves(journal)); err != nil {
 		return err
 	}
 	defer InvalidateSubData()
@@ -407,6 +423,15 @@ func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequ
 		if move.Protocol == model.NaiveProxy {
 			allowed = append(allowed, protocolserver.BinaryPath(model.NaiveProxy))
 		}
+		if move.Protocol == model.VetroffProxy {
+			allowed = append(allowed, telemtMigrationVetroffBinary())
+		}
+		if move.Protocol == model.TrustTunnel {
+			allowed = append(allowed, telemtMigrationTrustTunnelBinary())
+		}
+		if err := verifySharedIngressSidecar(ctx, move.Sidecar, false); err != nil {
+			return status, fmt.Errorf("inbound %d original UDP transport: %w", move.ID, err)
+		}
 		if err := sharedIngressVerifyOwner(ctx, move.OldPort, allowed...); err != nil {
 			return status, fmt.Errorf("inbound %d socket owner: %w", move.ID, err)
 		}
@@ -442,7 +467,7 @@ func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequ
 		out, statusErr := sharedIngressRuntimeStatus()
 		return out, errors.Join(cause, err, statusErr)
 	}
-	if err := core.Restart(ctx); err != nil {
+	if err := restartTelemtMigrationRuntime(ctx, core, sharedIngressSidecarMoves(journal)); err != nil {
 		return rollback(err)
 	}
 	for _, route := range plan.Routes {
@@ -463,6 +488,11 @@ func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequ
 			}
 		}
 	}
+	for _, move := range journal.Moves {
+		if err := verifySharedIngressSidecar(ctx, move.Sidecar, true); err != nil {
+			return rollback(fmt.Errorf("inbound %d UDP transport after migration: %w", move.ID, err))
+		}
+	}
 	out, err := startSharedIngressLocked(ctx)
 	if err != nil {
 		return rollback(err)
@@ -472,6 +502,11 @@ func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequ
 			if err := probe.verify(ctx, "127.0.0.1", route.PublicPort, coreType); err != nil {
 				return rollback(fmt.Errorf("published route %d: %w", route.ID, err))
 			}
+		}
+	}
+	for _, move := range journal.Moves {
+		if err := verifySharedIngressSidecar(ctx, move.Sidecar, true); err != nil {
+			return rollback(fmt.Errorf("inbound %d UDP transport after HAProxy startup: %w", move.ID, err))
 		}
 	}
 	if err := publishSharedIngress(plan); err != nil {

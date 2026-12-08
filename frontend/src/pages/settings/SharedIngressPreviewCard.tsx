@@ -471,8 +471,8 @@ export default function SharedIngressPreviewCard() {
           <Popconfirm
             title={l('Migrate and restart the VPN core?', 'Перенести и перезапустить VPN-ядро?')}
             description={l(
-              'Supported TCP TLS, VLESS REALITY and standalone ShadowTLS only. Client connections may disconnect; refresh subscriptions after migration.',
-              'Только совместимые TCP TLS, VLESS REALITY и standalone ShadowTLS. Подключения могут прерваться; обновите подписки после переноса.',
+              'Supported TCP TLS, VLESS REALITY, ShadowTLS and compatible VetrOFF/TrustTunnel. Client connections may disconnect; refresh subscriptions after migration.',
+              'Совместимые TCP TLS, VLESS REALITY, ShadowTLS и VetrOFF/TrustTunnel. Подключения могут прерваться; обновите подписки после переноса.',
             )}
             onConfirm={() => void applyMigration()}
           >

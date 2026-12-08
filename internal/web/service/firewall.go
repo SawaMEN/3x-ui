@@ -399,7 +399,7 @@ func (s *FirewallService) desiredRules(auto bool, safetyPort int) ([]FirewallRul
 			if sharedIngressPrivateFirewallInbound(&ib, selected) {
 				// The primary listener is loopback-only. Preserve explicitly
 				// separate public UDP listeners, not the internal backend port.
-				if udp := trustTunnelSeparateUDPListener(&ib); udp != nil {
+				if udp := independentUDPListener(&ib); udp != nil {
 					add(udp.Port, "udp", "inbound", label)
 				}
 				continue
