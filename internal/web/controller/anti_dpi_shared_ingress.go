@@ -62,3 +62,8 @@ func (a *SettingController) sharedIngressStop(c *gin.Context) {
 	status, err := service.StopSharedIngress()
 	jsonObj(c, status, err)
 }
+
+func (a *SettingController) sharedIngressInstall(c *gin.Context) {
+	status, err := service.InstallSharedIngressHAProxy(c.Request.Context())
+	jsonObj(c, status, err)
+}

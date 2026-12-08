@@ -64,10 +64,18 @@ func sharedIngressWriteNew(path string, data []byte, mode os.FileMode) error {
 }
 
 func sharedIngressLoadState() (string, error) {
+	return sharedIngressUnitLoadState(sharedIngressUnit)
+}
+
+func sharedIngressUnitLoadState(unit string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "systemctl", "show", "--property=LoadState", "--value", sharedIngressUnit).CombinedOutput()
-	return strings.TrimSpace(string(out)), err
+	out, err := exec.CommandContext(ctx, "systemctl", "show", "--property=LoadState", "--value", unit).CombinedOutput()
+	state := strings.TrimSpace(string(out))
+	if state == "not-found" && ctx.Err() == nil {
+		return state, nil
+	}
+	return state, err
 }
 
 func sharedIngressActiveState() (string, error) {
@@ -97,7 +105,7 @@ func removeSharedIngressRuntime() error {
 		}
 		state, err := sharedIngressActiveState()
 		if err != nil || (state != "inactive" && state != "failed") {
-			return fmt.Errorf("shared ingress is not confirmed stopped: %s (%v)", state, err)
+			return fmt.Errorf("shared ingress is not confirmed stopped: %s: %w", state, err)
 		}
 		if err := os.Remove(sharedIngressUnitPath); err != nil {
 			return err
@@ -108,7 +116,7 @@ func removeSharedIngressRuntime() error {
 	}
 	state, err := sharedIngressLoadState()
 	if err != nil || state != "not-found" {
-		return fmt.Errorf("shared ingress unit still exists: %s (%v)", state, err)
+		return fmt.Errorf("shared ingress unit still exists: %s: %w", state, err)
 	}
 	if err := os.Remove(sharedIngressConfigPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -157,7 +165,7 @@ func StartSharedIngress(ctx context.Context) (SharedIngressRuntime, error) {
 	}
 	state, err := sharedIngressLoadState()
 	if err != nil || state != "not-found" {
-		return out, fmt.Errorf("refusing to replace existing systemd unit: %s (%v)", state, err)
+		return out, fmt.Errorf("refusing to replace existing systemd unit: %s: %w", state, err)
 	}
 	if _, err := os.Lstat(sharedIngressUnitPath); !errors.Is(err, os.ErrNotExist) {
 		return out, fmt.Errorf("refusing to replace existing unit file")
@@ -199,7 +207,7 @@ func StartSharedIngress(ctx context.Context) (SharedIngressRuntime, error) {
 	}
 	out, err = sharedIngressRuntimeStatus()
 	if err != nil || !out.Running {
-		return rollback(fmt.Errorf("HAProxy service failed to stay active: %v", err))
+		return rollback(fmt.Errorf("HAProxy service failed to stay active: %w", err))
 	}
 	return out, nil
 }

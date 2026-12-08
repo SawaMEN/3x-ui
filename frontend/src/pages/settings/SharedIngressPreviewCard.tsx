@@ -1,5 +1,16 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Input, InputNumber, Select, Space, Switch, Typography } from 'antd';
+import {
+  Alert,
+  Button,
+  Card,
+  Input,
+  InputNumber,
+  Popconfirm,
+  Select,
+  Space,
+  Switch,
+  Typography,
+} from 'antd';
 import { useTranslation } from 'react-i18next';
 import { HttpUtil } from '@/utils';
 
@@ -73,7 +84,7 @@ export default function SharedIngressPreviewCard() {
   const [saved, setSaved] = useState(false);
   const [runtime, setRuntime] = useState<Runtime>();
 
-  async function manage(action: 'runtime' | 'start' | 'stop') {
+  async function manage(action: 'runtime' | 'start' | 'stop' | 'install') {
     if (busy) return;
     setBusy(true);
     setError('');
@@ -202,7 +213,9 @@ export default function SharedIngressPreviewCard() {
             {l('Load saved groups', 'Загрузить сохранённые группы')}
           </Button>
           <Button
-            disabled={busy || runtime?.managed || !valid || groups.some((group) => !group.inboundIds.length)}
+            disabled={
+              busy || runtime?.managed || !valid || groups.some((group) => !group.inboundIds.length)
+            }
             onClick={() => void draft('save')}
           >
             {l('Save and reserve ports', 'Сохранить и зарезервировать порты')}
@@ -226,6 +239,23 @@ export default function SharedIngressPreviewCard() {
             {l('Stop and clean up', 'Остановить и очистить')}
           </Button>
         </Space>
+        {runtime && !runtime.installed && (
+          <Popconfirm
+            title={l(
+              'Install HAProxy from the system repository?',
+              'Установить HAProxy из системного репозитория?',
+            )}
+            description={l(
+              'The new stock service will stay masked. Existing services are not changed.',
+              'Новая штатная служба останется заблокированной. Существующие службы не изменяются.',
+            )}
+            onConfirm={() => void manage('install')}
+          >
+            <Button disabled={busy || runtime.managed}>
+              {l('Install HAProxy', 'Установить HAProxy')}
+            </Button>
+          </Popconfirm>
+        )}
         {runtime && (
           <Alert
             type={runtime.running ? 'success' : 'info'}
@@ -236,7 +266,10 @@ export default function SharedIngressPreviewCard() {
             }
             description={
               runtime.managed
-                ? l('Stop before editing saved groups.', 'Остановите службу перед изменением групп.')
+                ? l(
+                    'Stop before editing saved groups.',
+                    'Остановите службу перед изменением групп.',
+                  )
                 : undefined
             }
           />
@@ -393,7 +426,10 @@ export default function SharedIngressPreviewCard() {
             )}
             <Alert
               type="info"
-              title={l('Save groups and start the service separately.', 'Сохраните группы и запустите службу отдельно.')}
+              title={l(
+                'Save groups and start the service separately.',
+                'Сохраните группы и запустите службу отдельно.',
+              )}
             />
           </>
         )}

@@ -23773,6 +23773,36 @@
         }
       }
     },
+    "/panel/api/setting/anti-dpi/shared-ingress/install": {
+      "post": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Install HAProxy from the distribution repository for independent shared ingress.",
+        "operationId": "post_panel_api_setting_anti_dpi_shared_ingress_install",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/setting/zapret2/status": {
       "get": {
         "tags": [
