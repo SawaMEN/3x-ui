@@ -35,7 +35,7 @@ func planTrustTunnelRedirect(inst Instance) (trustTunnelRedirectPlan, error) {
 	}
 	ip := net.ParseIP(original.Listen)
 	if ip == nil || ip.IsLoopback() || ip.IsMulticast() || ip.IsLinkLocalUnicast() ||
-		original.Port != 443 {
+		original.Port < 1 || original.Port > 65535 {
 		return trustTunnelRedirectPlan{}, fmt.Errorf("unsupported public TrustTunnel redirect address or port")
 	}
 	// The panel stores a loopback TCP bind for HAProxy and a public QUIC
@@ -64,7 +64,7 @@ func renderTrustTunnelRedirectRules(inst Instance) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	host, _, err := net.SplitHostPort(plan.PublicBind)
+	host, publicPort, err := net.SplitHostPort(plan.PublicBind)
 	if err != nil {
 		return "", err
 	}
@@ -90,13 +90,13 @@ func renderTrustTunnelRedirectRules(inst Instance) (string, error) {
 	fmt.Fprintf(&rules, "add chain %s %s redirect_udp { type nat hook prerouting priority dstnat; policy accept; }\n", plan.Family, plan.Table)
 	// Never redirect transit traffic or traffic addressed to another local IP
 	// when the operator selected one explicit public bind.
-	fmt.Fprintf(&rules, "add rule %s %s redirect_udp iifname != \"lo\" fib daddr type local %sudp dport 443 redirect to :%d\n", plan.Family, plan.Table, addressMatch, port)
+	fmt.Fprintf(&rules, "add rule %s %s redirect_udp iifname != \"lo\" fib daddr type local %sudp dport %s redirect to :%d\n", plan.Family, plan.Table, addressMatch, publicPort, port)
 	fmt.Fprintf(&rules, "add chain %s %s guard_internal { type filter hook input priority -10; policy accept; }\n", plan.Family, plan.Table)
 	// Drop non-loopback direct TCP. Allow UDP only when conntrack confirms
 	// destination NAT from the reserved public port; all other remote access
 	// to the internal port is dropped. A return does not override other chains.
 	fmt.Fprintf(&rules, "add rule %s %s guard_internal iifname != \"lo\" tcp dport %d drop\n", plan.Family, plan.Table, port)
-	fmt.Fprintf(&rules, "add rule %s %s guard_internal iifname != \"lo\" udp dport %d ct status dnat ct original proto-dst 443 %sreturn\n", plan.Family, plan.Table, port, originalMatch)
+	fmt.Fprintf(&rules, "add rule %s %s guard_internal iifname != \"lo\" udp dport %d ct status dnat ct original proto-dst %s %sreturn\n", plan.Family, plan.Table, port, publicPort, originalMatch)
 	fmt.Fprintf(&rules, "add rule %s %s guard_internal iifname != \"lo\" udp dport %d drop\n", plan.Family, plan.Table, port)
 	return rules.String(), nil
 }

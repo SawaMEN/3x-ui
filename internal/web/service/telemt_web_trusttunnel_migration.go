@@ -20,7 +20,7 @@ func validateTelemtTrustTunnelMove(move telemtVPNMigrationPlan) error {
 	if host == "" {
 		host = "0.0.0.0"
 	}
-	if move.Protocol != string(model.TrustTunnel) || move.OldPort != 443 || net.ParseIP(host) == nil ||
+	if move.Protocol != string(model.TrustTunnel) || move.OldPort < 1 || move.OldPort > 65535 || net.ParseIP(host) == nil ||
 		move.TrustTunnelQUICBind != net.JoinHostPort(host, strconv.Itoa(move.OldPort)) {
 		return errors.New("invalid TrustTunnel QUIC migration journal entry")
 	}
@@ -101,7 +101,7 @@ func verifyTelemtTrustTunnelTransport(ctx context.Context, move telemtVPNMigrati
 	}
 	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(probe, "ss", "-lunpH", "sport = :443").Output()
+	output, err := exec.CommandContext(probe, "ss", "-lunpH", "sport = :"+strconv.Itoa(move.OldPort)).Output()
 	if err != nil {
 		return fmt.Errorf("inspect managed TrustTunnel QUIC socket: %w", err)
 	}

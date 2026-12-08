@@ -71,7 +71,8 @@ func TestTrustTunnelOfficialRedirectRejectsUnsupported(t *testing.T) {
 		func(i *Instance) { i.Port = 443 },
 		func(i *Instance) { i.TrustTunnelQUICBind = "[fe80::1]:443" },
 		func(i *Instance) { i.TrustTunnelQUICBind = "127.0.0.1:443" },
-		func(i *Instance) { i.TrustTunnelQUICBind = "0.0.0.0:444" },
+		func(i *Instance) { i.TrustTunnelQUICBind = "0.0.0.0:0" },
+		func(i *Instance) { i.TrustTunnelQUICBind = "0.0.0.0:65536" },
 		func(i *Instance) { i.Settings.TrustTunnelTCPOnly = true },
 		func(i *Instance) { i.Listen = "0.0.0.0" },
 	} {
@@ -145,5 +146,25 @@ func TestTrustTunnelIPv6WildcardDoesNotCaptureIPv4(t *testing.T) {
 	if !strings.Contains(rules, "meta nfproto ipv6 udp dport 443 redirect") ||
 		!strings.Contains(rules, "ct original proto-dst 443 meta nfproto ipv6 return") {
 		t.Fatal("IPv6 wildcard must not capture IPv4", rules)
+	}
+}
+
+func TestTrustTunnelOfficialCustomPublicPorts(t *testing.T) {
+	for _, bind := range []string{"0.0.0.0:2053", "[::]:2053", "192.0.2.12:2053", "[2001:db8::1]:2053"} {
+		inst := redirectFixture()
+		inst.TrustTunnelQUICBind = bind
+		inst.Settings.TrustTunnelQUICBind = bind
+		if err := checkTrustTunnelRedirectBind(bind); err != nil {
+			t.Fatal(err)
+		}
+		rules, err := renderTrustTunnelRedirectRules(inst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(rules, "udp dport 2053 redirect to :18200") ||
+			!strings.Contains(rules, "ct original proto-dst 2053 ") ||
+			strings.Contains(rules, "proto-dst 443") {
+			t.Fatalf("wrong custom port rules for %s: %s", bind, rules)
+		}
 	}
 }

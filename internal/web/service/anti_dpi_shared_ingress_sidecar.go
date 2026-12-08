@@ -34,10 +34,10 @@ func sharedIngressSidecarMigration(row model.Inbound, publicPort int) (*telemtVP
 		if inboundTransports(row.Protocol, row.StreamSettings, row.Settings) == transportTCP && trustTunnelSeparateUDPListener(&row) == nil {
 			return move, row.Settings, nil
 		}
-		// The existing official-core redirect implementation is specifically
-		// for UDP 443. Do not silently relocate QUIC to a different port.
-		if publicPort != 443 || row.Port != 443 || trustTunnelSeparateUDPListener(&row) != nil {
-			return nil, "", fmt.Errorf("combined TrustTunnel migration requires original and public port 443")
+		// Keep the original public UDP endpoint: clients must retain the
+		// same port for both transports, irrespective of the port number.
+		if publicPort < 1 || publicPort > 65535 || row.Port != publicPort || trustTunnelSeparateUDPListener(&row) != nil {
+			return nil, "", fmt.Errorf("combined TrustTunnel migration requires the original public port")
 		}
 		host := strings.Trim(row.Listen, "[]")
 		if host == "" {
@@ -47,7 +47,7 @@ func sharedIngressSidecarMigration(row model.Inbound, publicPort int) (*telemtVP
 		if ip == nil || ip.IsLoopback() {
 			return nil, "", fmt.Errorf("TrustTunnel requires a public QUIC bind")
 		}
-		move.TrustTunnelQUICBind = net.JoinHostPort(host, "443")
+		move.TrustTunnelQUICBind = net.JoinHostPort(host, strconv.Itoa(publicPort))
 		settings, err := patchTelemtTrustTunnelBind(row.Settings, *move, false)
 		return move, settings, err
 	default:

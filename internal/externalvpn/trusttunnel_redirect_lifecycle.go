@@ -48,8 +48,9 @@ func trustTunnelRedirectMode(ctx context.Context) (bool, error) {
 func checkTrustTunnelRedirectBind(bind string) error {
 	host, port, err := net.SplitHostPort(bind)
 	ip := net.ParseIP(host)
-	if err != nil || port != "443" || ip == nil || ip.IsLoopback() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
-		return errors.New("TrustTunnel redirect requires a valid public UDP 443 address")
+	number, portErr := strconv.Atoi(port)
+	if err != nil || portErr != nil || number < 1 || number > 65535 || ip == nil || ip.IsLoopback() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
+		return errors.New("TrustTunnel redirect requires a valid public UDP bind")
 	}
 	return nil
 }

@@ -98,10 +98,32 @@ func TestAntiDPISharedIngressSidecarTrustTunnel(t *testing.T) {
 		t.Fatalf("TrustTunnel plan: %v", err)
 	}
 	if _, _, err := sharedIngressSidecarMigration(row, 2053); err == nil {
-		t.Fatal("unsupported QUIC redirect port accepted")
+		t.Fatal("changing the original QUIC port was accepted")
 	}
 	restored, err := restoreSharedIngressSidecarSettings(settings, move)
 	if err != nil || strings.Contains(restored, "trustTunnelQuicBind") {
 		t.Fatalf("TrustTunnel rollback: %v", err)
+	}
+}
+
+func TestAntiDPISharedIngressTrustTunnelCustomPort(t *testing.T) {
+	port := 2053
+	row := sharedIngressFixture(1, port, "vpn.example.com")
+	row.Protocol = model.TrustTunnel
+	row.Listen = "0.0.0.0"
+	row.Settings = `{"hostname":"vpn.example.com","trustTunnelTcpOnly":false,"clients":[]}`
+	move, settings, err := sharedIngressSidecarMigration(row, port)
+	if err != nil || move.TrustTunnelQUICBind != "0.0.0.0:2053" {
+		t.Fatalf("custom TrustTunnel migration: %v", err)
+	}
+	row.Settings = settings
+	row.Listen, row.Port = "127.0.0.1", 18200
+	udp := independentUDPListener(&row)
+	if udp == nil || udp.Port != port {
+		t.Fatal("custom UDP port was not retained")
+	}
+	restored, err := restoreSharedIngressSidecarSettings(settings, move)
+	if err != nil || strings.Contains(restored, "trustTunnelQuicBind") {
+		t.Fatalf("custom TrustTunnel rollback: %v", err)
 	}
 }

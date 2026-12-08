@@ -3,8 +3,11 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 )
 
 // Do not trust a prefix alone: require the actual ownership chain from the
@@ -30,15 +33,36 @@ func trustTunnelOwnedFirewallTables(items []map[string]json.RawMessage) map[stri
 	return owned
 }
 
-func trustTunnelRedirectFirewallRules(ports []int) string {
+func trustTunnelRedirectFirewallRules(publicPort int, ports []int) string {
+	if publicPort < 1 || publicPort > 65535 {
+		return ""
+	}
 	var out strings.Builder
 	seen := map[int]bool{}
 	for _, port := range ports {
-		if port < 1 || port > 65535 || port == 443 || seen[port] {
+		if port < 1 || port > 65535 || port == publicPort || seen[port] {
 			continue
 		}
 		seen[port] = true
-		fmt.Fprintf(&out, "  ct status dnat udp dport %d ct original proto-dst 443 accept\n", port)
+		fmt.Fprintf(&out, "  ct status dnat udp dport %d ct original proto-dst %d accept\n", port, publicPort)
 	}
 	return out.String()
+}
+
+func addTrustTunnelRedirectTargets(byKey map[string]FirewallRule, rows []model.Inbound) {
+	for i := range rows {
+		row := &rows[i]
+		udp := trustTunnelSeparateUDPListener(row)
+		if !row.Enable || row.NodeID != nil || udp == nil || row.Port < 1 || row.Port > 65535 || row.Port == udp.Port {
+			continue
+		}
+		key := firewallRuleKey(udp.Port, "udp")
+		rule, ok := byKey[key]
+		if !ok {
+			continue
+		}
+		rule.TrustTunnelRedirectPorts = append(rule.TrustTunnelRedirectPorts, row.Port)
+		sort.Ints(rule.TrustTunnelRedirectPorts)
+		byKey[key] = rule
+	}
 }
