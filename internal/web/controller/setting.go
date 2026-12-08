@@ -150,6 +150,7 @@ func (a *SettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/anti-dpi/shared-ingress/install", a.sharedIngressInstall)
 	g.POST("/anti-dpi/shared-ingress/apply", a.sharedIngressApply)
 	g.POST("/anti-dpi/shared-ingress/restore", a.sharedIngressRestore)
+	g.POST("/anti-dpi/shared-ingress/autostart", a.sharedIngressAutostart)
 	g.POST("/zapret2/update", a.zapret2Update)
 	g.POST("/zapret2/remove", a.zapret2Remove)
 	g.POST("/zapret2/diagnose", a.zapret2Diagnose)

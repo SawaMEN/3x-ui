@@ -25,6 +25,7 @@ type SharedIngressRuntime struct {
 	Managed   bool `json:"managed"`
 	Running   bool `json:"running"`
 	Migrated  bool `json:"migrated"`
+	Autostart bool `json:"autostart"`
 }
 
 func sharedIngressJournalPresent() (bool, error) {
@@ -43,6 +44,10 @@ func sharedIngressRuntimeStatus() (SharedIngressRuntime, error) {
 		return out, err
 	}
 	out.Running = out.Managed && systemctl("is-active", "--quiet", sharedIngressUnit) == nil
+	out.Autostart, err = sharedIngressAutostartEnabled()
+	if err != nil {
+		return out, err
+	}
 	if db := database.GetDB(); db != nil {
 		journal, err := readSharedIngressMigration(db)
 		if err != nil {
@@ -127,6 +132,9 @@ func removeSharedIngressRuntime() error {
 	state, err := sharedIngressLoadState()
 	if err != nil || state != "not-found" {
 		return fmt.Errorf("shared ingress unit still exists: %s: %w", state, err)
+	}
+	if err := clearSharedIngressAutostart(); err != nil {
+		return err
 	}
 	if err := unpublishSharedIngress(); err != nil {
 		return err

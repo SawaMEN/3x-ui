@@ -3931,6 +3931,11 @@ export const sections: readonly Section[] = [
         summary: 'Stop shared ingress and restore original migrated listeners.',
       },
       {
+        method: 'POST',
+        path: '/panel/api/setting/anti-dpi/shared-ingress/autostart',
+        summary: 'Enable or disable verified shared ingress startup with the panel.',
+      },
+      {
         method: 'GET',
         path: '/panel/api/setting/zapret2/status',
         summary: 'Return official zapret2 installation state, version and upgrade availability.',

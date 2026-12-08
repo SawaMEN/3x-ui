@@ -184,6 +184,9 @@ func runWebServer() {
 	if err := service.StartDomainFront(); err != nil {
 		logger.Warning("Domain HTTPS gateway: ", err)
 	}
+	if err := service.RecoverSharedIngressAutostart(context.Background()); err != nil {
+		logger.Warning("Shared ingress autostart failed; inspect Anti-DPI settings: ", err)
+	}
 
 	var stopTunnelHealthMonitor context.CancelFunc
 	monitorCfg := tunnelmonitor.ConfigFromEnv()

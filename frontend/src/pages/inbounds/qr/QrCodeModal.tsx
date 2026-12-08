@@ -183,12 +183,7 @@ export default function QrCodeModal({
     sharedLoopbackLink(dbInbound),
   );
   const displayLinks = useMemo(
-    () =>
-      usesServerLinks(dbInbound)
-        ? maxChannels.only
-          ? []
-          : (serverLinks.data ?? [])
-        : links,
+    () => (usesServerLinks(dbInbound) ? (maxChannels.only ? [] : (serverLinks.data ?? [])) : links),
     [dbInbound, serverLinks.data, links, maxChannels.only],
   );
 

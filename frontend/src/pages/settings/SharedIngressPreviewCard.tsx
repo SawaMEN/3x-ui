@@ -55,7 +55,13 @@ type Validation = {
   unit?: string;
   diagnostic?: string;
 };
-type Runtime = { installed: boolean; managed: boolean; running: boolean; migrated: boolean };
+type Runtime = {
+  installed: boolean;
+  managed: boolean;
+  running: boolean;
+  migrated: boolean;
+  autostart: boolean;
+};
 type Draft = { groups: Omit<Group, 'key'>[] };
 type Group = {
   key: number;
@@ -105,6 +111,25 @@ export default function SharedIngressPreviewCard() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setRuntime(undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setAutostart(enabled: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await HttpUtil.post<Runtime>(
+        api + '/autostart',
+        { enabled },
+        { silent: true },
+      );
+      if (!result?.success || !result.obj) throw new Error(result?.msg || 'Autostart failed');
+      setRuntime(result.obj);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -243,8 +268,8 @@ export default function SharedIngressPreviewCard() {
       <Space orientation="vertical" style={{ width: '100%' }}>
         <Typography.Text type="secondary">
           {l(
-            'Start saved groups only after preparing all local backends. Boot autostart is disabled.',
-            'Запуск сохранённых групп только после подготовки локальных подключений. Автозапуск отключён.',
+            'Start saved groups only after preparing all local backends. Autostart is optional.',
+            'Запуск сохранённых групп только после подготовки локальных подключений. Автозапуск настраивается отдельно.',
           )}
         </Typography.Text>
         <Space wrap>
@@ -278,6 +303,16 @@ export default function SharedIngressPreviewCard() {
             {l('Stop and clean up', 'Остановить и очистить')}
           </Button>
         </Space>
+        {runtime?.managed && (
+          <Space>
+            <Typography.Text>{l('Start with panel', 'Запускать вместе с панелью')}</Typography.Text>
+            <Switch
+              checked={runtime.autostart}
+              disabled={busy || (!runtime.running && !runtime.autostart)}
+              onChange={(enabled) => void setAutostart(enabled)}
+            />
+          </Space>
+        )}
         {runtime && !runtime.installed && (
           <Popconfirm
             title={l(

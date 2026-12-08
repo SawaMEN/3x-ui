@@ -46,12 +46,8 @@ func unpublishSharedIngress() error {
 // Read once per subscription request. Never treat a saved draft, a stale
 // config, a changed unit, or a stopped service as a published route.
 func sharedIngressPublishedRoutes() map[int]SharedIngressRoute {
-	raw, err := os.ReadFile(sharedIngressPublicationPath)
+	publication, err := readSharedIngressPublication()
 	if err != nil {
-		return nil
-	}
-	var publication sharedIngressPublication
-	if json.Unmarshal(raw, &publication) != nil || len(publication.Routes) == 0 {
 		return nil
 	}
 	unit, err := os.ReadFile(sharedIngressUnitPath)
@@ -131,4 +127,19 @@ func SharedIngressHosts(inbounds []*model.Inbound) (map[int][]*model.Host, error
 		}
 	}
 	return out, nil
+}
+
+func readSharedIngressPublication() (sharedIngressPublication, error) {
+	var publication sharedIngressPublication
+	raw, err := os.ReadFile(sharedIngressPublicationPath)
+	if err != nil {
+		return publication, err
+	}
+	if err := json.Unmarshal(raw, &publication); err != nil {
+		return publication, err
+	}
+	if publication.Config == "" || len(publication.Routes) == 0 {
+		return publication, fmt.Errorf("empty shared ingress publication")
+	}
+	return publication, nil
 }

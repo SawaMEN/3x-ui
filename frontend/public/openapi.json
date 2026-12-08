@@ -23863,6 +23863,36 @@
         }
       }
     },
+    "/panel/api/setting/anti-dpi/shared-ingress/autostart": {
+      "post": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Enable or disable verified shared ingress startup with the panel.",
+        "operationId": "post_panel_api_setting_anti_dpi_shared_ingress_autostart",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/setting/zapret2/status": {
       "get": {
         "tags": [

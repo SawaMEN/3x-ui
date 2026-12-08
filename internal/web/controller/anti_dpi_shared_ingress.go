@@ -83,3 +83,16 @@ func (a *SettingController) sharedIngressRestore(c *gin.Context) {
 	status, err := service.RestoreSharedIngressMigration()
 	jsonObj(c, status, err)
 }
+
+func (a *SettingController) sharedIngressAutostart(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	var req struct {
+		Enabled *bool `json:"enabled" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	status, err := service.SetSharedIngressAutostart(c.Request.Context(), *req.Enabled)
+	jsonObj(c, status, err)
+}
