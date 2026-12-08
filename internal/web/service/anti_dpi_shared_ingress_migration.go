@@ -20,14 +20,14 @@ type SharedIngressMove struct {
 	Revision   string `json:"revision"`
 }
 
-// Only straightforward TCP listeners are proposed here. UDP/mixed and
-// sidecar protocols need their dedicated migration and verification paths.
+// Only TCP listeners with supported verification are proposed here.
+// Independent UDP and external sidecars require dedicated migration paths.
 func sharedIngressMigrationCandidate(in model.Inbound, domain string, publicPort int) (model.Inbound, bool) {
 	if in.NodeID != nil || !in.Enable || in.Port < 1 || in.Port > 65535 {
 		return in, false
 	}
 	switch in.Protocol {
-	case model.VLESS, model.VMESS, model.Trojan, model.Shadowsocks, model.AnyTLS, model.NaiveProxy, model.MASQUE:
+	case model.VLESS, model.VMESS, model.Trojan, model.Shadowsocks, model.AnyTLS, model.NaiveProxy, model.MASQUE, model.ShadowTLS:
 	default:
 		return in, false
 	}
@@ -58,8 +58,8 @@ func sharedIngressMigrationCandidate(in model.Inbound, domain string, publicPort
 	if in.Port == publicPort {
 		in.Port++
 	}
-	_, _, public, _, err := sharedIngressProxyEndpoint(&in, domain, publicPort)
-	return in, err == nil && public != ""
+	_, _, public, security, err := sharedIngressProxyEndpoint(&in, domain, publicPort)
+	return in, err == nil && public != "" && sharedIngressMigrationSecuritySupported(in.Protocol, security)
 }
 
 func suggestSharedIngressMoves(ctx context.Context, rows []model.Inbound, req SharedIngressRequest) ([]SharedIngressMove, error) {
@@ -109,4 +109,15 @@ func suggestSharedIngressMoves(ctx context.Context, rows []model.Inbound, req Sh
 		}
 	}
 	return moves, nil
+}
+
+func sharedIngressMigrationSecuritySupported(protocol model.Protocol, security string) bool {
+	switch protocol {
+	case model.VLESS:
+		return security == "tls" || security == "reality"
+	case model.VMESS, model.Trojan, model.Shadowsocks, model.AnyTLS, model.NaiveProxy, model.MASQUE, model.ShadowTLS:
+		return security == "tls"
+	default:
+		return false
+	}
 }

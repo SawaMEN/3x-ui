@@ -19,6 +19,7 @@ import (
 
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
+	"github.com/SawaMEN/3x-ui/v3/internal/protocolserver"
 )
 
 const sharedIngressMigrationKey = "sharedIngressMigrationV1"
@@ -58,9 +59,8 @@ func readSharedIngressMigration(db *gorm.DB) (*sharedIngressMigrationJournal, er
 	return &journal, nil
 }
 
-// Initially restrict changes to plain native TLS listeners. Other protocols
-// can already use prepared loopback listeners, but require distinct probes
-// and dependency handling before automatic migration.
+// Only supported TCP listeners may be moved. Authenticated REALITY and
+// ShadowTLS checks are performed before changes and after activation.
 func sharedIngressApplyProjection(rows []model.Inbound, req SharedIngressApplyRequest) ([]model.Inbound, *sharedIngressMigrationJournal, SharedIngressPreview, error) {
 	var empty SharedIngressPreview
 	if len(req.Groups) == 0 || len(req.Groups) > sharedIngressMaxGroups || len(req.Moves) == 0 || len(req.Moves) > 256 {
@@ -98,11 +98,6 @@ func sharedIngressApplyProjection(rows []model.Inbound, req SharedIngressApplyRe
 		if row.Listen != move.OldListen || row.Port != move.OldPort || telemtVPNMigrationRevision(row) != move.Revision {
 			return nil, nil, empty, fmt.Errorf("inbound %d changed; refresh the preview", row.Id)
 		}
-		switch row.Protocol {
-		case model.VLESS, model.VMESS, model.Trojan:
-		default:
-			return nil, nil, empty, fmt.Errorf("inbound %d requires manual migration", row.Id)
-		}
 		candidate, ok := sharedIngressMigrationCandidate(row, strings.ToLower(strings.TrimSpace(group.PublicDomain)), move.PublicPort)
 		if !ok {
 			return nil, nil, empty, fmt.Errorf("inbound %d cannot be migrated automatically", row.Id)
@@ -112,8 +107,8 @@ func sharedIngressApplyProjection(rows []model.Inbound, req SharedIngressApplyRe
 		if err != nil {
 			return nil, nil, empty, err
 		}
-		if security != "tls" {
-			return nil, nil, empty, fmt.Errorf("inbound %d needs a dedicated REALITY or other protocol probe", row.Id)
+		if !sharedIngressMigrationSecuritySupported(row.Protocol, security) {
+			return nil, nil, empty, fmt.Errorf("inbound %d requires manual migration", row.Id)
 		}
 		for _, other := range rows {
 			if port, _ := spansOverlap(inboundListenerSpans(&other), []listenerSpan{{move.NewPort, move.NewPort, transportTCP}}); port > 0 {
@@ -247,14 +242,14 @@ func restoreSharedIngressMigrationRows() error {
 	})
 }
 
-func sharedIngressVerifyOwner(ctx context.Context, port int, binary string) error {
+func sharedIngressVerifyOwner(ctx context.Context, port int, binaries ...string) error {
 	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	output, err := exec.CommandContext(probe, "ss", "-lntpH", fmt.Sprintf("sport = :%d", port)).Output()
 	if err != nil {
 		return err
 	}
-	return validateTelemtVPNListenerOwners(strings.Split(string(output), "\n"), []string{binary}, func(pid string) (string, error) {
+	return validateTelemtVPNListenerOwners(strings.Split(string(output), "\n"), binaries, func(pid string) (string, error) {
 		return os.Readlink(filepath.Join("/proc", pid, "exe"))
 	})
 }
@@ -405,11 +400,17 @@ func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequ
 	if _, err := checkSharedIngressBinary(ctx, binary, plan.Config); err != nil {
 		return status, err
 	}
-	certs := map[int][]byte{}
+	probes := make(map[int]sharedIngressMigrationProbe)
+	owners := make(map[int][]string)
 	for _, move := range journal.Moves {
-		if err := sharedIngressVerifyOwner(ctx, move.OldPort, core.BinaryPath()); err != nil {
+		allowed := []string{core.BinaryPath()}
+		if move.Protocol == model.NaiveProxy {
+			allowed = append(allowed, protocolserver.BinaryPath(model.NaiveProxy))
+		}
+		if err := sharedIngressVerifyOwner(ctx, move.OldPort, allowed...); err != nil {
 			return status, fmt.Errorf("inbound %d socket owner: %w", move.ID, err)
 		}
+		owners[move.ID] = allowed
 		if !telemtWebPortAvailable(move.NewPort) {
 			return status, fmt.Errorf("backend port %d is occupied", move.NewPort)
 		}
@@ -417,12 +418,18 @@ func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequ
 			if route.ID != move.ID {
 				continue
 			}
-			address := net.JoinHostPort(telemtRealityOriginalProbeHost(move.OldListen), strconv.Itoa(move.OldPort))
-			cert, err := sharedIngressLocalLeaf(ctx, address, route.SNI, nil)
-			if err != nil {
-				return status, fmt.Errorf("original TLS listener %d: %w", move.ID, err)
+			var row model.Inbound
+			if err := db.First(&row, move.ID).Error; err != nil {
+				return status, err
 			}
-			certs[move.ID] = cert
+			if telemtVPNMigrationRevision(row) != move.Revision {
+				return status, fmt.Errorf("inbound %d changed; refresh the preview", move.ID)
+			}
+			probe, err := newSharedIngressMigrationProbe(ctx, &row, route, coreType)
+			if err != nil {
+				return status, fmt.Errorf("original listener %d: %w", move.ID, err)
+			}
+			probes[move.ID] = probe
 		}
 	}
 	if err := stageSharedIngressMigration(req, coreType, plan.Config); err != nil {
@@ -439,8 +446,19 @@ func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequ
 		return rollback(err)
 	}
 	for _, route := range plan.Routes {
-		if cert := certs[route.ID]; cert != nil {
-			if _, err := sharedIngressLocalLeaf(ctx, route.Backend, route.SNI, cert); err != nil {
+		if probe, ok := probes[route.ID]; ok {
+			host, portText, err := net.SplitHostPort(route.Backend)
+			if err != nil {
+				return rollback(err)
+			}
+			port, err := strconv.Atoi(portText)
+			if err != nil {
+				return rollback(err)
+			}
+			if err := sharedIngressVerifyOwner(ctx, port, owners[route.ID]...); err != nil {
+				return rollback(fmt.Errorf("migrated backend %d owner: %w", route.ID, err))
+			}
+			if err := probe.verify(ctx, host, port, coreType); err != nil {
 				return rollback(fmt.Errorf("migrated backend %d: %w", route.ID, err))
 			}
 		}
@@ -450,9 +468,8 @@ func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequ
 		return rollback(err)
 	}
 	for _, route := range plan.Routes {
-		if cert := certs[route.ID]; cert != nil {
-			address := net.JoinHostPort("127.0.0.1", strconv.Itoa(route.PublicPort))
-			if _, err := sharedIngressLocalLeaf(ctx, address, route.SNI, cert); err != nil {
+		if probe, ok := probes[route.ID]; ok {
+			if err := probe.verify(ctx, "127.0.0.1", route.PublicPort, coreType); err != nil {
 				return rollback(fmt.Errorf("published route %d: %w", route.ID, err))
 			}
 		}

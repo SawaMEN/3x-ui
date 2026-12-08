@@ -31,3 +31,37 @@ func TestAntiDPISharedIngressApplyProjection(t *testing.T) {
 		t.Fatal("public port accepted as backend")
 	}
 }
+
+func TestAntiDPISharedIngressMigrationSecurity(t *testing.T) {
+	for _, protocol := range []model.Protocol{model.VLESS, model.VMESS, model.Trojan, model.Shadowsocks, model.AnyTLS, model.NaiveProxy, model.MASQUE, model.ShadowTLS} {
+		if !sharedIngressMigrationSecuritySupported(protocol, "tls") {
+			t.Fatalf("TLS migration rejected: %s", protocol)
+		}
+		if sharedIngressMigrationSecuritySupported(protocol, "reality") != (protocol == model.VLESS) {
+			t.Fatalf("unexpected REALITY eligibility: %s", protocol)
+		}
+		if sharedIngressMigrationSecuritySupported(protocol, "none") {
+			t.Fatalf("unencrypted migration accepted: %s", protocol)
+		}
+	}
+	for _, protocol := range []model.Protocol{model.TrustTunnel, model.VetroffProxy, model.TUIC, model.WireGuard} {
+		if sharedIngressMigrationSecuritySupported(protocol, "tls") {
+			t.Fatalf("unsupported automatic migration accepted: %s", protocol)
+		}
+	}
+	port := 2053
+	row := sharedIngressFixture(1, port, "vpn.example.com")
+	row.Listen = "0.0.0.0"
+	row.StreamSettings = `{"network":"tcp","security":"reality","realitySettings":{"serverNames":["cover.example.com"]}}`
+	req := SharedIngressApplyRequest{
+		Groups: []SharedIngressRequest{{Port: &port, PublicDomain: "vpn.example.com", InboundIDs: []int{1}}},
+		Moves: []SharedIngressMove{{
+			ID: 1, PublicPort: port, OldListen: row.Listen, OldPort: port,
+			NewListen: "127.0.0.1", NewPort: 18200, Revision: telemtVPNMigrationRevision(row),
+		}},
+	}
+	_, _, plan, err := sharedIngressApplyProjection([]model.Inbound{row}, req)
+	if err != nil || len(plan.Routes) != 1 || plan.Routes[0].Security != "reality" {
+		t.Fatalf("REALITY projection failed: %v", err)
+	}
+}
