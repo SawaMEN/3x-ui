@@ -111,6 +111,12 @@ func removeSharedIngressRuntime() error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if errors.Is(err, os.ErrNotExist) {
+		state, stateErr := sharedIngressActiveState()
+		if stateErr != nil || (state != "inactive" && state != "failed") {
+			return fmt.Errorf("missing unit file with unconfirmed inactive runtime; manual recovery required")
+		}
+	}
 	if err == nil {
 		if string(expected) != string(actual) {
 			return fmt.Errorf("shared ingress unit changed outside the panel; manual recovery required")

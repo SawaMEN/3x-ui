@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 )
 
@@ -125,5 +126,73 @@ func TestAntiDPISharedIngressTrustTunnelCustomPort(t *testing.T) {
 	restored, err := restoreSharedIngressSidecarSettings(settings, move)
 	if err != nil || strings.Contains(restored, "trustTunnelQuicBind") {
 		t.Fatalf("custom TrustTunnel rollback: %v", err)
+	}
+}
+
+func TestAntiDPISharedIngressTransactionalRecovery(t *testing.T) {
+	setupConflictDB(t)
+	db := database.GetDB()
+	port := 2053
+	row := sharedIngressFixture(1, port, "vpn.example.com")
+	row.Listen = "0.0.0.0"
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	req := SharedIngressApplyRequest{
+		Groups: []SharedIngressRequest{{Port: &port, InboundIDs: []int{row.Id}}},
+		Moves: []SharedIngressMove{{
+			ID: row.Id, PublicPort: port, OldListen: row.Listen, OldPort: port,
+			NewListen: "127.0.0.1", NewPort: 18200, Revision: telemtVPNMigrationRevision(row),
+		}},
+	}
+	_, _, plan, err := sharedIngressApplyProjection([]model.Inbound{row}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stageSharedIngressMigration(req, CoreTypeSingBox, plan.Config+"invalid"); err == nil {
+		t.Fatal("stale config accepted")
+	}
+	var current model.Inbound
+	if err := db.First(&current, row.Id).Error; err != nil || current.Port != port {
+		t.Fatalf("failed transaction changed listener: %v", err)
+	}
+	if err := stageSharedIngressMigration(req, CoreTypeSingBox, plan.Config); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := readSharedIngressMigration(db)
+	if err != nil || journal == nil {
+		t.Fatalf("missing journal: %v", err)
+	}
+	if err := db.First(&current, row.Id).Error; err != nil || current.Port != 18200 || current.Listen != "127.0.0.1" {
+		t.Fatalf("migration not staged: %v", err)
+	}
+	if err := restoreSharedIngressMigrationRows(); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreSharedIngressMigrationRows(); err != nil {
+		t.Fatalf("repeat restore: %v", err)
+	}
+	if err := db.First(&current, row.Id).Error; err != nil || current.Port != port || current.Listen != row.Listen {
+		t.Fatalf("original listener not restored: %v", err)
+	}
+	if err := clearSharedIngressMigration(); err != nil {
+		t.Fatal(err)
+	}
+	if journal, err := readSharedIngressMigration(db); err != nil || journal != nil {
+		t.Fatalf("journal not cleared: %v", err)
+	}
+}
+
+func TestAntiDPISharedIngressRecoveryRejectsCorruptJournal(t *testing.T) {
+	journal := &sharedIngressMigrationJournal{Core: CoreTypeSingBox, Moves: []sharedIngressMigrationRow{{
+		SharedIngressMove: SharedIngressMove{ID: 1, OldPort: 2053, PublicPort: 2053, NewPort: 18200, NewListen: "127.0.0.1"},
+		Protocol: model.VLESS, Tag: "test",
+	}}}
+	if err := validateSharedIngressMigrationJournal(journal); err != nil {
+		t.Fatal(err)
+	}
+	journal.Moves[0].NewPort = 2053
+	if err := validateSharedIngressMigrationJournal(journal); err == nil {
+		t.Fatal("unsafe journal accepted")
 	}
 }

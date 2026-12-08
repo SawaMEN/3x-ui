@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"strconv"
@@ -83,6 +84,16 @@ func verifySharedIngressSidecar(ctx context.Context, move *telemtVPNMigrationPla
 func restoreSharedIngressSidecarSettings(settings string, move *telemtVPNMigrationPlan) (string, error) {
 	if move == nil {
 		return settings, nil
+	}
+	if move.VetroffPinH3 {
+		var current struct {
+			Vetroff struct {
+				H3Listen string `json:"h3Listen"`
+			} `json:"vetroff"`
+		}
+		if err := json.Unmarshal([]byte(settings), &current); err != nil || current.Vetroff.H3Listen != move.VetroffH3Bind {
+			return "", fmt.Errorf("VetrOFF HTTP/3 bind changed; refusing unsafe rollback")
+		}
 	}
 	settings, err := patchTelemtVetroffH3(settings, *move, true)
 	if err != nil {

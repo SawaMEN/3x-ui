@@ -34,9 +34,20 @@ func readSharedIngressDraft(db *gorm.DB) (SharedIngressDraft, error) {
 	if err := json.Unmarshal([]byte(setting.Value), &out); err != nil {
 		return out, err
 	}
+	if len(out.Groups) > sharedIngressMaxGroups {
+		return out, fmt.Errorf("too many stored shared ingress groups")
+	}
+	ports, ids := map[int]bool{}, map[int]bool{}
 	for _, group := range out.Groups {
-		if group.Port == nil || *group.Port < 1 || *group.Port > 65535 {
+		if group.Port == nil || *group.Port < 1 || *group.Port > 65535 || group.Groups != nil || ports[*group.Port] {
 			return out, fmt.Errorf("invalid stored shared ingress port")
+		}
+		ports[*group.Port] = true
+		for _, id := range group.InboundIDs {
+			if id <= 0 || ids[id] {
+				return out, fmt.Errorf("invalid stored shared ingress inbound")
+			}
+			ids[id] = true
 		}
 	}
 	return out, nil

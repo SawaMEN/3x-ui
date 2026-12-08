@@ -31,8 +31,8 @@ type SharedIngressApplyRequest struct {
 
 type sharedIngressMigrationRow struct {
 	SharedIngressMove
-	Protocol model.Protocol `json:"protocol"`
-	Tag      string         `json:"tag"`
+	Protocol model.Protocol          `json:"protocol"`
+	Tag      string                  `json:"tag"`
 	Sidecar  *telemtVPNMigrationPlan `json:"sidecar,omitempty"`
 }
 
@@ -42,6 +42,9 @@ type sharedIngressMigrationJournal struct {
 }
 
 func readSharedIngressMigration(db *gorm.DB) (*sharedIngressMigrationJournal, error) {
+	if db == nil {
+		return nil, fmt.Errorf("database unavailable")
+	}
 	var setting model.Setting
 	err := db.Where("key = ?", sharedIngressMigrationKey).First(&setting).Error
 	if database.IsNotFound(err) {
@@ -54,8 +57,8 @@ func readSharedIngressMigration(db *gorm.DB) (*sharedIngressMigrationJournal, er
 	if err := json.Unmarshal([]byte(setting.Value), &journal); err != nil {
 		return nil, err
 	}
-	if len(journal.Moves) == 0 || !IsNativeCore(journal.Core) {
-		return nil, fmt.Errorf("invalid shared ingress recovery journal")
+	if err := validateSharedIngressMigrationJournal(&journal); err != nil {
+		return nil, err
 	}
 	return &journal, nil
 }
@@ -334,14 +337,7 @@ func restoreSharedIngressMigrationLocked() error {
 	if err := restartTelemtMigrationRuntime(ctx, NativeCore(coreType), sharedIngressSidecarMoves(journal)); err != nil {
 		return err
 	}
-	defer InvalidateSubData()
-	defer TriggerFirewallSync()
-	return runSerializedTx(func(tx *gorm.DB) error {
-		if err := saveSettingIn(tx, sharedIngressDraftKey, `{"groups":[]}`); err != nil {
-			return err
-		}
-		return tx.Where("key = ?", sharedIngressMigrationKey).Delete(&model.Setting{}).Error
-	})
+	return clearSharedIngressMigration()
 }
 
 func RestoreSharedIngressMigration() (SharedIngressRuntime, error) {
@@ -513,4 +509,85 @@ func ApplySharedIngressMigration(ctx context.Context, req SharedIngressApplyRequ
 		return rollback(err)
 	}
 	return out, nil
+}
+
+func validateSharedIngressMigrationJournal(journal *sharedIngressMigrationJournal) error {
+	if journal == nil || !IsNativeCore(journal.Core) || len(journal.Moves) == 0 || len(journal.Moves) > 256 {
+		return fmt.Errorf("invalid shared ingress recovery journal")
+	}
+	ids, ports := map[int]bool{}, map[int]bool{}
+	for _, move := range journal.Moves {
+		if move.ID <= 0 || ids[move.ID] || move.OldPort < 1 || move.OldPort > 65535 ||
+			move.PublicPort < 1 || move.PublicPort > 65535 || move.NewPort < 18200 || move.NewPort > 19999 ||
+			move.NewPort == move.PublicPort || ports[move.NewPort] || move.NewListen != "127.0.0.1" ||
+			move.Tag == "" || !sharedIngressMigrationSecuritySupported(move.Protocol, "tls") {
+			return fmt.Errorf("invalid shared ingress recovery entry for inbound %d", move.ID)
+		}
+		if move.Sidecar != nil {
+			s := move.Sidecar
+			if (move.Protocol != model.VetroffProxy && move.Protocol != model.TrustTunnel) ||
+				s.ID != move.ID || s.Protocol != string(move.Protocol) || s.OldListen != move.OldListen ||
+				s.OldPort != move.OldPort || s.NewListen != move.NewListen || s.NewPort != move.NewPort {
+				return fmt.Errorf("invalid shared ingress sidecar recovery entry")
+			}
+			if s.TrustTunnelQUICBind != "" {
+				if err := validateTelemtTrustTunnelMove(*s); err != nil {
+					return err
+				}
+			}
+		}
+		ids[move.ID], ports[move.NewPort] = true, true
+	}
+	return nil
+}
+
+func clearSharedIngressMigration() error {
+	defer InvalidateSubData()
+	defer TriggerFirewallSync()
+	return runSerializedTx(func(tx *gorm.DB) error {
+		if err := saveSettingIn(tx, sharedIngressDraftKey, `{"groups":[]}`); err != nil {
+			return err
+		}
+		return tx.Where("key = ?", sharedIngressMigrationKey).Delete(&model.Setting{}).Error
+	})
+}
+
+// Recover incomplete migrations before the VPN core starts. A committed
+// publication is preserved even if the operator disabled autostart.
+func RecoverInterruptedSharedIngressMigration() error {
+	telemtWebOperationMu.Lock()
+	defer telemtWebOperationMu.Unlock()
+	sharedIngressDraftMu.Lock()
+	defer sharedIngressDraftMu.Unlock()
+	journal, err := readSharedIngressMigration(database.GetDB())
+	if err != nil || journal == nil {
+		return err
+	}
+	if _, err := readSharedIngressPublication(); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("invalid shared ingress publication; manual recovery required: %w", err)
+	}
+	core, err := (&SettingService{}).GetCoreType()
+	if err != nil {
+		return err
+	}
+	if core != journal.Core {
+		return fmt.Errorf("shared ingress recovery requires original VPN core")
+	}
+	managed, err := sharedIngressJournalPresent()
+	if err != nil {
+		return err
+	}
+	if managed {
+		if err := removeSharedIngressRuntime(); err != nil {
+			return err
+		}
+	} else if _, err := os.Lstat(sharedIngressUnitPath); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("unowned shared ingress unit; manual recovery required")
+	}
+	if err := restoreSharedIngressMigrationRows(); err != nil {
+		return err
+	}
+	return clearSharedIngressMigration()
 }

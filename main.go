@@ -138,6 +138,9 @@ func runWebServer() {
 	if err := service.RecoverInterruptedTelemtVPNMigration(); err != nil {
 		logger.Error("VPN listener migration recovery failed; inspect WEB Proxy and listener settings: ", err)
 	}
+	if err := service.RecoverInterruptedSharedIngressMigration(); err != nil {
+		logger.Error("Shared ingress migration recovery failed; inspect Anti-DPI settings: ", err)
+	}
 	// Persist the sole core identity so fresh backups do not resemble databases
 	// from releases whose implicit default engine was Xray.
 	if err := (&service.SettingService{}).SetCoreType(service.CoreTypeSingBox); err != nil {
