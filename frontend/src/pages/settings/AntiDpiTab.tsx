@@ -122,7 +122,12 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
 
   async function mutate(
     path: string,
-    settings?: Settings | { mode: Mode } | Policy | { id: string } | { enabled: boolean; excludedInboundIds?: number[] },
+    settings?:
+      | Settings
+      | { mode: Mode }
+      | Policy
+      | { id: string }
+      | { enabled: boolean; excludedInboundIds?: number[] },
   ): Promise<boolean> {
     if (busy) return false;
     setBusy(true);
@@ -337,7 +342,9 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
                 onClick={() => {
                   const existing = new Set((status.domesticInbounds ?? []).map((item) => item.id));
                   setDomesticExcluded(
-                    (status.domesticPolicy?.excludedInboundIds ?? []).filter((id) => existing.has(id)),
+                    (status.domesticPolicy?.excludedInboundIds ?? []).filter((id) =>
+                      existing.has(id),
+                    ),
                   );
                   setDomesticOpen(true);
                 }}
@@ -348,7 +355,9 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
           >
             <Space orientation="vertical" style={{ width: '100%' }}>
               <div className="anti-dpi-row">
-                <Typography.Text>{l('Saved filtering policy', 'Сохранённая политика блокировки')}</Typography.Text>
+                <Typography.Text>
+                  {l('Saved filtering policy', 'Сохранённая политика блокировки')}
+                </Typography.Text>
                 <Switch
                   aria-label={l('Block Russian resources', 'Блокировать российские ресурсы')}
                   checked={Boolean(status.domesticBlock)}
@@ -363,7 +372,8 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
                 )}
               </Typography.Text>
               <Typography.Text type="secondary">
-                {l('Excluded local connections', 'Исключённые локальные подключения')}: {status.domesticPolicy?.excludedInboundIds?.length ?? 0}
+                {l('Excluded local connections', 'Исключённые локальные подключения')}:{' '}
+                {status.domesticPolicy?.excludedInboundIds?.length ?? 0}
               </Typography.Text>
               <Modal
                 open={domesticOpen}
@@ -371,10 +381,13 @@ export default function AntiDpiTab({ active }: { active: boolean }) {
                 confirmLoading={busy}
                 onCancel={() => !busy && setDomesticOpen(false)}
                 onOk={async () => {
-                  if (await mutate('/domestic', {
-                    enabled: Boolean(status.domesticBlock),
-                    excludedInboundIds: domesticExcluded,
-                  })) setDomesticOpen(false);
+                  if (
+                    await mutate('/domestic', {
+                      enabled: Boolean(status.domesticBlock),
+                      excludedInboundIds: domesticExcluded,
+                    })
+                  )
+                    setDomesticOpen(false);
                 }}
               >
                 <Space orientation="vertical" style={{ width: '100%' }}>

@@ -34,6 +34,7 @@ type Validation = {
   unit?: string;
   diagnostic?: string;
 };
+type Draft = { groups: Omit<Group, 'key'>[] };
 type Group = {
   key: number;
   port: number | null;
@@ -60,13 +61,61 @@ export default function SharedIngressPreviewCard() {
   const [error, setError] = useState('');
   const valid = groups.every((group) => validPort(group.port));
 
+  const [saved, setSaved] = useState(false);
+
+  async function draft(action: 'load' | 'save' | 'clear') {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setSaved(false);
+    try {
+      const result =
+        action === 'load'
+          ? await HttpUtil.get<Draft>(api + '/draft', undefined, { silent: true })
+          : await HttpUtil.post<Draft>(
+              api + '/draft',
+              {
+                groups:
+                  action === 'clear'
+                    ? []
+                    : groups.map(({ port, publicDomain, inboundIds, ipv6 }) => ({
+                        port,
+                        publicDomain,
+                        inboundIds,
+                        ipv6,
+                      })),
+              },
+              { silent: true },
+            );
+      if (!result?.success || !result.obj) throw new Error(result?.msg || 'Draft unavailable');
+      if (action !== 'save') {
+        const stored = result.obj.groups;
+        setGroups(
+          stored.length
+            ? stored.map((group, index) => ({ ...group, key: index + 1 }))
+            : [{ key: 1, port: 443, publicDomain: '', inboundIds: [], ipv6: false }],
+        );
+        setNextKey(stored.length + 2);
+      }
+      setSaved(true);
+      setPreview(undefined);
+      setValidation(undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function change(key: number, patch: Partial<Group>) {
+    setSaved(false);
     setGroups((old) => old.map((group) => (group.key === key ? { ...group, ...patch } : group)));
     setValidation(undefined);
     if ('port' in patch || 'publicDomain' in patch || 'ipv6' in patch) setPreview(undefined);
   }
 
   function add() {
+    setSaved(false);
     const used = new Set(groups.map((group) => group.port));
     let port = 8443;
     while (used.has(port)) port++;
@@ -119,6 +168,21 @@ export default function SharedIngressPreviewCard() {
             'Один HAProxy, несколько независимых групп портов. Только предварительный план.',
           )}
         </Typography.Text>
+        <Space wrap>
+          <Button disabled={busy} onClick={() => void draft('load')}>
+            {l('Load saved groups', 'Загрузить сохранённые группы')}
+          </Button>
+          <Button
+            disabled={busy || !valid || groups.some((group) => !group.inboundIds.length)}
+            onClick={() => void draft('save')}
+          >
+            {l('Save and reserve ports', 'Сохранить и зарезервировать порты')}
+          </Button>
+          <Button danger disabled={busy} onClick={() => void draft('clear')}>
+            {l('Release saved ports', 'Освободить сохранённые порты')}
+          </Button>
+        </Space>
+        {saved && <Alert type="success" title={l('Saved draft synchronized', 'Сохранённый план синхронизирован')} />}
         {groups.map((group, index) => (
           <Card
             key={group.key}
@@ -129,6 +193,7 @@ export default function SharedIngressPreviewCard() {
                 danger
                 disabled={busy || groups.length === 1}
                 onClick={() => {
+                  setSaved(false);
                   setGroups((old) => old.filter((item) => item.key !== group.key));
                   setPreview(undefined);
                   setValidation(undefined);
@@ -157,7 +222,10 @@ export default function SharedIngressPreviewCard() {
                 />
               </Space>
               <Input
-                placeholder={l('Public hostname for REALITY / ShadowTLS', 'Домен для REALITY / ShadowTLS')}
+                placeholder={l(
+                  'Public hostname for REALITY / ShadowTLS',
+                  'Домен для REALITY / ShadowTLS',
+                )}
                 value={group.publicDomain}
                 disabled={busy}
                 onChange={(e) => change(group.key, { publicDomain: e.target.value })}
@@ -173,9 +241,14 @@ export default function SharedIngressPreviewCard() {
                   label: row.name + ' · ' + row.protocol + ' · ' + row.port,
                   disabled:
                     Boolean(row.reason) ||
-                    groups.some((other) => other.key !== group.key && other.inboundIds.includes(row.id)),
+                    groups.some(
+                      (other) => other.key !== group.key && other.inboundIds.includes(row.id),
+                    ),
                 }))}
-                placeholder={l('Load and select local TLS inbounds', 'Загрузите и выберите подключения')}
+                placeholder={l(
+                  'Load and select local TLS inbounds',
+                  'Загрузите и выберите подключения',
+                )}
                 style={{ width: '100%' }}
               />
             </Space>
@@ -205,21 +278,37 @@ export default function SharedIngressPreviewCard() {
           <>
             <Alert
               type={validation.valid ? 'success' : 'error'}
-              title={validation.valid ? l('HAProxy syntax valid', 'Синтаксис HAProxy корректен') : l('Validation failed', 'Проверка не пройдена')}
+              title={
+                validation.valid
+                  ? l('HAProxy syntax valid', 'Синтаксис HAProxy корректен')
+                  : l('Validation failed', 'Проверка не пройдена')
+              }
               description={validation.diagnostic}
             />
             {validation.preview.routes.map((route) => (
               <Typography.Text key={route.publicPort + ':' + route.id}>
-                {route.protocol}: {route.publicAddress}:{route.publicPort} · SNI {route.sni} → {route.backend}
+                {route.protocol}: {route.publicAddress}:{route.publicPort} · SNI {route.sni} →{' '}
+                {route.backend}
               </Typography.Text>
             ))}
             {validation.preview.config && (
-              <Input.TextArea readOnly autoSize={{ minRows: 4, maxRows: 14 }} value={validation.preview.config} />
+              <Input.TextArea
+                readOnly
+                autoSize={{ minRows: 4, maxRows: 14 }}
+                value={validation.preview.config}
+              />
             )}
             {validation.unit && (
-              <Input.TextArea readOnly autoSize={{ minRows: 4, maxRows: 12 }} value={validation.unit} />
+              <Input.TextArea
+                readOnly
+                autoSize={{ minRows: 4, maxRows: 12 }}
+                value={validation.unit}
+              />
             )}
-            <Alert type="info" title={l('Activation is not available yet.', 'Активация пока недоступна.')} />
+            <Alert
+              type="info"
+              title={l('Activation is not available yet.', 'Активация пока недоступна.')}
+            />
           </>
         )}
       </Space>

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	sharedIngressUnit = "3x-ui-shared-ingress.service"
+	sharedIngressUnit       = "3x-ui-shared-ingress.service"
 	sharedIngressConfigPath = "/etc/x-ui/shared-ingress/haproxy.cfg"
 )
 

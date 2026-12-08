@@ -31,3 +31,19 @@ func (a *SettingController) sharedIngressValidate(c *gin.Context) {
 	result, err := service.ValidateSharedIngress(c.Request.Context(), req)
 	jsonObj(c, result, err)
 }
+
+func (a *SettingController) sharedIngressDraft(c *gin.Context) {
+	if c.Request.Method == http.MethodGet {
+		draft, err := service.GetSharedIngressDraft()
+		jsonObj(c, draft, err)
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var draft service.SharedIngressDraft
+	if err := c.ShouldBindJSON(&draft); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	result, err := service.SaveSharedIngressDraft(draft)
+	jsonObj(c, result, err)
+}

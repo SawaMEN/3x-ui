@@ -306,6 +306,10 @@ func trustTunnelRedirectReservation(ib *model.Inbound) bool {
 }
 
 func checkPortConflictTx(db *gorm.DB, inbound *model.Inbound, ignoreId int) (*portConflictDetail, error) {
+	return checkPortConflictWithSharedIngress(db, inbound, ignoreId, false)
+}
+
+func checkPortConflictWithSharedIngress(db *gorm.DB, inbound *model.Inbound, ignoreId int, skipShared bool) (*portConflictDetail, error) {
 	if mtprotoWebMigrationDraft(inbound) {
 		return nil, nil
 	}
@@ -364,6 +368,12 @@ func checkPortConflictTx(db *gorm.DB, inbound *model.Inbound, ignoreId int) (*po
 
 	// Reserve configured local TCP listeners even when their processes are stopped.
 	if inbound.NodeID == nil && newBits&transportTCP != 0 {
+		if !skipShared {
+			conflict, err := sharedIngressReservedPort(db, newSpans)
+			if err != nil || conflict != nil {
+				return conflict, err
+			}
+		}
 		conflict, err := configuredLocalTCPPortConflict(inbound.Listen, newSpans)
 		if err != nil || conflict != nil {
 			return conflict, err

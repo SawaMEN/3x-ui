@@ -23511,6 +23511,178 @@
         }
       }
     },
+    "/panel/api/setting/anti-dpi/shared-ingress": {
+      "get": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "List compatible local TLS listeners for independent shared ingress.",
+        "operationId": "get_panel_api_setting_anti_dpi_shared_ingress",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/setting/anti-dpi/shared-ingress/preview": {
+      "post": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Preview one or more shared TCP port groups without changing services.",
+        "operationId": "post_panel_api_setting_anti_dpi_shared_ingress_preview",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "port": {
+                    "type": "integer",
+                    "description": "Single-group public TCP port."
+                  },
+                  "groups": {
+                    "type": "array",
+                    "description": "Port groups with port, publicDomain, inboundIds and ipv6."
+                  }
+                },
+                "required": [
+                  "port",
+                  "groups"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/setting/anti-dpi/shared-ingress/validate": {
+      "post": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Validate the generated shared ingress configuration with HAProxy.",
+        "operationId": "post_panel_api_setting_anti_dpi_shared_ingress_validate",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/setting/anti-dpi/shared-ingress/draft": {
+      "get": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Read the saved shared ingress draft.",
+        "operationId": "get_panel_api_setting_anti_dpi_shared_ingress_draft",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Runtime services"
+        ],
+        "summary": "Save or clear the shared ingress draft and reserve its TCP ports.",
+        "operationId": "post_panel_api_setting_anti_dpi_shared_ingress_draft",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/setting/zapret2/status": {
       "get": {
         "tags": [

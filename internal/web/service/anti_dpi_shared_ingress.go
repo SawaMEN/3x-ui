@@ -2,10 +2,10 @@ package service
 
 import (
 	"fmt"
-	"strconv"
 	"net"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
@@ -87,7 +87,7 @@ func PreviewSharedIngress(req SharedIngressRequest) (SharedIngressPreview, error
 			out.Blockers = append(out.Blockers, "Telemt WEB already owns TCP 443")
 		}
 		candidate := &model.Inbound{Protocol: model.HTTP, Listen: "", Port: port, Settings: "{}"}
-		conflict, err := checkPortConflictTx(db, candidate, 0)
+		conflict, err := checkPortConflictWithSharedIngress(db, candidate, 0, true)
 		if err != nil {
 			return out, err
 		}

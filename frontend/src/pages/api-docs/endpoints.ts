@@ -3871,14 +3871,34 @@ export const sections: readonly Section[] = [
         path: '/panel/api/setting/anti-dpi/shared-ingress/preview',
         summary: 'Preview one or more shared TCP port groups without changing services.',
         params: [
-          { name: 'port', in: 'body (json)', type: 'integer', desc: 'Single-group public TCP port.' },
-          { name: 'groups', in: 'body (json)', type: 'array', desc: 'Port groups with port, publicDomain, inboundIds and ipv6.' },
+          {
+            name: 'port',
+            in: 'body (json)',
+            type: 'integer',
+            desc: 'Single-group public TCP port.',
+          },
+          {
+            name: 'groups',
+            in: 'body (json)',
+            type: 'array',
+            desc: 'Port groups with port, publicDomain, inboundIds and ipv6.',
+          },
         ],
       },
       {
         method: 'POST',
         path: '/panel/api/setting/anti-dpi/shared-ingress/validate',
         summary: 'Validate the generated shared ingress configuration with HAProxy.',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/setting/anti-dpi/shared-ingress/draft',
+        summary: 'Read the saved shared ingress draft.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/setting/anti-dpi/shared-ingress/draft',
+        summary: 'Save or clear the shared ingress draft and reserve its TCP ports.',
       },
       {
         method: 'GET',

@@ -97,7 +97,7 @@ func (a *SettingController) antiDPISourceRollback(c *gin.Context) {
 func (a *SettingController) antiDPIDomesticBlock(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	var req struct {
-		Enabled *bool `json:"enabled" binding:"required"`
+		Enabled            *bool `json:"enabled" binding:"required"`
 		ExcludedInboundIDs []int `json:"excludedInboundIds"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
