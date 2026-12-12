@@ -131,9 +131,6 @@ func installOfficial(ctx context.Context) (Status, error) {
 	defer diagnosticsMu.Unlock()
 	installMu.Lock()
 	defer installMu.Unlock()
-	if Running() || MTProtoRunning() {
-		return Status{}, fmt.Errorf("stop VPN and MTProto profiles using zapret2 before updating the component")
-	}
 	if !supported() {
 		return Status{}, fmt.Errorf("zapret2 requires Linux amd64 or arm64")
 	}
@@ -255,11 +252,91 @@ func installOfficial(ctx context.Context) (Status, error) {
 	if err := os.WriteFile(filepath.Join(root, "version"), []byte(rel.TagName+"\n"), 0o644); err != nil {
 		return Status{}, err
 	}
-	preserveStage, err = replaceDistribution(root, Directory(), filepath.Join(stage, "previous"), os.Rename)
+	if err := ctx.Err(); err != nil {
+		return Status{}, err
+	}
+	preserveStage, err = activateStagedDistribution(root, Directory(), filepath.Join(stage, "previous"))
 	if err != nil {
 		return Status{}, err
 	}
-	return Status{Installed: true, Supported: true, Version: rel.TagName, LatestVersion: rel.TagName, Binary: BinaryPath(), Source: "bol-van/zapret2"}, nil
+	return Status{Installed: true, Supported: true, Version: rel.TagName, LatestVersion: rel.TagName, Binary: BinaryPath(), Source: "bol-van/zapret2", Running: Running() || MTProtoRunning(), ActiveOutbounds: ActiveOutbounds()}, nil
+}
+
+// activateStagedDistribution runs only after the new archive has been downloaded,
+// verified and validated. installMu is held by the caller; keep both runtime
+// states stable throughout the short maintenance transaction.
+func activateStagedDistribution(root, destination, backup string) (bool, error) {
+	runtimeState.Lock()
+	defer runtimeState.Unlock()
+	mtprotoState.Lock()
+	defer mtprotoState.Unlock()
+
+	vpn := append([]Plan(nil), runtimeState.plans...)
+	mt := append([]MTProtoProfile(nil), mtprotoState.plans...)
+	helper := mtprotoState.helper
+	hasVPN := len(vpn) > 0 || len(runtimeState.instances) > 0
+	hasMT := len(mt) > 0 || len(mtprotoState.workers) > 0
+	if !hasVPN && !hasMT {
+		return replaceDistribution(root, destination, backup, os.Rename)
+	}
+	if hasMT && helper == "" {
+		return false, errors.New("cannot update Zapret2: active MTProto runtime has no recorded service helper")
+	}
+	if (hasVPN && len(vpn) == 0) || (hasMT && len(mt) == 0) {
+		return false, errors.New("cannot update Zapret2: active runtime has no restorable configuration")
+	}
+
+	apply := func(v []Plan, m []MTProtoProfile) error {
+		// Use a fresh bounded context even when the HTTP client disconnects.
+		var vpnErr, mtErr error
+		if hasVPN {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			vpnErr = replace(ctx, v)
+			cancel()
+			if vpnErr == nil {
+				runtimeState.epoch++
+			}
+		}
+		if hasMT {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			mtErr = reconcileMTProtoProfilesLocked(ctx, helper, m)
+			cancel()
+		}
+		return errors.Join(vpnErr, mtErr)
+	}
+	return switchStagedDistribution(root, destination, backup,
+		func() error { return apply(nil, nil) },
+		func() error { return apply(vpn, mt) })
+}
+
+// switchStagedDistribution preserves the previous installation until the
+// dependent runtimes have successfully resumed. Its callbacks are also used
+// during rollback, so a failed update does not persistently disable profiles.
+func switchStagedDistribution(root, destination, backup string, pause, resume func() error) (bool, error) {
+	if err := pause(); err != nil {
+		return false, errors.Join(fmt.Errorf("pause Zapret2 services: %w", err), resume())
+	}
+	keep, err := replaceDistribution(root, destination, backup, os.Rename)
+	if err != nil {
+		if keep {
+			return true, err
+		}
+		return false, errors.Join(err, resume())
+	}
+	if err := resume(); err != nil {
+		updateErr := fmt.Errorf("restart Zapret2 services after update: %w", err)
+		if pauseErr := pause(); pauseErr != nil {
+			return true, errors.Join(updateErr, fmt.Errorf("pause failed update for rollback: %w", pauseErr))
+		}
+		if moveErr := os.Rename(destination, root); moveErr != nil {
+			return true, errors.Join(updateErr, fmt.Errorf("preserve failed distribution: %w", moveErr))
+		}
+		if rollbackErr := os.Rename(backup, destination); rollbackErr != nil {
+			return true, errors.Join(updateErr, fmt.Errorf("restore previous distribution from %s: %w", backup, rollbackErr))
+		}
+		return false, errors.Join(updateErr, resume())
+	}
+	return false, nil
 }
 
 // replaceDistribution reports whether the staging directory contains the only

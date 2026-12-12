@@ -294,3 +294,63 @@ func TestReplaceDistributionPreservesBackupOnRollbackFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestSwitchStagedDistribution(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		pauseFails         bool
+		resumeFails        bool
+		rollbackPauseFails bool
+		wantVersion        string
+		wantKeep           bool
+		wantPause          int
+		wantResume         int
+	}{
+		{"success", false, false, false, "new", false, 1, 1},
+		{"pause failure", true, false, false, "old", false, 1, 1},
+		{"rollback on restart failure", false, true, false, "old", false, 2, 2},
+		{"preserve backup when rollback pause fails", false, true, true, "new", true, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			root := filepath.Join(dir, "new")
+			destination := filepath.Join(dir, "installed")
+			backup := filepath.Join(dir, "previous")
+			for path, version := range map[string]string{root: "new", destination: "old"} {
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(path, "version"), []byte(version), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pauses, resumes := 0, 0
+			keep, err := switchStagedDistribution(root, destination, backup, func() error {
+				pauses++
+				if (tc.pauseFails && pauses == 1) || (tc.rollbackPauseFails && pauses == 2) {
+					return errors.New("pause failed")
+				}
+				return nil
+			}, func() error {
+				resumes++
+				if tc.resumeFails && resumes == 1 {
+					return errors.New("restart failed")
+				}
+				return nil
+			})
+			if (err != nil) != (tc.pauseFails || tc.resumeFails) || keep != tc.wantKeep || pauses != tc.wantPause || resumes != tc.wantResume {
+				t.Fatalf("unexpected transaction: keep=%t err=%v pauses=%d resumes=%d", keep, err, pauses, resumes)
+			}
+			data, err := os.ReadFile(filepath.Join(destination, "version"))
+			if err != nil || string(data) != tc.wantVersion {
+				t.Fatalf("installed version: %q, %v", data, err)
+			}
+			if keep {
+				data, err := os.ReadFile(filepath.Join(backup, "version"))
+				if err != nil || string(data) != "old" {
+					t.Fatalf("previous version lost: %q, %v", data, err)
+				}
+			}
+		})
+	}
+}

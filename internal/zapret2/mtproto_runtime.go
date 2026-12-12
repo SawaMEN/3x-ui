@@ -39,6 +39,7 @@ var mtprotoState struct {
 	plans   []MTProtoProfile
 	stage   string
 	bank    int
+	helper  string
 }
 
 func MTProtoActiveProfiles() map[int]string {
@@ -366,6 +367,12 @@ func ReconcileMTProtoProfiles(ctx context.Context, helper string, plans []MTProt
 	defer installMu.Unlock()
 	mtprotoState.Lock()
 	defer mtprotoState.Unlock()
+	return reconcileMTProtoProfilesLocked(ctx, helper, plans)
+}
+
+// The caller holds installMu and mtprotoState. This allows component
+// maintenance to reuse the existing lifecycle without recursive locking.
+func reconcileMTProtoProfilesLocked(ctx context.Context, helper string, plans []MTProtoProfile) (resultErr error) {
 	if len(plans) == 0 && len(mtprotoState.workers) == 0 {
 		if _, err := exec.LookPath("nft"); err != nil {
 			return nil
@@ -482,6 +489,7 @@ func ReconcileMTProtoProfiles(ctx context.Context, helper string, plans []MTProt
 	}
 	old, oldStage := mtprotoState.workers, mtprotoState.stage
 	mtprotoState.workers, mtprotoState.plans, mtprotoState.stage, mtprotoState.bank = fresh, plans, stage, bank
+	mtprotoState.helper = helper
 	committed = true
 	stopMTProtoWorkers(old)
 	if oldStage != "" {
