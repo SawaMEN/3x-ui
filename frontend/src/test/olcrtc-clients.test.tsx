@@ -1,10 +1,14 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import OlcRTCClients from '@/pages/olcrtc/OlcRTCClients';
+import InboundFormModal from '@/pages/inbounds/form/InboundFormModal';
+import OlcRTCClients from '@/pages/inbounds/form/protocols/olcrtc/OlcRTCClients';
 import { ClipboardManager, HttpUtil } from '@/utils';
 import { renderWithProviders } from './test-utils';
 
+let installed: boolean;
+let running: boolean;
 const settings = {
   defaults: {
     carrier: 'ktalk',
@@ -31,8 +35,16 @@ const settings = {
 };
 
 beforeEach(() => {
+  installed = true;
+  running = true;
   vi.spyOn(HttpUtil, 'get').mockImplementation(async (url) => {
-    if (String(url).endsWith('/live')) throw new Error('metrics unavailable');
+    const path = String(url);
+    if (path === '/panel/api/olcrtc/status') {
+      return { success: true, obj: { installed, running, managed: true, busy: false } } as never;
+    }
+    if (path === '/panel/api/olcrtc/settings') return { success: true, obj: settings } as never;
+    if (path === '/panel/api/olcrtc/live') throw new Error('metrics unavailable');
+    if (path !== '/panel/api/olcrtc/clients') return { success: false, obj: null } as never;
     return {
       success: true,
       obj: [
@@ -47,7 +59,7 @@ beforeEach(() => {
               dns: '1.1.1.1:53',
             },
           ],
-          simpleEditable: false,
+          simpleEditable: true,
           link: 'olcrtc://test-link',
         },
       ],
@@ -56,6 +68,29 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+function renderInboundEditor(onDraft?: () => void) {
+  renderWithProviders(
+    <MemoryRouter>
+      <InboundFormModal
+        open
+        mode="add"
+        dbInbound={null}
+        dbInbounds={[]}
+        onClose={() => {}}
+        onSaved={() => {}}
+        onDraft={onDraft}
+      />
+    </MemoryRouter>,
+  );
+}
+
+function searchProtocols() {
+  const picker = screen.getByRole('combobox', { name: 'Protocol' });
+  fireEvent.mouseDown(picker);
+  fireEvent.change(picker, { target: { value: 'OlcRTC' } });
+  return picker;
+}
 
 test('keeps clients available when live metrics cannot be fetched', async () => {
   renderWithProviders(<OlcRTCClients settings={settings} />);
@@ -71,12 +106,38 @@ test('copies a connection through the shared HTTP-compatible clipboard helper', 
   await waitFor(() => expect(copy).toHaveBeenCalledWith('olcrtc://test-link'));
 });
 
-test('creates a Kontur Talk connection with the saved transport, DNS and session defaults', async () => {
+test('edits an existing client through the connection settings form', async () => {
   const post = vi.spyOn(HttpUtil, 'post').mockResolvedValue({ success: true } as never);
   renderWithProviders(<OlcRTCClients settings={settings} />);
   await screen.findByText('alice');
-  fireEvent.click(screen.getByRole('button', { name: 'Создать подключение' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Редактировать' }));
+  const form = within(await screen.findByRole('dialog'));
+  const client = form.getByLabelText<HTMLInputElement>('Имя клиента');
+  expect(client.disabled).toBe(true);
+  expect(client.value).toBe('alice');
+  fireEvent.change(form.getByLabelText('Комната'), {
+    target: { value: 'https://meet.example.org/updated' },
+  });
+  fireEvent.click(form.getByRole('button', { name: 'Сохранить' }));
+
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/panel/api/olcrtc/clients/alice/update',
+      expect.objectContaining({ client_id: 'alice', room_id: 'https://meet.example.org/updated' }),
+      { silent: true },
+    ),
+  );
+});
+
+test('creates an OlcRTC connection from the inbound protocol picker and opens its links', async () => {
+  const post = vi.spyOn(HttpUtil, 'post').mockResolvedValue({ success: true } as never);
+  renderInboundEditor();
+  searchProtocols();
+  fireEvent.click(await screen.findByTitle('OlcRTC'));
   const room = await screen.findByPlaceholderText('https://team.ktalk.ru/room');
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.queryByLabelText('Port')).toBeNull();
+  expect(dialog.queryByRole('button', { name: /Install OlcRTC/ })).toBeNull();
   fireEvent.change(room, { target: { value: 'https://team.ktalk.ru/team-room' } });
   fireEvent.click(screen.getByRole('button', { name: 'Создать' }));
   await waitFor(() =>
@@ -89,40 +150,62 @@ test('creates a Kontur Talk connection with the saved transport, DNS and session
         options: { sessionMinutes: 45 },
         room_id: 'https://team.ktalk.ru/team-room',
       }),
+      { silent: true },
+    ),
+  );
+  expect(post).not.toHaveBeenCalledWith('/panel/api/inbounds/add', expect.anything());
+  expect(await screen.findByText('alice')).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Connections' }).getAttribute('aria-selected')).toBe(
+    'true',
+  );
+});
+
+test('keeps OlcRTC defaults available when the installed service is stopped', async () => {
+  running = false;
+  const post = vi.spyOn(HttpUtil, 'post').mockResolvedValue({
+    success: true,
+    obj: settings,
+  } as never);
+  renderInboundEditor();
+  searchProtocols();
+  fireEvent.click(await screen.findByTitle('OlcRTC'));
+  expect(await screen.findByText('OlcRTC service stopped')).toBeTruthy();
+  expect(
+    screen.getByRole('link', { name: 'Component installation and updates' }).getAttribute('href'),
+  ).toBe('/settings#advanced/components');
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Defaults' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Сохранить настройки' }));
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/panel/api/olcrtc/settings',
+      expect.objectContaining({ carrier: 'ktalk', dns: '9.9.9.9:53' }),
     ),
   );
 });
 
-test('refreshes service state until a background restart completes', async () => {
-  vi.useFakeTimers();
-  try {
-    const { act } = await import('@testing-library/react');
-    const { default: OlcRTCManagement } = await import('@/pages/olcrtc/OlcRTCManagement');
-    const get = vi
-      .spyOn(HttpUtil, 'get')
-      .mockResolvedValueOnce({
-        success: true,
-        obj: { installed: true, running: false, busy: true },
-      } as never)
-      .mockResolvedValueOnce({
-        success: true,
-        obj: { installed: true, running: true, busy: false },
-      } as never);
-    renderWithProviders(<OlcRTCManagement />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(screen.getByText('Служба остановлена')).toBeTruthy();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1500);
-    });
-    expect(screen.getByText('Служба работает')).toBeTruthy();
-    const calls = get.mock.calls.length;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(get.mock.calls.length).toBe(calls);
-  } finally {
-    vi.useRealTimers();
-  }
+test('hides OlcRTC in the inbound protocol picker until the component is installed', async () => {
+  installed = false;
+  renderInboundEditor();
+  const picker = searchProtocols();
+  await waitFor(() =>
+    expect(HttpUtil.get).toHaveBeenCalledWith(
+      '/panel/api/olcrtc/status',
+      undefined,
+      expect.objectContaining({ silent: true }),
+    ),
+  );
+  expect(picker.closest('.ant-select')?.classList.contains('ant-select-open')).toBe(true);
+  expect(screen.queryByTitle('OlcRTC')).toBeNull();
+});
+
+test('keeps OlcRTC side effects out of the inbound template editor', () => {
+  renderInboundEditor(vi.fn());
+  searchProtocols();
+  expect(screen.queryByTitle('OlcRTC')).toBeNull();
+  expect(HttpUtil.get).not.toHaveBeenCalledWith(
+    '/panel/api/olcrtc/status',
+    undefined,
+    expect.anything(),
+  );
 });

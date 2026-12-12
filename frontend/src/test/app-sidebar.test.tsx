@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
@@ -146,27 +146,13 @@ test('shows only the active core configuration menu', () => {
   expect(screen.queryByText('API Docs')).toBeNull();
 });
 
-test('shows OlcRTC before installation on supported hosts', async () => {
+test('keeps installed OlcRTC out of the sidebar and skips its status check', () => {
+  vi.mocked(HttpUtil.get).mockResolvedValue({
+    success: true,
+    obj: { installed: true, supported: true },
+  } as never);
   const view = renderSidebar();
   fireEvent.mouseEnter(view.container.querySelector('.ant-sidebar')!);
-  await waitFor(() =>
-    expect(HttpUtil.get).toHaveBeenCalledWith('/panel/api/olcrtc/status', undefined, {
-      silent: true,
-    }),
-  );
   expect(screen.queryByText('OlcRTC')).toBeNull();
-
-  vi.mocked(HttpUtil.get).mockResolvedValue({
-    success: true,
-    obj: { installed: false, supported: true },
-  } as never);
-  window.dispatchEvent(new Event('focus'));
-  await waitFor(() => expect(screen.getByText('OlcRTC')).toBeTruthy());
-
-  vi.mocked(HttpUtil.get).mockResolvedValue({
-    success: true,
-    obj: { installed: false, supported: false },
-  } as never);
-  window.dispatchEvent(new Event('focus'));
-  await waitFor(() => expect(screen.queryByText('OlcRTC')).toBeNull());
+  expect(HttpUtil.get).not.toHaveBeenCalled();
 });

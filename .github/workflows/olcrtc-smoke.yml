@@ -5,7 +5,8 @@ on:
     paths:
       - "internal/olcrtc/**"
       - "internal/web/controller/olcrtc.go"
-      - "frontend/src/pages/olcrtc/**"
+      - "frontend/src/api/olcrtc.ts"
+      - "frontend/src/pages/inbounds/form/protocols/olcrtc/**"
       - ".github/workflows/olcrtc-smoke.yml"
   workflow_dispatch:
 

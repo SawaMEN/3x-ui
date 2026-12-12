@@ -1,7 +1,3 @@
-export const OLCRTC_API = '/panel/api/olcrtc';
-
-export type ApiResponse<T> = { success?: boolean; msg?: string; obj?: T };
-
 export type Provider = {
   id: string;
   transports: string[];
@@ -44,3 +40,22 @@ const transportLabels: Record<string, string> = {
 
 export const providerLabel = (id: string) => providerLabels[id] ?? id;
 export const transportLabel = (id: string) => transportLabels[id] ?? id;
+
+export type Quota = {
+  speed_mbps?: number;
+  traffic_gb?: number;
+  used_bytes?: number;
+  used_gb?: number;
+  expires_at?: string;
+};
+export type ClientInput = {
+  client_id: string;
+  carrier: string;
+  transport: string;
+  room_id: string;
+  key: string;
+  dns: string;
+  name: string;
+  quota?: Quota;
+  options?: RoomOptions;
+};

@@ -3,12 +3,9 @@ import {
   Alert,
   Button,
   Card,
-  Collapse,
   Empty,
   Flex,
-  Form,
   Input,
-  InputNumber,
   Modal,
   Popconfirm,
   QRCode,
@@ -23,39 +20,21 @@ import {
   DeleteOutlined,
   EditOutlined,
   KeyOutlined,
-  PlusOutlined,
   QrcodeOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
+import { OLCRTC_API } from '@/api/olcrtc';
 import { ClipboardManager, HttpUtil } from '@/utils';
-import { ProviderFields, RoomOptionFields } from './OlcRTCFields';
+import OlcRTCClientForm from './OlcRTCClientForm';
 import {
-  OLCRTC_API,
   providerLabel,
   transportLabel,
-  type ApiResponse,
+  type ClientInput,
+  type Quota,
   type RoomOptions,
   type Settings,
 } from './olcrtc';
 
-type Quota = {
-  speed_mbps?: number;
-  traffic_gb?: number;
-  used_bytes?: number;
-  used_gb?: number;
-  expires_at?: string;
-};
-type ClientInput = {
-  client_id: string;
-  carrier: string;
-  transport: string;
-  room_id: string;
-  key: string;
-  dns: string;
-  name: string;
-  quota?: Quota;
-  options?: RoomOptions;
-};
 type Room = {
   name: string;
   carrier: string;
@@ -77,7 +56,7 @@ type LiveSummary = {
   peerCount: number;
   clients: { id: string; running: boolean; peerCount: number; failedCount: number }[];
 };
-type Editor = { id: string | null; values: ClientInput };
+type Editor = { id: string; values: ClientInput };
 const bytesPerGB = 1024 ** 3;
 
 export default function OlcRTCClients({
@@ -99,9 +78,9 @@ export default function OlcRTCClients({
 
   const loadLive = useCallback(async () => {
     try {
-      const result = (await HttpUtil.get(`${OLCRTC_API}/live`, undefined, {
+      const result = await HttpUtil.get<LiveSummary>(`${OLCRTC_API}/live`, undefined, {
         silent: true,
-      })) as ApiResponse<LiveSummary>;
+      });
       setLive(result.success ? (result.obj ?? null) : null);
     } catch {
       setLive(null);
@@ -111,9 +90,9 @@ export default function OlcRTCClients({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const result = (await HttpUtil.get(`${OLCRTC_API}/clients`, undefined, {
+      const result = await HttpUtil.get<Client[]>(`${OLCRTC_API}/clients`, undefined, {
         silent: true,
-      })) as ApiResponse<Client[]>;
+      });
       if (!result.success) throw new Error(result.msg || 'Не удалось загрузить подключения.');
       setClients(result.obj ?? []);
       setError('');
@@ -141,25 +120,6 @@ export default function OlcRTCClients({
     else toast.error('Не удалось скопировать ссылку.');
   };
 
-  const startCreate = () => {
-    const defaults = settings.defaults;
-    const provider = settings.providers.find((item) => item.id === defaults.carrier);
-    const useSavedProvider = provider && (!legacyEngine || !provider.requiresUpdate);
-    setEditor({
-      id: null,
-      values: {
-        client_id: '',
-        carrier: useSavedProvider ? defaults.carrier : 'jitsi',
-        transport: useSavedProvider ? defaults.transport : 'datachannel',
-        room_id: '',
-        key: '',
-        name: '',
-        dns: defaults.dns,
-        options: legacyEngine ? {} : defaults.options,
-      },
-    });
-  };
-
   const edit = (client: Client) => {
     const room = client.locations[0];
     if (!client.simpleEditable || !room) return;
@@ -182,9 +142,9 @@ export default function OlcRTCClients({
   const act = async (id: string, action: 'delete' | 'rotate-key') => {
     setWorking(id);
     try {
-      const response = (await HttpUtil.post(
+      const response = await HttpUtil.post(
         `${OLCRTC_API}/clients/${encodeURIComponent(id)}/${action}`,
-      )) as ApiResponse<unknown>;
+      );
       if (!response.success) throw new Error(response.msg || 'Не удалось изменить подключение.');
       toast.success(
         action === 'delete' ? 'Подключение удалено.' : 'Ключ обновлён. Скопируйте новую ссылку.',
@@ -213,23 +173,14 @@ export default function OlcRTCClients({
     <Flex vertical gap={12}>
       {holder}
       <Flex wrap gap={8} justify="space-between">
-        <Space wrap>
-          <Button
-            type="primary"
-            icon={<PlusOutlined aria-hidden />}
-            disabled={!!working}
-            onClick={startCreate}
-          >
-            Создать подключение
-          </Button>
-          <Input
-            aria-label="Поиск подключений"
-            placeholder="Найти клиента или сервис"
-            allowClear
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </Space>
+        <Input
+          aria-label="Поиск подключений"
+          placeholder="Найти клиента или сервис"
+          allowClear
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          style={{ width: 240 }}
+        />
         <Button icon={<ReloadOutlined aria-hidden />} loading={loading} onClick={() => void load()}>
           Обновить список
         </Button>
@@ -366,18 +317,25 @@ export default function OlcRTCClients({
         );
       })}
       {editor && (
-        <ClientEditor
-          editor={editor}
-          settings={settings}
-          legacyEngine={legacyEngine}
-          onClose={() => setEditor(null)}
-          onSave={() => {
-            toast.success(editor.id ? 'Подключение обновлено.' : 'Подключение создано.');
-            setQuery('');
-            setEditor(null);
-            void load();
-          }}
-        />
+        <Modal
+          open
+          title={`Подключение ${editor.id}`}
+          onCancel={() => setEditor(null)}
+          footer={null}
+        >
+          <OlcRTCClientForm
+            id={editor.id}
+            initialValues={editor.values}
+            settings={settings}
+            legacyEngine={legacyEngine}
+            onCancel={() => setEditor(null)}
+            onSaved={() => {
+              toast.success('Подключение обновлено.');
+              setEditor(null);
+              void load();
+            }}
+          />
+        </Modal>
       )}
       {qr && (
         <Modal
@@ -402,148 +360,5 @@ export default function OlcRTCClients({
         </Modal>
       )}
     </Flex>
-  );
-}
-
-function ClientEditor({
-  editor,
-  settings,
-  legacyEngine,
-  onClose,
-  onSave,
-}: {
-  editor: Editor;
-  settings: Settings;
-  legacyEngine: boolean;
-  onClose: () => void;
-  onSave: () => void;
-}) {
-  const [form] = Form.useForm<ClientInput>();
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const carrier = Form.useWatch('carrier', form) ?? editor.values.carrier;
-  const transport = Form.useWatch('transport', form) ?? editor.values.transport;
-  const provider = settings.providers.find((item) => item.id === carrier);
-  const id = editor.id;
-
-  const save = async (value: ClientInput) => {
-    setSaving(true);
-    setError('');
-    try {
-      const path = id
-        ? `${OLCRTC_API}/clients/${encodeURIComponent(id)}/update`
-        : `${OLCRTC_API}/clients`;
-      const response = (await HttpUtil.post(path, value)) as ApiResponse<ClientInput>;
-      if (!response.success) throw new Error(response.msg || 'Не удалось сохранить подключение.');
-      onSave();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      open
-      title={id ? `Подключение ${id}` : 'Новое подключение'}
-      onCancel={saving ? undefined : onClose}
-      footer={[
-        <Button key="cancel" disabled={saving} onClick={onClose}>
-          Отмена
-        </Button>,
-        <Button key="save" type="primary" loading={saving} onClick={() => form.submit()}>
-          {id ? 'Сохранить' : 'Создать'}
-        </Button>,
-      ]}
-    >
-      {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} />}
-      <Form<ClientInput>
-        form={form}
-        initialValues={editor.values}
-        layout="vertical"
-        disabled={saving}
-        onFinish={(value) => void save(value)}
-      >
-        <Form.Item name="client_id" label="Имя клиента">
-          <Input
-            disabled={id !== null}
-            maxLength={64}
-            placeholder="Автоматически"
-            autoComplete="off"
-          />
-        </Form.Item>
-        <ProviderFields
-          providers={settings.providers}
-          provider={provider}
-          transport={transport}
-          legacyEngine={legacyEngine}
-          onProviderChange={() => form.setFieldValue('room_id', '')}
-        />
-        <Form.Item
-          name="room_id"
-          label="Комната"
-          extra={
-            provider?.automaticRoom
-              ? carrier === 'jitsi'
-                ? 'Пустое поле создаёт случайный адрес на настроенном сервере Jitsi.'
-                : 'Пустое поле создаёт новую комнату в Салют Jazz.'
-              : 'Вставьте ссылку или идентификатор существующей комнаты.'
-          }
-          rules={provider?.automaticRoom ? [] : [{ required: true, message: 'Укажите комнату' }]}
-        >
-          <Input autoComplete="off" maxLength={512} placeholder={provider?.roomExample} />
-        </Form.Item>
-        <Collapse
-          items={[
-            {
-              key: 'settings',
-              label: 'Настройки комнаты',
-              forceRender: true,
-              children: (
-                <>
-                  <Form.Item name="name" label="Название в клиентском приложении">
-                    <Input placeholder="Main" maxLength={128} />
-                  </Form.Item>
-                  <Form.Item name="key" label="Ключ шифрования">
-                    <Input.Password
-                      autoComplete="new-password"
-                      maxLength={64}
-                      placeholder={id ? 'Текущий ключ' : 'Автоматически'}
-                    />
-                  </Form.Item>
-                  <Form.Item name="dns" label="DNS сервера">
-                    <Input placeholder={settings.defaults.dns} />
-                  </Form.Item>
-                  {!legacyEngine && (
-                    <RoomOptionFields
-                      udpAvailable={provider?.udpTransports?.includes(transport) === true}
-                    />
-                  )}
-                </>
-              ),
-            },
-            {
-              key: 'quota',
-              label: 'Лимиты',
-              forceRender: true,
-              children: (
-                <Space wrap>
-                  <Form.Item name={['quota', 'speed_mbps']} label="Скорость, Мбит/с">
-                    <InputNumber min={0} max={1000000} precision={0} placeholder="Без лимита" />
-                  </Form.Item>
-                  <Form.Item name={['quota', 'traffic_gb']} label="Трафик, ГБ">
-                    <InputNumber min={0} max={1000000} precision={0} placeholder="Без лимита" />
-                  </Form.Item>
-                  <Form.Item name={['quota', 'expires_at']} label="Действует до">
-                    <Input type="date" />
-                  </Form.Item>
-                </Space>
-              ),
-            },
-          ]}
-        />
-      </Form>
-    </Modal>
   );
 }

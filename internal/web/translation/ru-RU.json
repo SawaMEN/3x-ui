@@ -610,6 +610,17 @@
         "invalidCertificate": "Сертификат TLS {index}: {reason}",
         "moreIssues": "{message}  (+{count} ещё)"
       },
+      "olcrtc": {
+        "newConnection": "Новое подключение",
+        "connections": "Подключения",
+        "defaults": "По умолчанию",
+        "connectionCreated": "Подключение создано.",
+        "downloadClient": "Скачать Ghostlane {version}",
+        "notInstalled": "OlcRTC не установлен",
+        "serviceStopped": "Служба OlcRTC остановлена",
+        "serviceBusy": "Выполняется операция со службой OlcRTC",
+        "settingsUnavailable": "Не удалось загрузить настройки OlcRTC."
+      },
       "form": {
         "autoFill": "Автозаполнение",
         "echSockopt": "Параметры сокета ECH",
@@ -1890,6 +1901,32 @@
       "dragToReorder": "Перетащите для изменения порядка"
     },
     "settings": {
+      "olcrtc": {
+        "running": "Служба OlcRTC работает",
+        "start": "Запустить службу",
+        "restart": "Перезапустить службу",
+        "restartFailed": "Не удалось перезапустить OlcRTC.",
+        "externalInstallation": "Установлен вне 3x-ui",
+        "migration": "Доступно обновление до OlcRTC {version}. Для подключения после обновления используйте клиент с поддержкой OLC2.",
+        "operationStarted": "Операция OlcRTC запущена. Статус обновляется автоматически.",
+        "removeStarted": "Удаление OlcRTC запущено. Настройки клиентов сохранятся для повторной установки.",
+        "removeConfirm": "Установщик остановит OlcRTC и удалит его бинарники. Данные клиентов сохранятся.",
+        "stages": {
+          "packages": "Установка системных пакетов",
+          "toolchain": "Подготовка Go",
+          "sources": "Загрузка исходников",
+          "dependencies-server": "Загрузка зависимостей движка",
+          "build-server": "Сборка движка",
+          "dependencies-manager": "Загрузка зависимостей менеджера",
+          "build-manager": "Сборка менеджера",
+          "deploy": "Развёртывание OlcRTC",
+          "config": "Подготовка конфигурации",
+          "service": "Запуск службы",
+          "health": "Проверка службы",
+          "rollback": "Восстановление предыдущей установки",
+          "complete": "Готово"
+        }
+      },
       "advanced": {
         "title": "Дополнительные настройки",
         "firewall": "Файрволл",
@@ -2556,7 +2593,7 @@
           "trusttunnel": "VPN по HTTPS с TCP и UDP. Пользователи — во входящих TrustTunnel.",
           "oxidns": "Собственный DNS-сервер. Создание и настройка — в «sing-box → DNS».",
           "dnstt": "Туннель через DNS. Нужен домен с делегированием DNS; настройка — в «sing-box → DNS».",
-          "olcrtc": "WebRTC-туннель Ghostlane через Jitsi, Контур.Толк и другие сервисы видеосвязи. Работает отдельной службой.",
+          "olcrtc": "WebRTC-туннель Ghostlane через Jitsi, Контур.Толк и другие сервисы видеосвязи. Настройка — «Входящие → Создать подключение → OlcRTC».",
           "telemt": "Прокси для Telegram: MTProto и WEB Proxy. Настройка — «Входящие → MTProto»."
         },
         "componentSourceBundled": "Сейчас работает встроенный sing-box.",

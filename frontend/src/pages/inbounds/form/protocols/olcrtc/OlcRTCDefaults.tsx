@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Button, Form, Input, Typography, message } from 'antd';
+import { OLCRTC_API } from '@/api/olcrtc';
 import { HttpUtil } from '@/utils';
 import { ProviderFields, RoomOptionFields } from './OlcRTCFields';
-import { OLCRTC_API, type ApiResponse, type Defaults, type Settings } from './olcrtc';
+import type { Defaults, Settings } from './olcrtc';
 
 export default function OlcRTCDefaults({
   settings,
@@ -21,10 +22,7 @@ export default function OlcRTCDefaults({
   const save = async (value: Defaults) => {
     setSaving(true);
     try {
-      const response = (await HttpUtil.post(
-        `${OLCRTC_API}/settings`,
-        value,
-      )) as ApiResponse<Settings>;
+      const response = await HttpUtil.post<Settings>(`${OLCRTC_API}/settings`, value);
       if (!response.success || !response.obj) {
         throw new Error(response.msg || 'Не удалось сохранить настройки.');
       }

@@ -108,33 +108,6 @@ function AppSidebar() {
   const navigate = useNavigate();
   const { pathname, hash } = useLocation();
   const { allSetting } = useAllSettings();
-  const [olcrtcAvailable, setOlcrtcAvailable] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    const refreshOlcRTC = async () => {
-      try {
-        const response = (await HttpUtil.get('/panel/api/olcrtc/status', undefined, {
-          silent: true,
-        })) as { success?: boolean; obj?: { installed?: boolean; supported?: boolean } };
-        if (active && response.success && response.obj) {
-          setOlcrtcAvailable(response.obj.installed === true || response.obj.supported === true);
-        }
-      } catch {
-        // Preserve the last successful state if a later request fails temporarily.
-      }
-    };
-    void refreshOlcRTC();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refreshOlcRTC();
-    }, 15000);
-    window.addEventListener('focus', refreshOlcRTC);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener('focus', refreshOlcRTC);
-    };
-  }, []);
 
   const [hovered, setHovered] = useState(() => hoveredAcrossRemounts);
   const [pinned, setPinned] = useState(readSidebarPinned);
@@ -247,7 +220,6 @@ function AppSidebar() {
       { key: '/', icon: 'dashboard' as IconName, title: t('menu.dashboard') },
       { key: '/inbounds', icon: 'inbound' as IconName, title: t('menu.inbounds') },
       { key: '/clients', icon: 'team' as IconName, title: t('menu.clients') },
-      ...(olcrtcAvailable ? [{ key: '/olcrtc', icon: 'tool' as IconName, title: 'OlcRTC' }] : []),
       { key: '/groups', icon: 'groups' as IconName, title: t('menu.groups') },
       { key: '/nodes', icon: 'cluster' as IconName, title: t('menu.nodes') },
       { key: '/manager', icon: 'tool' as IconName, title: t('menu.manager') },
@@ -274,7 +246,7 @@ function AppSidebar() {
       { key: LOGOUT_KEY, icon: 'logout' as IconName, title: t('logout') },
     ];
     return base;
-  }, [t, singBoxChildren, olcrtcAvailable, allSetting.coreType]);
+  }, [t, singBoxChildren, allSetting.coreType]);
 
   const navItems = useMemo(() => tabs.filter((tab) => tab.icon !== 'logout'), [tabs]);
   const utilItems = useMemo(() => tabs.filter((tab) => tab.icon === 'logout'), [tabs]);

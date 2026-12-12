@@ -1,14 +1,17 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
+import type { OlcRTCStatus } from '@/api/olcrtc';
 import SystemUpdatePanel from '@/pages/settings/SystemUpdatePanel';
 import { HttpUtil } from '@/utils';
+import { renderWithProviders } from './test-utils';
 
 let installedOpenFlux = false;
 let openFluxInstalledVersion = '0.17.1';
 let installedVetroff = false;
 let installedHysteria = false;
 let installedOxiDNS = false;
+let olcRTC: Partial<OlcRTCStatus>;
 let naiveSupported = true;
 let installedNaive = false;
 let hysteriaFallback = '';
@@ -19,6 +22,7 @@ beforeEach(() => {
   installedVetroff = false;
   installedHysteria = false;
   installedOxiDNS = false;
+  olcRTC = { installed: false, supported: true, availableVersion: 'v0.17.0' };
   hysteriaFallback = '';
   naiveSupported = true;
   installedNaive = false;
@@ -67,7 +71,9 @@ beforeEach(() => {
                   : 'Caddy-Naive is not published for linux/arm64',
                 latestVersion: naiveSupported ? '1.0.0' : '',
               }
-            : { installed: false, latestVersion: '1.0.0' },
+            : String(path).endsWith('/olcrtc/status')
+              ? olcRTC
+              : { installed: false, latestVersion: '1.0.0' },
   }));
   vi.mocked(HttpUtil.post).mockImplementation(async (path) => {
     if (String(path).endsWith('/openflux/install')) {
@@ -80,6 +86,12 @@ beforeEach(() => {
     if (String(path).endsWith('/naiveproxy/update')) installedNaive = true;
     if (String(path).endsWith('/oxidns/install')) installedOxiDNS = true;
     if (String(path).endsWith('/oxidns/remove')) installedOxiDNS = false;
+    if (String(path).endsWith('/olcrtc/install')) {
+      olcRTC = { ...olcRTC, busy: true, operation: 'install', stage: 'sources' };
+    }
+    if (String(path).endsWith('/olcrtc/restart')) {
+      olcRTC = { ...olcRTC, busy: true, operation: 'restart' };
+    }
     if (String(path).endsWith('/components/remove/naiveproxy')) installedNaive = false;
     if (String(path).endsWith('/components/remove/hysteria2')) installedHysteria = false;
     return {
@@ -92,8 +104,16 @@ beforeEach(() => {
   });
 });
 
+function renderInstaller(section: 'components' | 'system') {
+  renderWithProviders(
+    <MemoryRouter>
+      <SystemUpdatePanel section={section} />
+    </MemoryRouter>,
+  );
+}
+
 async function openComponents() {
-  render(<SystemUpdatePanel section="components" />, { wrapper: MemoryRouter });
+  renderInstaller('components');
   await screen.findByText('Pingtunnel');
   await waitFor(() =>
     expect(
@@ -110,7 +130,7 @@ function card(name: string) {
 
 it('updates Linux packages without loading or updating optional components', async () => {
   installedHysteria = true;
-  render(<SystemUpdatePanel section="system" />, { wrapper: MemoryRouter });
+  renderInstaller('system');
   const update = screen.getByRole('button', {
     name: /Update panel packages & kernel/,
   }) as HTMLButtonElement;
@@ -124,9 +144,43 @@ it('updates Linux packages without loading or updating optional components', asy
   );
   await screen.findByText('System packages were updated successfully.');
   expect(HttpUtil.get).not.toHaveBeenCalledWith('/panel/api/server/externalvpn/status');
+  expect(HttpUtil.get).not.toHaveBeenCalledWith(
+    '/panel/api/olcrtc/status',
+    undefined,
+    expect.anything(),
+  );
   expect(HttpUtil.post).not.toHaveBeenCalledWith('/panel/api/server/externalvpn/update/hysteria2');
   expect(screen.queryByText('Pingtunnel')).toBeNull();
 });
+
+it('installs OlcRTC and starts its service from the Components card', async () => {
+  await openComponents();
+  const component = card('OlcRTC');
+  fireEvent.click(component.getByRole('button', { name: 'Установить' }));
+  expect(await component.findByText('Downloading source code')).toBeTruthy();
+  expect(HttpUtil.post).toHaveBeenCalledWith('/panel/api/olcrtc/install');
+
+  olcRTC = {
+    ...olcRTC,
+    busy: false,
+    installed: true,
+    managed: true,
+    running: false,
+    stage: undefined,
+  };
+  fireEvent.click(
+    await component.findByRole('button', { name: 'Start service' }, { timeout: 4000 }),
+  );
+  expect(await component.findByText('An OlcRTC service operation is in progress')).toBeTruthy();
+  expect(HttpUtil.post).toHaveBeenCalledWith('/panel/api/olcrtc/restart', undefined, {
+    silent: true,
+  });
+
+  olcRTC = { ...olcRTC, busy: false, running: true };
+  expect(
+    await component.findByRole('button', { name: 'Restart service' }, { timeout: 4000 }),
+  ).toBeTruthy();
+}, 12000);
 
 it('shows only component cards without the toolbar or enclosing card', async () => {
   await openComponents();
@@ -229,7 +283,7 @@ it('updates an installed Hysteria server while incompatible inbounds use sing-bo
 
 it('does not treat restored connectivity as confirmation that system updates succeeded', async () => {
   installedHysteria = true;
-  render(<SystemUpdatePanel section="system" />, { wrapper: MemoryRouter });
+  renderInstaller('system');
   await waitFor(() =>
     expect(
       (screen.getByRole('button', { name: /Update panel packages & kernel/ }) as HTMLButtonElement)

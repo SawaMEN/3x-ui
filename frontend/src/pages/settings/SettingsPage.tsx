@@ -375,8 +375,6 @@ export default function SettingsPage() {
     }
   })();
 
-  if (slug === 'olcrtc') return <Navigate to="/olcrtc" replace />;
-
   if (slug === 'adblock') {
     if (!fetched) return <Spin />;
     return (

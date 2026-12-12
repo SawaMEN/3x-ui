@@ -1,13 +1,26 @@
 import { selectHysteriaObfs } from '@/lib/xray/hysteria-obfs';
 import { useOpenFluxInstalled } from '@/api/useOpenFluxInstalled';
 import { checkOpenFluxInstalled } from '@/api/openflux-install';
+import { useOlcRTCStatus } from '@/api/olcrtc';
 import { VetroffFields } from './protocols/vetroff';
 import { FptnFields, OpenFluxFields } from './protocols/additional-vpn';
-import { useId, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useId, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import dayjs from 'dayjs';
-import { Alert, Form, Input, InputNumber, Modal, Radio, Select, Switch, Tabs, message } from 'antd';
+import {
+  Alert,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Radio,
+  Select,
+  Spin,
+  Switch,
+  Tabs,
+  message,
+} from 'antd';
 import { Controller, FormProvider, useForm, useWatch } from 'react-hook-form';
 
 import { HttpUtil, NumberFormatter, RandomUtil, SizeFormatter, Wireguard } from '@/utils';
@@ -89,11 +102,14 @@ import SniffingTab from './SniffingTab';
 import type { DBInbound } from '@/models/dbinbound';
 import type { NodeRecord } from '@/api/queries/useNodesQuery';
 
+const OlcRTCProtocol = lazy(() => import('./protocols/olcrtc/OlcRTCProtocol'));
+
 /* Render a field label with a hover tooltip icon instead of an `extra` help line below. */
 
 const PROTOCOL_OPTIONS = Object.values(Protocols)
   .filter((p) => p !== Protocols.SHADOWTLS)
   .map((p) => ({ value: p, label: p }));
+const OLCRTC_OPTION = { value: 'olcrtc', label: 'OlcRTC' };
 const SHADOWTLS_TCP_PROTOCOLS = new Set<string>([
   Protocols.SHADOWSOCKS,
   Protocols.VLESS,
@@ -250,6 +266,9 @@ export default function InboundFormModal({
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<RealityScanResult | null>(null);
   const [activeTab, setActiveTab] = useState('basic');
+  const [olcRTCSelected, setOlcRTCSelected] = useState(false);
+  const canManageOlcRTC = mode === 'add' && !onDraft;
+  const olcRTC = useOlcRTCStatus(open && canManageOlcRTC);
   const {
     fallbacks,
     fallbackChildOptions,
@@ -600,6 +619,7 @@ export default function InboundFormModal({
     methods.reset(initial);
     setScanResult(null);
     setActiveTab('basic');
+    setOlcRTCSelected(false);
     const initialTag = (initial.tag ?? '') as string;
     autoTagRef.current = isAutoInboundTag(initialTag, {
       port: initial.port ?? 0,
@@ -795,6 +815,36 @@ export default function InboundFormModal({
 
   const okText = mode === 'edit' ? t('pages.clients.submitEdit') : t('create');
 
+  // OlcRTC rooms belong to its own manager and have no Xray/sing-box listener.
+  const protocolPicker = (
+    <Controller
+      name="protocol"
+      control={control}
+      render={({ field }) => (
+        <Form.Item label={t('pages.inbounds.protocol')} htmlFor="protocol">
+          <Select
+            id="protocol"
+            ref={field.ref}
+            onBlur={field.onBlur}
+            value={olcRTCSelected ? OLCRTC_OPTION.value : field.value}
+            disabled={mode === 'edit'}
+            showSearch={{ optionFilterProp: 'label' }}
+            options={
+              canManageOlcRTC && (olcRTC.data?.installed || olcRTCSelected)
+                ? [...protocolOptions, OLCRTC_OPTION]
+                : protocolOptions
+            }
+            onChange={(value) => {
+              const isOlcRTC = value === OLCRTC_OPTION.value;
+              setOlcRTCSelected(isOlcRTC);
+              if (!isOlcRTC && value !== field.value) field.onChange(value);
+            }}
+          />
+        </Form.Item>
+      )}
+    />
+  );
+
   const basicTab = (
     <>
       <FormField name="enable" label={t('enable')} valueProp="checked">
@@ -823,14 +873,7 @@ export default function InboundFormModal({
         </FormField>
       )}
 
-      <FormField name="protocol" label={t('pages.inbounds.protocol')}>
-        <Select
-          id="protocol"
-          disabled={mode === 'edit'}
-          showSearch={{ optionFilterProp: 'label' }}
-          options={protocolOptions}
-        />
-      </FormField>
+      {protocolPicker}
 
       <FormField
         name="listen"
@@ -1403,105 +1446,120 @@ export default function InboundFormModal({
         confirmLoading={saving}
         mask={{ closable: false }}
         width={780}
-        onOk={submit}
+        onOk={olcRTCSelected ? undefined : submit}
+        footer={olcRTCSelected ? (_, { CancelBtn }) => <CancelBtn /> : undefined}
         onCancel={onClose}
         destroyOnHidden
       >
         <FormProvider {...methods}>
           <Form
+            component={olcRTCSelected ? false : 'form'}
             colon={false}
             labelCol={{ sm: { span: 8 } }}
             wrapperCol={{ sm: { span: 14 } }}
             labelWrap
           >
-            <Tabs
-              activeKey={activeTab}
-              onChange={setActiveTab}
-              items={[
-                {
-                  key: 'basic',
-                  label: t('pages.xray.basicTemplate'),
-                  children: basicTab,
-                  forceRender: true,
-                },
-                ...((
-                  [
-                    Protocols.VLESS,
-                    Protocols.SHADOWSOCKS,
-                    Protocols.HTTP,
-                    Protocols.MIXED,
-                    Protocols.TUNNEL,
-                    Protocols.TUN,
-                    Protocols.WIREGUARD,
-                    Protocols.MTPROTO,
-                    Protocols.AMNEZIAWG,
-                    Protocols.SNELL,
-                    Protocols.FPTN,
-                    Protocols.VETROFF,
-                    Protocols.OPENFLUX,
-                    Protocols.ANYTLS,
-                    Protocols.SHADOWTLS,
-                    Protocols.TUIC,
-                    Protocols.PINGTUNNEL,
-                    Protocols.TRUSTTUNNEL,
-                    Protocols.MASQUE,
-                    Protocols.NAIVE,
-                    Protocols.MIERU,
-                    Protocols.VK_TURN_PROXY,
-                    Protocols.SUDOKU,
-                  ] as string[]
-                ).includes(protocol) || isFallbackHost
-                  ? [
-                      {
-                        key: 'protocol',
-                        label: t('pages.inbounds.protocol'),
-                        children: protocolTab,
-                        forceRender: true,
-                      },
-                    ]
-                  : []),
-                ...(streamEnabled
-                  ? [
-                      {
-                        key: 'stream',
-                        label: t('pages.inbounds.streamTab'),
-                        children: streamTab,
-                        forceRender: true,
-                      },
-                      ...(protocol !== Protocols.WIREGUARD &&
-                      protocol !== Protocols.TUNNEL &&
-                      !shadowTlsEnabled &&
-                      !SHADOWTLS_STREAMLESS_PROTOCOLS.has(protocol)
-                        ? [
-                            {
-                              key: 'security',
-                              label: t('pages.inbounds.securityTab'),
-                              children: securityTab,
-                              forceRender: true,
-                            },
-                          ]
-                        : []),
-                    ]
-                  : []),
-                ...(sniffingSupported
-                  ? [
-                      {
-                        key: 'sniffing',
-                        label: t('pages.inbounds.sniffingTab'),
-                        children: sniffingTab,
-                        forceRender: true,
-                      },
-                    ]
-                  : []),
-                {
-                  key: 'advanced',
-                  label: t('pages.xray.advancedTemplate'),
-                  children: advancedTab,
-                  forceRender: true,
-                },
-              ]}
-            />
+            {olcRTCSelected ? (
+              protocolPicker
+            ) : (
+              <Tabs
+                activeKey={activeTab}
+                onChange={setActiveTab}
+                items={[
+                  {
+                    key: 'basic',
+                    label: t('pages.xray.basicTemplate'),
+                    children: basicTab,
+                    forceRender: true,
+                  },
+                  ...((
+                    [
+                      Protocols.VLESS,
+                      Protocols.SHADOWSOCKS,
+                      Protocols.HTTP,
+                      Protocols.MIXED,
+                      Protocols.TUNNEL,
+                      Protocols.TUN,
+                      Protocols.WIREGUARD,
+                      Protocols.MTPROTO,
+                      Protocols.AMNEZIAWG,
+                      Protocols.SNELL,
+                      Protocols.FPTN,
+                      Protocols.VETROFF,
+                      Protocols.OPENFLUX,
+                      Protocols.ANYTLS,
+                      Protocols.SHADOWTLS,
+                      Protocols.TUIC,
+                      Protocols.PINGTUNNEL,
+                      Protocols.TRUSTTUNNEL,
+                      Protocols.MASQUE,
+                      Protocols.NAIVE,
+                      Protocols.MIERU,
+                      Protocols.VK_TURN_PROXY,
+                      Protocols.SUDOKU,
+                    ] as string[]
+                  ).includes(protocol) || isFallbackHost
+                    ? [
+                        {
+                          key: 'protocol',
+                          label: t('pages.inbounds.protocol'),
+                          children: protocolTab,
+                          forceRender: true,
+                        },
+                      ]
+                    : []),
+                  ...(streamEnabled
+                    ? [
+                        {
+                          key: 'stream',
+                          label: t('pages.inbounds.streamTab'),
+                          children: streamTab,
+                          forceRender: true,
+                        },
+                        ...(protocol !== Protocols.WIREGUARD &&
+                        protocol !== Protocols.TUNNEL &&
+                        !shadowTlsEnabled &&
+                        !SHADOWTLS_STREAMLESS_PROTOCOLS.has(protocol)
+                          ? [
+                              {
+                                key: 'security',
+                                label: t('pages.inbounds.securityTab'),
+                                children: securityTab,
+                                forceRender: true,
+                              },
+                            ]
+                          : []),
+                      ]
+                    : []),
+                  ...(sniffingSupported
+                    ? [
+                        {
+                          key: 'sniffing',
+                          label: t('pages.inbounds.sniffingTab'),
+                          children: sniffingTab,
+                          forceRender: true,
+                        },
+                      ]
+                    : []),
+                  {
+                    key: 'advanced',
+                    label: t('pages.xray.advancedTemplate'),
+                    children: advancedTab,
+                    forceRender: true,
+                  },
+                ]}
+              />
+            )}
           </Form>
+          {olcRTCSelected && (
+            <Suspense fallback={<Spin />}>
+              <OlcRTCProtocol
+                status={olcRTC.data}
+                statusError={olcRTC.error}
+                refreshStatus={() => void olcRTC.refetch()}
+              />
+            </Suspense>
+          )}
         </FormProvider>
       </Modal>
     </>

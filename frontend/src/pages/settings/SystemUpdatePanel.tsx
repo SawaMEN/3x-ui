@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router';
 import { installOpenFlux } from '@/api/openflux-install';
+import { OLCRTC_API, useOlcRTCStatus } from '@/api/olcrtc';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -9,6 +10,7 @@ import {
   Descriptions,
   Pagination,
   Popconfirm,
+  Progress,
   Space,
   Switch,
   Table,
@@ -68,7 +70,6 @@ type DependencyStatus = {
   supported?: boolean;
   unsupportedReason?: string;
   busy?: boolean;
-  operation?: string;
   running?: boolean;
   ready?: boolean;
   readinessReason?: string;
@@ -99,18 +100,20 @@ type ExternalVPNStatus = {
   vetroff?: ExternalVPNBinaryStatus;
 };
 
-type OlcRTCStatus = {
-  installed?: boolean;
-  installedVersion?: string;
-  availableVersion?: string;
-  updateAvailable?: boolean;
-  busy?: boolean;
-  operation?: string;
-  running?: boolean;
-  supported?: boolean;
-  unsupportedReason?: string;
-  error?: string;
-};
+const olcRTCInstallStages = [
+  'packages',
+  'toolchain',
+  'sources',
+  'dependencies-server',
+  'build-server',
+  'dependencies-manager',
+  'build-manager',
+  'deploy',
+  'config',
+  'service',
+  'health',
+  'complete',
+] as const;
 
 type SystemUpdateStatus = {
   distribution: string;
@@ -265,6 +268,11 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
   const navigate = useNavigate();
   const componentsOnly = section === 'components';
   const { t } = useTranslation();
+  const {
+    data: olcRTC,
+    error: olcRTCError,
+    refetch: refetchOlcRTC,
+  } = useOlcRTCStatus(componentsOnly);
   const { isMobile } = useMediaQuery();
   const [messageApi, contextHolder] = message.useMessage();
   const [systemUpdateBusy, setSystemUpdateBusy] = useState(false);
@@ -275,58 +283,66 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
   const [packagePage, setPackagePage] = useState(1);
   const [bundledDependencies, setBundledDependencies] = useState<DependencyStatus[]>([]);
   const [standaloneDependencies, setStandaloneDependencies] = useState<DependencyStatus[]>([]);
-  const dependencies = useMemo(
-    () =>
-      bundledDependencies.map((dependency) => {
-        const standalone = standaloneDependencies.find((row) => row.key === dependency.key);
-        if (standalone?.installed && standalone.source !== 'sing-box') return standalone;
-        return standalone?.fallbackReason
-          ? { ...dependency, fallbackReason: standalone.fallbackReason }
-          : dependency;
-      }),
-    [bundledDependencies, standaloneDependencies],
-  );
+  const dependencies = useMemo(() => {
+    const rows = bundledDependencies.map((dependency) => {
+      const standalone = standaloneDependencies.find((row) => row.key === dependency.key);
+      if (standalone?.installed && standalone.source !== 'sing-box') return standalone;
+      return standalone?.fallbackReason
+        ? { ...dependency, fallbackReason: standalone.fallbackReason }
+        : dependency;
+    });
+    if (olcRTC || olcRTCError) {
+      rows.push({
+        key: 'olcrtc',
+        label: 'OlcRTC',
+        source: 'standalone',
+        installed: olcRTC?.installed === true,
+        installedVersion: olcRTC?.installedVersion || '',
+        availableVersion: olcRTC?.availableVersion || '',
+        updateAvailable: olcRTC?.updateAvailable === true,
+        supported: olcRTC?.supported,
+        unsupportedReason: olcRTC?.unsupportedReason,
+        busy: olcRTC?.busy,
+        error: olcRTC?.error || olcRTCError?.message,
+      });
+    }
+    return rows;
+  }, [bundledDependencies, standaloneDependencies, olcRTC, olcRTCError]);
   const [dependencyBusy, setDependencyBusy] = useState<DependencyKey | null>(null);
 
   const loadDependencyUpdates = useCallback(async () => {
-    const [core, sudoku, external, naive, oxidns, dnstt, olcrtc, zapret2, telemt] =
-      await Promise.all([
-        HttpUtil.get('/panel/api/setting/singbox/status') as Promise<
-          ApiMsg<{ installed?: boolean; version?: string }>
-        >,
-        HttpUtil.get('/panel/api/setting/sudoku/status') as Promise<
-          ApiMsg<ExternalVPNBinaryStatus>
-        >,
-        HttpUtil.get('/panel/api/server/externalvpn/status') as Promise<ApiMsg<ExternalVPNStatus>>,
-        HttpUtil.get('/panel/api/naiveproxy/status', undefined, { silent: true }) as Promise<
-          ApiMsg<ExternalVPNBinaryStatus>
-        >,
-        HttpUtil.get('/panel/api/oxidns/status?check=true', undefined, {
-          silent: true,
-          timeout: 26000,
-        }) as Promise<
-          ApiMsg<ExternalVPNBinaryStatus & { installedVersion?: string; latestVersion?: string }>
-        >,
-        HttpUtil.get('/panel/api/dnstt/status', undefined, { silent: true }) as Promise<
-          ApiMsg<ExternalVPNBinaryStatus & { installedVersion?: string; latestVersion?: string }>
-        >,
-        HttpUtil.get('/panel/api/olcrtc/status', undefined, { silent: true }) as Promise<
-          ApiMsg<OlcRTCStatus>
-        >,
-        HttpUtil.get('/panel/api/setting/zapret2/status', undefined, { silent: true }) as Promise<
-          ApiMsg<ExternalVPNBinaryStatus>
-        >,
-        HttpUtil.get('/panel/api/telemt/status', undefined, { silent: true }) as Promise<
-          ApiMsg<{
-            installed?: boolean;
-            version?: string;
-            latestVersion?: string;
-            updateAvailable?: boolean;
-            supported?: boolean;
-            unsupportedReason?: string;
-          }>
-        >,
-      ]);
+    const [core, sudoku, external, naive, oxidns, dnstt, zapret2, telemt] = await Promise.all([
+      HttpUtil.get('/panel/api/setting/singbox/status') as Promise<
+        ApiMsg<{ installed?: boolean; version?: string }>
+      >,
+      HttpUtil.get('/panel/api/setting/sudoku/status') as Promise<ApiMsg<ExternalVPNBinaryStatus>>,
+      HttpUtil.get('/panel/api/server/externalvpn/status') as Promise<ApiMsg<ExternalVPNStatus>>,
+      HttpUtil.get('/panel/api/naiveproxy/status', undefined, { silent: true }) as Promise<
+        ApiMsg<ExternalVPNBinaryStatus>
+      >,
+      HttpUtil.get('/panel/api/oxidns/status?check=true', undefined, {
+        silent: true,
+        timeout: 26000,
+      }) as Promise<
+        ApiMsg<ExternalVPNBinaryStatus & { installedVersion?: string; latestVersion?: string }>
+      >,
+      HttpUtil.get('/panel/api/dnstt/status', undefined, { silent: true }) as Promise<
+        ApiMsg<ExternalVPNBinaryStatus & { installedVersion?: string; latestVersion?: string }>
+      >,
+      HttpUtil.get('/panel/api/setting/zapret2/status', undefined, { silent: true }) as Promise<
+        ApiMsg<ExternalVPNBinaryStatus>
+      >,
+      HttpUtil.get('/panel/api/telemt/status', undefined, { silent: true }) as Promise<
+        ApiMsg<{
+          installed?: boolean;
+          version?: string;
+          latestVersion?: string;
+          updateAvailable?: boolean;
+          supported?: boolean;
+          unsupportedReason?: string;
+        }>
+      >,
+    ]);
     const bundled = ['naiveproxy', 'hysteria2'].map((key) => ({
       key: key as DependencyKey,
       label: key === 'naiveproxy' ? 'NaiveProxy' : 'Hysteria2',
@@ -416,21 +432,6 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
       error: dnstt.obj?.error || (dnstt.success ? undefined : dnstt.msg),
     });
     rows.push({
-      key: 'olcrtc',
-      label: 'OlcRTC',
-      source: 'standalone',
-      installed: olcrtc.obj?.installed === true,
-      installedVersion: olcrtc.obj?.installedVersion || '',
-      availableVersion: olcrtc.obj?.availableVersion || '',
-      updateAvailable: olcrtc.obj?.updateAvailable === true,
-      supported: olcrtc.obj?.supported,
-      unsupportedReason: olcrtc.obj?.unsupportedReason,
-      busy: olcrtc.obj?.busy === true,
-      running: olcrtc.obj?.running === true,
-      operation: olcrtc.obj?.operation,
-      error: olcrtc.obj?.error || (olcrtc.success ? undefined : olcrtc.msg),
-    });
-    rows.push({
       key: 'telemt',
       label: 'Telemt · MTProto',
       source: 'standalone',
@@ -514,7 +515,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
         )) as ApiMsg<unknown>;
       case 'olcrtc':
         return (await HttpUtil.post(
-          dependency.installed ? '/panel/api/olcrtc/update' : '/panel/api/olcrtc/install',
+          `${OLCRTC_API}/${dependency.installed ? 'update' : 'install'}`,
         )) as ApiMsg<unknown>;
       case 'naiveproxy':
         return (await HttpUtil.post('/panel/api/naiveproxy/update')) as ApiMsg<unknown>;
@@ -550,7 +551,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
 
       messageApi.success(
         dependency.key === 'olcrtc'
-          ? 'OlcRTC: операция запущена. Статус будет обновляться автоматически.'
+          ? t('pages.settings.olcrtc.operationStarted')
           : dependency.key === 'telemt' && !dependency.installed
             ? 'Telemt установлен. Прокси создаются через «Входящие → MTProto».'
             : dependency.key === 'oxidns' && !dependency.installed
@@ -559,7 +560,8 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                 ? 'DNSTT установлен. Настройте домен и ключи в разделе DNS.'
                 : `${dependency.label}: ${t('pages.settings.swap.updateDone')}`,
       );
-      await loadDependencyUpdates();
+      if (dependency.key === 'olcrtc') await refetchOlcRTC();
+      else await loadDependencyUpdates();
       if (dependency.key === 'oxidns') window.dispatchEvent(new Event('oxidns:changed'));
       if (dependency.key === 'dnstt') window.dispatchEvent(new Event('dnstt:changed'));
       if (dependency.key === 'telemt') window.dispatchEvent(new Event('telemt:changed'));
@@ -580,7 +582,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
           : dependency.key === 'telemt'
             ? '/panel/api/telemt/remove'
             : dependency.key === 'olcrtc'
-              ? '/panel/api/olcrtc/remove'
+              ? `${OLCRTC_API}/remove`
               : dependency.key === 'oxidns'
                 ? '/panel/api/oxidns/remove'
                 : dependency.key === 'dnstt'
@@ -591,7 +593,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
         throw new Error(response?.msg || `Не удалось удалить ${dependency.label}`);
       messageApi.success(
         dependency.key === 'olcrtc'
-          ? 'OlcRTC: удаление запущено. Настройки клиентов сохранятся для повторной установки.'
+          ? t('pages.settings.olcrtc.removeStarted')
           : dependency.key === 'telemt'
             ? 'Telemt удалён. Сохранённые настройки не изменены.'
             : dependency.key === 'oxidns'
@@ -600,7 +602,8 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                 ? 'DNSTT остановлен, удалён вместе с ключами и настройками.'
                 : `${dependency.label}: компонент удалён.`,
       );
-      await loadDependencyUpdates();
+      if (dependency.key === 'olcrtc') await refetchOlcRTC();
+      else await loadDependencyUpdates();
       if (dependency.key === 'oxidns') window.dispatchEvent(new Event('oxidns:changed'));
       if (dependency.key === 'dnstt') window.dispatchEvent(new Event('dnstt:changed'));
       if (dependency.key === 'telemt') window.dispatchEvent(new Event('telemt:changed'));
@@ -612,17 +615,20 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
     }
   };
 
-  useEffect(() => {
-    if (
-      !componentsOnly ||
-      !dependencies.some((dependency) => dependency.key === 'olcrtc' && dependency.busy)
-    )
-      return;
-    const interval = window.setInterval(() => {
-      void loadDependencyUpdates();
-    }, 3000);
-    return () => window.clearInterval(interval);
-  }, [dependencies, loadDependencyUpdates, componentsOnly]);
+  const restartOlcRTC = async () => {
+    setDependencyBusy('olcrtc');
+    try {
+      const response = await HttpUtil.post(`${OLCRTC_API}/restart`, undefined, { silent: true });
+      if (!response.success) {
+        throw new Error(response.msg || t('pages.settings.olcrtc.restartFailed'));
+      }
+      await refetchOlcRTC();
+    } catch (error) {
+      messageApi.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDependencyBusy(null);
+    }
+  };
 
   const recoverSystemUpdateStatus = useCallback(async (): Promise<SystemUpdateStatus | null> => {
     const delays = [0, 1000, 2000, 4000, 6000];
@@ -891,6 +897,10 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
           {dependencies.map((dependency) => {
             const standalone = standaloneDependencies.find((row) => row.key === dependency.key);
             const action = standalone || dependency;
+            const olcRTCState = dependency.key === 'olcrtc' ? olcRTC : undefined;
+            const olcRTCStage = olcRTCInstallStages.findIndex(
+              (stage) => stage === olcRTCState?.stage,
+            );
             const actionLabel =
               !action.installed && isDependencyInstallable(action)
                 ? dependency.key === 'oxidns'
@@ -953,6 +963,46 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                 <Typography.Paragraph type="secondary" className="system-component-description">
                   {t(`pages.settings.swap.componentDescriptions.${dependency.key}`)}
                 </Typography.Paragraph>
+                {olcRTCState?.installed && (
+                  <Space wrap>
+                    <Tag color={olcRTCState.running ? 'success' : 'warning'}>
+                      {t(
+                        olcRTCState.running
+                          ? 'pages.settings.olcrtc.running'
+                          : 'pages.inbounds.olcrtc.serviceStopped',
+                      )}
+                    </Tag>
+                    {olcRTCState.managed === false && (
+                      <Tag>{t('pages.settings.olcrtc.externalInstallation')}</Tag>
+                    )}
+                  </Space>
+                )}
+                {olcRTCState?.needsMigration && (
+                  <Alert
+                    type="info"
+                    showIcon
+                    title={t('pages.settings.olcrtc.migration', {
+                      version: olcRTCState.engineVersion,
+                    })}
+                  />
+                )}
+                {olcRTCState?.busy && (
+                  <div aria-live="polite">
+                    <Typography.Text>
+                      {t(
+                        olcRTCState.stage
+                          ? `pages.settings.olcrtc.stages.${olcRTCState.stage}`
+                          : 'pages.inbounds.olcrtc.serviceBusy',
+                      )}
+                    </Typography.Text>
+                    {olcRTCStage >= 0 && (
+                      <Progress
+                        status="active"
+                        percent={Math.round(((olcRTCStage + 1) / olcRTCInstallStages.length) * 100)}
+                      />
+                    )}
+                  </div>
+                )}
                 {dependency.key === 'zapret2' && dependency.installed && (
                   <Typography.Text type="secondary" className="system-component-source">
                     {dependency.running
@@ -993,6 +1043,20 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                   </Typography.Paragraph>
                 )}
                 <Space wrap className="system-component-actions">
+                  {olcRTCState?.installed && olcRTCState.managed && olcRTCState.supported && (
+                    <Button
+                      size="small"
+                      icon={<ReloadOutlined aria-hidden />}
+                      disabled={dependencyBusy !== null || systemUpdateBusy || olcRTCState.busy}
+                      onClick={() => void restartOlcRTC()}
+                    >
+                      {t(
+                        olcRTCState.running
+                          ? 'pages.settings.olcrtc.restart'
+                          : 'pages.settings.olcrtc.start',
+                      )}
+                    </Button>
+                  )}
                   {dependency.key === 'zapret2' && dependency.installed && (
                     <Button size="small" onClick={() => navigate('/outbound')}>
                       Настроить
@@ -1033,12 +1097,12 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                       />
                     </Tooltip>
                   )}
-                  {action.installed && (
+                  {action.installed && olcRTCState?.managed !== false && (
                     <Popconfirm
                       title={`Удалить ${action.label}?`}
                       description={
                         dependency.key === 'olcrtc'
-                          ? 'Служба OlcRTC остановится, бинарники удалятся. Данные клиентов сохранятся.'
+                          ? t('pages.settings.olcrtc.removeConfirm')
                           : dependency.key === 'telemt'
                             ? 'Остановит и удалит Telemt. Сначала удалите MTProto входящие; настройки Telemt сохранятся.'
                             : dependency.key === 'oxidns'
