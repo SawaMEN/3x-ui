@@ -47,7 +47,8 @@ func TestResetMtprotoQuotaRestartsDepletedInbound(t *testing.T) {
 	}
 }
 
-func TestUpdateInboundMtprotoUnchangedDoesNotRestart(t *testing.T) {
+// Direct sponsored profiles remain outside the automatically managed core route.
+func TestUpdateInboundMtprotoDirectUnchangedDoesNotRestart(t *testing.T) {
 	setupConflictDB(t)
 	pidFile := installFakeMtg(t)
 	runtime.SetManager(runtime.NewManager(runtime.LocalDeps{APIPort: func() int { return 0 }}))
@@ -56,9 +57,12 @@ func TestUpdateInboundMtprotoUnchangedDoesNotRestart(t *testing.T) {
 	seedInboundConflict(t, "mt-apply", "", 46101, model.MTProto,
 		"",
 		`{"clients":[`+
-			`{"email":"mtga","secret":"`+mtprotoTestSecretA+`","enable":true},`+
+			`{"email":"mtga","secret":"`+mtprotoTestSecretA+`","enable":true,"adTag":"0123456789abcdef0123456789abcdef"},`+
 			`{"email":"mtgb","secret":"`+mtprotoTestSecretB+`","enable":true}]}`)
 	seeded := loadInboundByTag(t, "mt-apply")
+	if mtprotoRoutesThroughXray(seeded) {
+		t.Fatal("fixture must use the direct sponsored profile")
+	}
 	seedClientTraffic(t, seeded.Id, "mtga", true)
 	seedClientTraffic(t, seeded.Id, "mtgb", true)
 
@@ -82,8 +86,8 @@ func TestUpdateInboundMtprotoUnchangedDoesNotRestart(t *testing.T) {
 		if err != nil {
 			t.Fatalf("UpdateInbound: %v", err)
 		}
-		if needRestart {
-			t.Fatal("an mtproto-only edit must not request an xray restart")
+		if needRestart || mtprotoRoutesThroughXray(loadInboundByTag(t, "mt-apply")) {
+			t.Fatal("a direct MTProto-only edit must not change routing or request an xray restart")
 		}
 		assertNoNewSpawns(t, pidFile, 1)
 		if got := readTelemtConfig(t, seeded.Id); got != primedConfig {
@@ -109,8 +113,8 @@ func TestUpdateInboundMtprotoUnchangedDoesNotRestart(t *testing.T) {
 		if err != nil {
 			t.Fatalf("UpdateInbound: %v", err)
 		}
-		if needRestart {
-			t.Fatal("an mtproto secret change must not request an xray restart")
+		if needRestart || mtprotoRoutesThroughXray(loadInboundByTag(t, "mt-apply")) {
+			t.Fatal("a direct MTProto secret change must not change routing or request an xray restart")
 		}
 		waitForSpawns(t, pidFile, 2)
 		if got := readTelemtConfig(t, seeded.Id); !strings.Contains(got, "303132333435363738393a3b3c3d3e3f") {

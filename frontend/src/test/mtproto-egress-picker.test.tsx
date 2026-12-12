@@ -3,6 +3,7 @@ import { Form } from 'antd';
 import { screen } from '@testing-library/react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { describe, expect, it } from 'vitest';
+import i18next from 'i18next';
 
 import MtprotoFields from '@/pages/inbounds/form/protocols/mtproto';
 import { renderWithProviders } from './test-utils';
@@ -24,6 +25,6 @@ describe('mtproto routing', () => {
       </Harness>,
     );
     expect(container.querySelector('#mtprotoOutboundTag')).toBeNull();
-    expect(screen.getByText('pages.inbounds.form.mtgRouteThroughXrayHint')).toBeTruthy();
+    expect(screen.getByText(i18next.t('pages.inbounds.form.mtgRouteThroughXrayHint'))).toBeTruthy();
   });
 });
