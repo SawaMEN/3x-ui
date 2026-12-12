@@ -3948,6 +3948,29 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
+        path: '/panel/api/component-updates',
+        summary: 'Return automatic update preferences and current component maintenance jobs.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/component-updates/:key/auto',
+        summary: 'Enable or disable daily automatic updates of an installed component.',
+        params: [
+          { name: 'key', in: 'path', type: 'string' },
+          { name: 'enabled', in: 'query', type: 'boolean' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/component-updates/:key/run',
+        summary: 'Start an installation or update job and return its run identifier.',
+        params: [
+          { name: 'key', in: 'path', type: 'string' },
+          { name: 'operation', in: 'query', type: 'string', enum: ['install', 'update'] },
+        ],
+      },
+      {
+        method: 'GET',
         path: '/panel/api/setting/zapret2/status',
         summary: 'Return official zapret2 installation state, version and upgrade availability.',
       },

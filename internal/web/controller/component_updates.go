@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -49,7 +50,7 @@ func nativeComponentBusy() bool {
 
 func componentLifecycleMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request.Method != "POST" {
+		if c.Request.Method != http.MethodPost {
 			c.Next()
 			return
 		}
@@ -159,7 +160,7 @@ func (m *componentUpdateManager) loadLocked() error {
 
 func writeComponentPreferences(enabled map[string]bool) error {
 	path := componentPreferencesPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".component-updates-*")

@@ -375,7 +375,10 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
     componentKeys
       .filter((key) => key !== 'olcrtc')
       .map((key) =>
-        pendingComponent(key, bundledKeys.some((bundled) => bundled === key) ? 'sing-box' : 'standalone'),
+        pendingComponent(
+          key,
+          bundledKeys.some((bundled) => bundled === key) ? 'sing-box' : 'standalone',
+        ),
       ),
   );
   const [standaloneDependencies, setStandaloneDependencies] = useState<DependencyStatus[]>(() =>
@@ -391,21 +394,18 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
         : dependency;
     });
     rows.push({
-        ...pendingComponent('olcrtc', 'standalone'),
-        key: 'olcrtc',
-        label: 'OlcRTC',
-        source: 'standalone',
-        installed: olcRTC?.installed === true,
-        installedVersion: olcRTC?.installedVersion || '',
-        availableVersion: olcRTC?.availableVersion || '',
-        updateAvailable: olcRTC?.updateAvailable === true,
-        supported: olcRTC?.supported,
-        unsupportedReason: olcRTC?.unsupportedReason,
-        busy: olcRTC?.busy,
-        error: olcRTC?.error || olcRTCError?.message,
-        statusPending: !olcRTC && !olcRTCError,
-        statusFailed: !olcRTC && Boolean(olcRTCError),
-      });
+      ...pendingComponent('olcrtc', 'standalone'),
+      installed: olcRTC?.installed === true,
+      installedVersion: olcRTC?.installedVersion || '',
+      availableVersion: olcRTC?.availableVersion || '',
+      updateAvailable: olcRTC?.updateAvailable === true,
+      supported: olcRTC?.supported,
+      unsupportedReason: olcRTC?.unsupportedReason,
+      busy: olcRTC?.busy,
+      error: olcRTC?.error || olcRTCError?.message,
+      statusPending: !olcRTC && !olcRTCError,
+      statusFailed: !olcRTC && Boolean(olcRTCError),
+    });
     return rows;
   }, [bundledDependencies, standaloneDependencies, olcRTC, olcRTCError]);
   const [dependencyBusy, setDependencyBusy] = useState<DependencyKey | null>(null);
@@ -455,9 +455,16 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
           >,
         (data, error) =>
           setRows(
-            [binaryComponent(key, data, error, standalone && data?.installed && data.source === 'sing-box'
-              ? 'sing-box'
-              : 'standalone')],
+            [
+              binaryComponent(
+                key,
+                data,
+                error,
+                standalone && data?.installed && data.source === 'sing-box'
+                  ? 'sing-box'
+                  : 'standalone',
+              ),
+            ],
             standalone,
           ),
       );
@@ -495,8 +502,14 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
           );
           const hysteria = external?.hysteria2;
           setRows(
-            [binaryComponent('hysteria2', hysteria, error,
-              hysteria?.installed && hysteria.source === 'sing-box' ? 'sing-box' : 'standalone')],
+            [
+              binaryComponent(
+                'hysteria2',
+                hysteria,
+                error,
+                hysteria?.installed && hysteria.source === 'sing-box' ? 'sing-box' : 'standalone',
+              ),
+            ],
             true,
           );
         },
@@ -523,6 +536,10 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
       setSystemUpdateBusy(false);
     }
   }, [includeAllPackages, loadDependencyUpdates, messageApi, componentsOnly, t]);
+
+  const invalidateMaintenance = useCallback(() => {
+    maintenanceSequence.current++;
+  }, []);
 
   const refreshMaintenance = useCallback(async () => {
     const sequence = ++maintenanceSequence.current;
@@ -571,9 +588,9 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
     return () => {
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
-      maintenanceSequence.current++;
+      invalidateMaintenance();
     };
-  }, [componentsOnly, refreshMaintenance]);
+  }, [componentsOnly, refreshMaintenance, invalidateMaintenance]);
 
   const setComponentAuto = async (key: DependencyKey, enabled: boolean) => {
     setAutoSaving(key);
@@ -597,7 +614,8 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
   };
 
   const updateDependency = async (dependency: DependencyStatus) => {
-    if (dependency.statusPending || dependency.statusFailed || !dependencyNeedsAction(dependency)) return;
+    if (dependency.statusPending || dependency.statusFailed || !dependencyNeedsAction(dependency))
+      return;
     setDependencyBusy(dependency.key);
     try {
       const operation = dependency.installed ? 'update' : 'install';
@@ -966,7 +984,11 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
             const statusPending = action.statusPending === true;
             const statusFailed = action.statusFailed === true;
             const canAutoUpdate =
-              action.installed && !statusPending && !statusFailed && action.supported !== false && olcRTCState?.managed !== false;
+              action.installed &&
+              !statusPending &&
+              !statusFailed &&
+              action.supported !== false &&
+              olcRTCState?.managed !== false;
             const actionLabel =
               !action.installed && isDependencyInstallable(action)
                 ? dependency.key === 'oxidns'
@@ -1009,7 +1031,11 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                   />
                 )}
                 {statusFailed && !action.error && (
-                  <Alert type="warning" showIcon title={t('pages.settings.swap.componentStatusUnavailable')} />
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title={t('pages.settings.swap.componentStatusUnavailable')}
+                  />
                 )}
                 {action.error && (
                   <Alert

@@ -480,7 +480,7 @@ it('stores automatic updates only for installed independent components', async (
 
 it('renders all twelve cards immediately even if an upstream status request is slow', async () => {
   const originalGet = vi.mocked(HttpUtil.get).getMockImplementation()!;
-  let resolveExternal: (() => void) | undefined;
+  let resolveExternal = () => {};
   const externalDelay = new Promise<void>((resolve) => {
     resolveExternal = resolve;
   });
@@ -497,7 +497,7 @@ it('renders all twelve cards immediately even if an upstream status request is s
     );
     expect((card('Pingtunnel').getByRole('button', { name: /Установить/ }) as HTMLButtonElement).disabled).toBe(true);
   } finally {
-    resolveExternal?.();
+    resolveExternal();
   }
   await waitFor(() =>
     expect((card('Pingtunnel').getByRole('button', { name: /Установить/ }) as HTMLButtonElement).disabled).toBe(false),
