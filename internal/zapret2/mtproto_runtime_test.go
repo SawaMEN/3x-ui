@@ -53,6 +53,10 @@ func TestMTProtoRuleVerification(t *testing.T) {
 	if !verifyMTProtoRules(rules, workers) {
 		t.Fatal("correct v3 queue rejected")
 	}
+	numeric := strings.NewReplacer("ct direction original", "ct direction 0", "ct direction reply", "ct direction 1").Replace(rules)
+	if !verifyMTProtoRules(numeric, workers) {
+		t.Fatal("numeric conntrack direction rejected")
+	}
 	if verifyMTProtoRules(strings.Replace(rules, " ct reply packets 1-40", "", 1), workers) {
 		t.Fatal("unbounded v3 queue accepted")
 	}
@@ -91,12 +95,14 @@ func TestMTProtoKernelRules(t *testing.T) {
 	}
 	workers := []mtprotoWorker{{port: 8443, queue: 2500, profile: MTProtoProfileV2}, {port: 9443, queue: 2501, profile: MTProtoProfileV3}}
 	apply(mtprotoFirewallBatch(false, workers))
-	if !verifyMTProtoRules(run("-n", "list", "table", "inet", mtprotoTable), workers) {
-		t.Fatal("kernel rules not verified")
+	rules := run("-n", "list", "table", "inet", mtprotoTable)
+	if !verifyMTProtoRules(rules, workers) {
+		t.Fatalf("kernel rules not verified:\n%s", rules)
 	}
 	apply(mtprotoFirewallBatch(true, workers[:1]))
-	if !verifyMTProtoRules(run("-n", "list", "table", "inet", mtprotoTable), workers[:1]) {
-		t.Fatal("replacement not verified")
+	rules = run("-n", "list", "table", "inet", mtprotoTable)
+	if !verifyMTProtoRules(rules, workers[:1]) {
+		t.Fatalf("replacement not verified:\n%s", rules)
 	}
 	apply(mtprotoFirewallBatch(true, nil))
 	if strings.Contains(run("list", "tables"), mtprotoTable) {

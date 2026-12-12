@@ -18,6 +18,14 @@ import (
 
 const mtprotoTable = "xui_telemt_zapret2"
 
+// nft -n can print conntrack direction enum values numerically.
+var nftMTProtoDirections = strings.NewReplacer(
+	"ct direction 0 ", "ct direction original ",
+	"ct direction 1 ", "ct direction reply ",
+	"ct direction 0x00 ", "ct direction original ",
+	"ct direction 0x01 ", "ct direction reply ",
+)
+
 type mtprotoWorker struct {
 	*instance
 	port    int
@@ -313,6 +321,7 @@ func mtprotoWorkersHealthy(ctx context.Context, workers []mtprotoWorker) bool {
 }
 
 func verifyMTProtoRules(rules string, workers []mtprotoWorker) bool {
+	rules = nftMTProtoDirections.Replace(rules)
 	if !strings.Contains(rules, "hook input") || !strings.Contains(rules, "hook output") {
 		return false
 	}
