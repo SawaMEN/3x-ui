@@ -42,7 +42,7 @@ arch_name() {
 get_latest_tag() {
   # GitHub redirects /latest to the official stable release tag.
   local base="https://github.com/${REPO}/releases" release_url tag
-  release_url=$(curl -fsSIL --retry 3 --connect-timeout 10 --max-time 30 \
+  release_url=$(curl -q -fsSIL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 10 --max-time 30 \
     -o /dev/null -w '%{url_effective}' "$base/latest") || return 1
   [[ "$release_url" == "$base/tag/"* ]] || return 1
   tag=${release_url#"$base/tag/"}
@@ -87,16 +87,20 @@ download_latest() {
   local base="https://github.com/${REPO}/releases/download/${tag}"
   [[ -n "$TMP_DIR" ]] || TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/telemt-update.XXXXXX")
   mkdir -p "$TMP_DIR"
-  curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 10 --max-time 180 -o "$TMP_DIR/$asset" "$base/$asset"
-  curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 10 --max-time 60 -o "$TMP_DIR/$asset.sha256" "$base/$asset.sha256"
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 10 --max-time 180 -o "$TMP_DIR/$asset" "$base/$asset"
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 10 --max-time 60 -o "$TMP_DIR/$asset.sha256" "$base/$asset.sha256"
   # The upstream checksum file must authenticate the exact archive we use,
   # not an arbitrary pathname supplied by the checksum file.
-  local digest
-  digest="$(awk 'NR == 1 {print $1}' "$TMP_DIR/$asset.sha256")"
-  [[ "$digest" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "Invalid Telemt SHA256 digest" >&2; return 1; }
-  ( cd "$TMP_DIR"; printf '%s  %s\n' "$digest" "$asset" | sha256sum -c - )
+  local checksum
+  checksum="$(<"$TMP_DIR/$asset.sha256")"
+  if [[ ! "$checksum" =~ ^([a-fA-F0-9]{64})[[:blank:]]+\*?([^[:space:]]+)$ || "${BASH_REMATCH[2]}" != "$asset" ]]; then
+    echo "Invalid Telemt SHA256 sidecar" >&2
+    return 1
+  fi
+  ( cd "$TMP_DIR"; printf '%s  %s\n' "${BASH_REMATCH[1]}" "$asset" | sha256sum -c - )
   [[ "$(tar -tzf "$TMP_DIR/$asset")" == "telemt" ]] || { echo "Unexpected official Telemt archive layout" >&2; return 1; }
-  tar -xzf "$TMP_DIR/$asset" -C "$TMP_DIR" --no-same-owner --no-same-permissions telemt
+  [[ "$(tar -tvzf "$TMP_DIR/$asset" telemt)" == -* ]] || { echo "Telemt archive entry must be a regular file" >&2; return 1; }
+  tar -xOzf "$TMP_DIR/$asset" telemt > "$TMP_DIR/telemt"
   chmod 0755 "$TMP_DIR/telemt"
   [[ "$(binary_version "$TMP_DIR/telemt")" == "$version" ]] || { echo "Official Telemt binary version mismatch" >&2; return 1; }
 }
@@ -131,9 +135,9 @@ inbound_has_version() {
   [[ -r "$config" ]] || return 1
   listen="$(awk '/^\[server.api\]/{api=1;next} /^\[/{api=0} api && /^listen = /{gsub(/^listen = "|"$/, "");print;exit}' "$config")"
   auth="$(awk '/^\[server.api\]/{api=1;next} /^\[/{api=0} api && /^auth_header = /{gsub(/^auth_header = "|"$/, "");print;exit}' "$config")"
-  [[ "$listen" =~ ^127\.0\.0\.1:[0-9]+$ && "$auth" =~ ^Bearer\ [a-f0-9]+$ ]] || return 1
+  [[ "$listen" =~ ^(127(\.[0-9]{1,3}){3}|\[::1\]):[0-9]{1,5}$ && "$auth" =~ ^Bearer\ [a-f0-9]+$ ]] || return 1
   info="$(printf 'header = "Authorization: %s"\n' "$auth" |
-    curl --config - --noproxy '*' -fsS --connect-timeout 1 --max-time 2 "http://${listen}/v1/system/info" 2>/dev/null)" || return 1
+    curl -q --config - --noproxy '*' -fsS --connect-timeout 1 --max-time 2 "http://${listen}/v1/system/info" 2>/dev/null)" || return 1
   actual="$(sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' <<< "$info")"
   [[ "${actual#v}" == "${expected#v}" ]]
 }
@@ -200,10 +204,23 @@ rollback_update() {
 
 main() {
   [[ "$EUID" -eq 0 ]] || { echo "must run as root" >&2; exit 1; }
-  if [[ "${1:-}" != "--check" ]]; then
+  local mode="${1:-}" config_dir="${VERSION_FILE%/*}"
+  case "$mode" in
+    ""|--check|--update-only) ;;
+    *) echo "usage: telemt-update.sh [--check|--update-only]" >&2; return 2 ;;
+  esac
+  if [[ "$mode" != "--check" ]]; then
     command -v flock >/dev/null 2>&1 || { echo "flock (util-linux) is required" >&2; exit 1; }
-    exec 9>/run/lock/x-ui-telemt-update.lock
+    [[ -d "$config_dir" ]] || install -d -m 0700 -o root -g root "$config_dir"
+    # This directory is writable in the systemd updater sandbox and shared
+    # with the panel's removal operation.
+    umask 077
+    exec 9>>"$config_dir/telemt-update.lock"
     flock -w 60 9 || { echo "another Telemt update is in progress" >&2; exit 1; }
+  fi
+  if [[ "$mode" == "--update-only" && ( ! -f "$BIN" || ! -x "$BIN" ) ]]; then
+    log "Telemt is not installed; skipping automatic update."
+    return 0
   fi
   local arch tag version current was_active=0
   arch="$(arch_name)"
@@ -212,7 +229,7 @@ main() {
   [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid official Telemt tag: $tag" >&2; exit 1; }
   version="${tag#v}"
   current="$(current_version || true)"
-  if [[ "${1:-}" == "--check" ]]; then
+  if [[ "$mode" == "--check" ]]; then
     echo "current=${current:-unknown}"
     echo "latest=$version"
     if [[ "${current#v}" == "$version" ]] || version_is_newer "$current" "$version"; then

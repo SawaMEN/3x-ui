@@ -1,7 +1,12 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +19,8 @@ import (
 	"testing"
 	"time"
 )
+
+const nativeTelemtWebSecret = "abcdef0123456789abcdef0123456789"
 
 func TestNativeTelemtWebCarrierConfig(t *testing.T) {
 	binary := os.Getenv("TELEMT_TEST_BINARY")
@@ -56,13 +63,13 @@ func testNativeTelemtWebSite(t *testing.T, binary string, site *TelemtWebSiteOpt
 		_ = l.Close()
 		return port
 	}
-	rawPort, webPort := freePort(), freePort()
+	rawPort, webPort, apiPort := freePort(), freePort(), freePort()
 	siteDir, err := prepareTelemtWebProxySite("example.com", filepath.Join(dir, "default"), filepath.Join(dir, "sites"), site)
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := fmt.Sprintf("[general]\ndata_path = %q\nuse_middle_proxy = false\n\n[general.modes]\nclassic = true\nsecure = true\ntls = false\n\n[network]\nipv4 = true\nipv6 = false\n\n[server]\nport = %d\n\n[[server.listeners]]\nip = \"127.0.0.1\"\n\n[access.users]\nxui = \"0123456789abcdef0123456789abcdef\"\n\n[[upstreams]]\ntype = \"direct\"\n", dir, rawPort)
-	config, err := appendTelemtWebProxyConfig(base, TelemtWebProxyState{Enabled: true, Domain: "example.com", BasePath: basePath, Secret: "abcdef0123456789abcdef0123456789", PublicAddr: "203.0.113.1:443", ListenPort: webPort, DecoyDir: siteDir, Carrier: "https", Carriers: []string{"websocket-lanes", "websocket", "https-lanes", "https"}})
+	base := fmt.Sprintf("[general]\ndata_path = %q\nuse_middle_proxy = false\n\n[general.modes]\nclassic = true\nsecure = true\ntls = false\n\n[network]\nipv4 = true\nipv6 = false\n\n[server]\nport = %d\n\n[server.api]\nenabled = true\nlisten = \"127.0.0.1:%d\"\nauth_header = \"Bearer integration-test\"\n\n[[server.listeners]]\nip = \"127.0.0.1\"\n\n[access.users]\nxui = \"0123456789abcdef0123456789abcdef\"\n\n[[upstreams]]\ntype = \"direct\"\n", dir, rawPort, apiPort)
+	config, err := appendTelemtWebProxyConfig(base, TelemtWebProxyState{Enabled: true, Domain: "example.com", BasePath: basePath, Secret: nativeTelemtWebSecret, PublicAddr: "203.0.113.1:443", ListenPort: webPort, DecoyDir: siteDir, Carrier: "https", Carriers: []string{"websocket-lanes", "websocket", "https-lanes", "https"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +117,19 @@ func testNativeTelemtWebSite(t *testing.T, binary string, site *TelemtWebSiteOpt
 				if readErr != nil || !strings.Contains(string(body), marker) {
 					t.Fatalf("Telemt did not serve the generated cover site: %s, %v", body, readErr)
 				}
+				apiRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/v1/runtime/web/status", apiPort), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				apiRequest.Header.Set("Authorization", "Bearer integration-test")
+				runtimeStatus, err := readTelemtWebRuntimeDiagnostics(client, apiRequest)
+				if err != nil {
+					t.Fatalf("read native WEB runtime: %v", err)
+				}
+				if err := verifyTelemtWebRuntime(runtimeStatus, net.JoinHostPort("127.0.0.1", strconv.Itoa(webPort))); err != nil {
+					t.Fatal(err)
+				}
+				testNativeTelemtWebSession(t, ctx, client, req.URL.Host, req.Host, basePath)
 				entries, err := os.ReadDir(siteDir)
 				if err != nil {
 					t.Fatal(err)
@@ -155,6 +175,65 @@ func testNativeTelemtWebSite(t *testing.T, binary string, site *TelemtWebSiteOpt
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+func testNativeTelemtWebSession(t *testing.T, ctx context.Context, client *http.Client, addr, host, basePath string) {
+	t.Helper()
+	// Match the client contract for a dd WEB proxy link, including the base
+	// path in the capability if the link specifies one.
+	secret, err := hex.DecodeString("dd" + nativeTelemtWebSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := hmac.New(sha256.New, secret)
+	root := "http://" + addr + "/"
+	if basePath == "" {
+		fmt.Fprint(mac, "tdesktop-web-proxy-bridge-v1\n"+host)
+	} else {
+		fmt.Fprint(mac, "tdesktop-web-proxy-bridge-v2\n"+host+"\n"+basePath)
+		root += basePath + "/"
+	}
+	capability := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	request := func(method, url, bearer string, body []byte, wantStatus int) (http.Header, []byte) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal("build WEB carrier test request")
+		}
+		req.Host = host
+		req.Header.Set("X-Forwarded-For", "192.0.2.10")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if len(body) != 0 {
+			req.Header.Set("Content-Type", "application/octet-stream")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("WEB carrier %s request failed: %v", method, err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+		if err != nil || resp.StatusCode != wantStatus {
+			t.Fatalf("WEB carrier %s returned HTTP %d, want %d: %v", method, resp.StatusCode, wantStatus, err)
+		}
+		return resp.Header, data
+	}
+	_, bridge := request(http.MethodGet, root+"?bridge="+capability, "", nil, http.StatusOK)
+	_, bootstrap, found := strings.Cut(string(bridge), `bootstrap="`)
+	bootstrap, _, closed := strings.Cut(bootstrap, `"`)
+	if !found || !closed || bootstrap == "" {
+		t.Fatal("Telemt did not issue a WEB bridge bootstrap token")
+	}
+	// Open a local carrier session using the version-1 HELLO frame.
+	sessionURL := root + "api/v1/session"
+	hello := []byte{0x10, 0, 0, 0, 0, 0, 0, 1, 1}
+	header, welcome := request(http.MethodPost, sessionURL, bootstrap, hello, http.StatusOK)
+	token := header.Get("X-Session-Token")
+	if token == "" || header.Get("X-Carrier-Mode") != "https" || !bytes.Equal(welcome, []byte{0x11, 0, 0, 0, 0, 0, 0, 0}) {
+		t.Fatal("Telemt did not establish the HTTPS carrier session")
+	}
+	request(http.MethodDelete, sessionURL, token, nil, http.StatusNoContent)
 }
 
 func TestNativeTelemtWebSiteWithBasePath(t *testing.T) {

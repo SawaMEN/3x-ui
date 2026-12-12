@@ -260,8 +260,8 @@ func (TelemtService) ensureWebProxyBackend(ctx context.Context) error {
 	if err := ensureWebProxyBootUnit(); err != nil {
 		return err
 	}
-	_ = systemctl("reset-failed", telemtServiceName)
-	if err := systemctl("start", telemtServiceName); err != nil {
+	_ = systemctlContext(ctx, "reset-failed", telemtServiceName)
+	if err := systemctlContext(ctx, "start", telemtServiceName); err != nil {
 		// The configured boot dependency must survive transient startup
 		// failures. The enable transaction owns rollback of a new setup.
 		return fmt.Errorf("telemt: failed to start WEB Proxy backend: %w%s", err, telemtBackendServiceState())
@@ -270,7 +270,7 @@ func (TelemtService) ensureWebProxyBackend(ctx context.Context) error {
 	return telemtWebWaitBackendReady(ctx, state, 30*time.Second)
 }
 
-// Check the HTTP backend independently of TLS termination, for every vhost.
+// Check the HTTP backend and its proxy runtime independently of TLS termination.
 func telemtWebWaitBackendReady(ctx context.Context, state TelemtWebProxyState, timeout time.Duration) error {
 	addr := net.JoinHostPort(telemtWebListenIP, strconv.Itoa(state.ListenPort))
 	client := &http.Client{
@@ -287,8 +287,11 @@ func telemtWebWaitBackendReady(ctx context.Context, state TelemtWebProxyState, t
 			lastErr = errors.Join(lastErr, err)
 			break
 		}
-		if systemctl("is-active", "--quiet", telemtServiceName) == nil {
+		if systemctlContext(deadline, "is-active", "--quiet", telemtServiceName) == nil {
 			lastErr = telemtWebProbeBackendHosts(deadline, state, addr, client)
+			if lastErr == nil {
+				lastErr = telemtWebProbeRuntime(deadline, addr, client)
+			}
 			if lastErr == nil {
 				return nil
 			}
@@ -301,6 +304,22 @@ func telemtWebWaitBackendReady(ctx context.Context, state TelemtWebProxyState, t
 		}
 	}
 	return fmt.Errorf("telemt: WEB Proxy backend %s is not ready: %w%s; see journalctl -u telemt.service -n 50 --no-pager", addr, lastErr, telemtBackendServiceState())
+}
+
+func telemtWebProbeRuntime(ctx context.Context, addr string, client *http.Client) error {
+	request, err := telemtAPIRequest(http.MethodGet, "/v1/runtime/web/status")
+	if err != nil {
+		return err
+	}
+	status, err := readTelemtWebRuntimeDiagnostics(client, request.WithContext(ctx))
+	if errors.Is(err, errTelemtWebRuntimeUnsupported) {
+		// Older Telemt releases only support the HTTP vhost probe.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return verifyTelemtWebRuntime(status, addr)
 }
 
 func telemtWebProbeBackendHosts(ctx context.Context, state TelemtWebProxyState, addr string, client *http.Client) error {

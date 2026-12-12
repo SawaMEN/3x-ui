@@ -18,6 +18,14 @@ import (
 
 const mtprotoTable = "xui_telemt_zapret2"
 
+// nft -n can print conntrack direction enum values numerically.
+var nftMTProtoDirections = strings.NewReplacer(
+	"ct direction 0 ", "ct direction original ",
+	"ct direction 1 ", "ct direction reply ",
+	"ct direction 0x00 ", "ct direction original ",
+	"ct direction 0x01 ", "ct direction reply ",
+)
+
 type mtprotoWorker struct {
 	*instance
 	port    int
@@ -140,15 +148,18 @@ func mtprotoFirewallBatch(exists bool, workers []mtprotoWorker) string {
 	fmt.Fprintf(&b, "add chain inet %s input { type filter hook input priority mangle; policy accept; }\n", mtprotoTable)
 	fmt.Fprintf(&b, "add chain inet %s output { type filter hook output priority mangle; policy accept; }\n", mtprotoTable)
 	for _, w := range workers {
-		in, out := "", ""
-		if w.profile == MTProtoProfileV3 {
-			in = " ct original packets 1-40"
-			out = " ct reply packets 1-40"
-		}
-		fmt.Fprintf(&b, "add rule inet %s input meta mark & 0x40000000 == 0 tcp dport %d ct direction original%s counter queue num %d bypass\n", mtprotoTable, w.port, in, w.queue)
-		fmt.Fprintf(&b, "add rule inet %s output meta mark & 0x40000000 == 0 tcp sport %d ct direction reply%s counter queue num %d bypass\n", mtprotoTable, w.port, out, w.queue)
+		fmt.Fprintf(&b, "add rule inet %s input meta mark & 0x40000000 == 0 %s queue num %d bypass\n", mtprotoTable, mtprotoQueueMatch(w, "dport", "original"), w.queue)
+		fmt.Fprintf(&b, "add rule inet %s output meta mark & 0x40000000 == 0 %s queue num %d bypass\n", mtprotoTable, mtprotoQueueMatch(w, "sport", "reply"), w.queue)
 	}
 	return b.String()
+}
+
+func mtprotoQueueMatch(w mtprotoWorker, port, direction string) string {
+	packetLimit := ""
+	if w.profile == MTProtoProfileV3 {
+		packetLimit = " ct " + direction + " packets 1-40"
+	}
+	return fmt.Sprintf("tcp %s %d ct direction %s%s counter", port, w.port, direction, packetLimit)
 }
 
 func stopMTProtoWorkers(workers []mtprotoWorker) {
@@ -310,6 +321,7 @@ func mtprotoWorkersHealthy(ctx context.Context, workers []mtprotoWorker) bool {
 }
 
 func verifyMTProtoRules(rules string, workers []mtprotoWorker) bool {
+	rules = nftMTProtoDirections.Replace(rules)
 	if !strings.Contains(rules, "hook input") || !strings.Contains(rules, "hook output") {
 		return false
 	}
@@ -321,13 +333,16 @@ func verifyMTProtoRules(rules string, workers []mtprotoWorker) bool {
 		if len(q.FindAllString(rules, -1)) != 2 {
 			return false
 		}
+		inMatch := mtprotoQueueMatch(w, "dport", "original")
+		outMatch := mtprotoQueueMatch(w, "sport", "reply")
 		in, out := false, false
 		for _, line := range strings.Split(rules, "\n") {
 			if !q.MatchString(line) {
 				continue
 			}
-			in = in || strings.Contains(line, "tcp dport "+strconv.Itoa(w.port)+" ")
-			out = out || strings.Contains(line, "tcp sport "+strconv.Itoa(w.port)+" ")
+			// A matching port and worker do not confirm the intended packet scope.
+			in = in || strings.Contains(line, inMatch+" ")
+			out = out || strings.Contains(line, outMatch+" ")
 		}
 		if !in || !out {
 			return false

@@ -39,13 +39,29 @@ func TestMTProtoRejectsStalePortOnRollback(t *testing.T) {
 func TestMTProtoRuleVerification(t *testing.T) {
 	workers := []mtprotoWorker{{port: 8443, queue: 2500, profile: MTProtoProfileV2}}
 	for _, form := range []string{"queue num 2500 bypass", "queue flags bypass to 2500", "queue to 2500 bypass"} {
-		rules := "hook input\ntcp dport 8443 counter " + form + "\nhook output\ntcp sport 8443 counter " + form + "\n"
+		rules := "hook input\ntcp dport 8443 ct direction original counter " + form + "\nhook output\ntcp sport 8443 ct direction reply counter " + form + "\n"
 		if !verifyMTProtoRules(rules, workers) {
 			t.Fatalf("valid queue representation rejected: %s", form)
 		}
 		if verifyMTProtoRules(rules+"tcp dport 9443 queue num 2501 bypass\n", workers) {
 			t.Fatal("unexpected queue accepted")
 		}
+	}
+	workers[0].profile = MTProtoProfileV3
+	rules := "hook input\ntcp dport 8443 ct direction original ct original packets 1-40 counter queue flags bypass to 2500\n" +
+		"hook output\ntcp sport 8443 ct direction reply ct reply packets 1-40 counter queue flags bypass to 2500\n"
+	if !verifyMTProtoRules(rules, workers) {
+		t.Fatal("correct v3 queue rejected")
+	}
+	numeric := strings.NewReplacer("ct direction original", "ct direction 0", "ct direction reply", "ct direction 1").Replace(rules)
+	if !verifyMTProtoRules(numeric, workers) {
+		t.Fatal("numeric conntrack direction rejected")
+	}
+	if verifyMTProtoRules(strings.Replace(rules, " ct reply packets 1-40", "", 1), workers) {
+		t.Fatal("unbounded v3 queue accepted")
+	}
+	if verifyMTProtoRules(strings.Replace(rules, "ct direction reply", "ct direction original", 1), workers) {
+		t.Fatal("wrong v3 queue direction accepted")
 	}
 }
 
@@ -79,12 +95,14 @@ func TestMTProtoKernelRules(t *testing.T) {
 	}
 	workers := []mtprotoWorker{{port: 8443, queue: 2500, profile: MTProtoProfileV2}, {port: 9443, queue: 2501, profile: MTProtoProfileV3}}
 	apply(mtprotoFirewallBatch(false, workers))
-	if !verifyMTProtoRules(run("-n", "list", "table", "inet", mtprotoTable), workers) {
-		t.Fatal("kernel rules not verified")
+	rules := run("-n", "list", "table", "inet", mtprotoTable)
+	if !verifyMTProtoRules(rules, workers) {
+		t.Fatalf("kernel rules not verified:\n%s", rules)
 	}
 	apply(mtprotoFirewallBatch(true, workers[:1]))
-	if !verifyMTProtoRules(run("-n", "list", "table", "inet", mtprotoTable), workers[:1]) {
-		t.Fatal("replacement not verified")
+	rules = run("-n", "list", "table", "inet", mtprotoTable)
+	if !verifyMTProtoRules(rules, workers[:1]) {
+		t.Fatalf("replacement not verified:\n%s", rules)
 	}
 	apply(mtprotoFirewallBatch(true, nil))
 	if strings.Contains(run("list", "tables"), mtprotoTable) {
@@ -152,7 +170,8 @@ func TestMTProtoVerifiedWorkersAreIndependent(t *testing.T) {
 		{instance: &instance{done: dead}, port: 443, queue: 2500, profile: MTProtoProfileV2},
 		{instance: &instance{done: make(chan struct{})}, port: 8443, queue: 2501, profile: MTProtoProfileV2},
 	}
-	rules := "hook input\ntcp dport 443 counter queue num 2500 bypass\ntcp dport 8443 counter queue num 2501 bypass\nhook output\ntcp sport 443 counter queue num 2500 bypass\ntcp sport 8443 counter queue num 2501 bypass\n"
+	rules := "hook input\ntcp dport 443 ct direction original counter queue num 2500 bypass\ntcp dport 8443 ct direction original counter queue num 2501 bypass\n" +
+		"hook output\ntcp sport 443 ct direction reply counter queue num 2500 bypass\ntcp sport 8443 ct direction reply counter queue num 2501 bypass\n"
 	got := verifiedMTProtoWorkers(rules, workers)
 	if len(got) != 1 || got[8443] != MTProtoProfileV2 {
 		t.Fatalf("unexpected verified ports: %v", got)

@@ -35,12 +35,16 @@ var telemtLatestCache struct {
 	current string
 }
 
+var telemtLifecycleMu sync.Mutex
+
 const (
 	defaultTelemtSNI = "petrovich.ru"
 
 	telemtConfigPath      = "/etc/x-ui/telemt.toml"
 	telemtServiceName     = "telemt.service"
 	telemtMekoServiceName = "telemt-meko-fix.service"
+	telemtUpdateTimer     = "telemt-update.timer"
+	telemtUpdateLockPath  = "/etc/x-ui/telemt-update.lock"
 	telemtBinaryPath      = "/usr/local/x-ui/bin/telemt"
 )
 
@@ -460,17 +464,35 @@ func ensureTelemtUpdater() error {
 	return repairTelemtUpdaterMode(telemtUpdaterPath)
 }
 
-func telemtUpdate() error {
+func telemtUpdate(args ...string) error {
 	if err := ensureTelemtUpdater(); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	out, err := telemtUpdaterCommand(ctx, telemtUpdaterPath).CombinedOutput()
+	out, err := telemtUpdaterCommand(ctx, telemtUpdaterPath, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("telemt: update failed: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
+}
+
+func lockTelemtUpdate(path string) (*os.File, error) {
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "flock", "-w", "60", "3")
+	// flock locks the shared open file description, which the panel retains
+	// through removal even after the helper exits.
+	cmd.ExtraFiles = []*os.File{lock}
+	if err := cmd.Run(); err != nil {
+		_ = lock.Close()
+		return nil, err
+	}
+	return lock, nil
 }
 
 func telemtVersion() string {
@@ -929,6 +951,11 @@ func telemtGeneratedLinkContext(ctx context.Context, username string, tls bool) 
 
 func (TelemtService) Apply(action string) error {
 	switch action {
+	case "install", "update", "remove":
+		telemtLifecycleMu.Lock()
+		defer telemtLifecycleMu.Unlock()
+	}
+	switch action {
 	case "install":
 		if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
 			return errors.New("telemt: unsupported platform (requires Linux amd64 or arm64)")
@@ -944,6 +971,8 @@ func (TelemtService) Apply(action string) error {
 		}
 		return nil
 	case "remove":
+		telemtWebOperationMu.Lock()
+		defer telemtWebOperationMu.Unlock()
 		// The single MTProto protocol runs through Telemt sidecars. A disabled
 		// inbound still references this engine and may be re-enabled later, so
 		// prevent uninstall even when there are no generated TOML files.
@@ -960,6 +989,18 @@ func (TelemtService) Apply(action string) error {
 		if inboundCount > 0 {
 			return fmt.Errorf("telemt: %d MTProto inbound(s) still use Telemt; delete them before uninstalling", inboundCount)
 		}
+		web, err := readTelemtWebState()
+		if err != nil {
+			return fmt.Errorf("telemt: check WEB Proxy dependency: %w", err)
+		}
+		if web.Enabled {
+			return errors.New("telemt: disable WEB Proxy before uninstalling the runtime")
+		}
+		lock, err := lockTelemtUpdate(telemtUpdateLockPath)
+		if err != nil {
+			return fmt.Errorf("telemt: acquire update lock before removal: %w", err)
+		}
+		defer lock.Close()
 		if mtproto.GetManager().HasRunning() {
 			return errors.New("telemt: managed MTProto processes are still running; refusing removal")
 		}
@@ -982,8 +1023,9 @@ func (TelemtService) Apply(action string) error {
 			}
 		}
 		// The optional updater must not reinstall Telemt after removal.
-		if systemctl("is-enabled", "--quiet", "telemt-update.timer") == nil {
-			if err := systemctl("disable", "--now", "telemt-update.timer"); err != nil {
+		if systemctl("is-enabled", "--quiet", telemtUpdateTimer) == nil ||
+			systemctl("is-active", "--quiet", telemtUpdateTimer) == nil {
+			if err := systemctl("disable", "--now", telemtUpdateTimer); err != nil {
 				return err
 			}
 		}
@@ -998,7 +1040,7 @@ func (TelemtService) Apply(action string) error {
 		if !(TelemtService{}).IsInstalled() {
 			return errors.New("telemt: not installed; use install")
 		}
-		return telemtUpdate()
+		return telemtUpdate("--update-only")
 	case "meko-enable", "meko-disable":
 		cfg := TelemtService{}.GetMekoConfig()
 		cfg.Enabled = action == "meko-enable"
@@ -1009,7 +1051,11 @@ func (TelemtService) Apply(action string) error {
 }
 
 func systemctl(args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	return systemctlContext(context.Background(), args...)
+}
+
+func systemctlContext(ctx context.Context, args ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	return exec.CommandContext(ctx, "systemctl", args...).Run()
 }
