@@ -585,11 +585,8 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
       }
       // Ignore a GET started before the preference was saved.
       maintenanceSequence.current++;
-      setMaintenance((previous) =>
-        previous
-          ? { ...previous, enabled: response.obj!.enabled }
-          : response.obj!,
-      );
+      const saved = response.obj;
+      setMaintenance((previous) => (previous ? { ...previous, enabled: saved.enabled } : saved));
       void refreshMaintenance();
     } catch (error) {
       messageApi.error(error instanceof Error ? error.message : String(error));
@@ -1056,7 +1053,10 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                   <div aria-live="polite">
                     <Space wrap size={4}>
                       <Tag color={job.automatic ? 'blue' : 'default'}>
-                        {t('pages.settings.swap.componentMaintenance.' + (job.automatic ? 'automatic' : 'manual'))}
+                        {t(
+                          'pages.settings.swap.componentMaintenance.' +
+                            (job.automatic ? 'automatic' : 'manual'),
+                        )}
                       </Tag>
                       <Typography.Text strong>
                         {t('pages.settings.swap.componentMaintenance.' + job.operation)}
@@ -1087,14 +1087,17 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                         <Typography.Text type="secondary">
                           {t(
                             'pages.settings.swap.componentMaintenance.' +
-                              (job.state === 'success' ? 'finished' : 'skipped.' + (job.detail || 'up-to-date')),
+                              (job.state === 'success'
+                                ? 'finished'
+                                : 'skipped.' + (job.detail || 'up-to-date')),
                           )}
                         </Typography.Text>
                       </>
                     )}
                     {job.finishedAt && (
                       <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
-                        {t('pages.settings.swap.componentMaintenance.lastRun')}: {new Date(job.finishedAt).toLocaleString()}
+                        {t('pages.settings.swap.componentMaintenance.lastRun')}:{' '}
+                        {new Date(job.finishedAt).toLocaleString()}
                       </Typography.Paragraph>
                     )}
                   </div>
@@ -1203,7 +1206,9 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                         aria-label={actionLabel}
                         icon={action.installed ? <ReloadOutlined /> : <DownloadOutlined />}
                         loading={
-                          dependencyBusy === dependency.key || action.busy === true || job?.state === 'running'
+                          dependencyBusy === dependency.key ||
+                          action.busy === true ||
+                          job?.state === 'running'
                         }
                         disabled={
                           (!action.updateAvailable &&

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	"github.com/SawaMEN/3x-ui/v3/internal/config"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/dnstt"
@@ -83,40 +84,45 @@ func componentLifecycleMiddleware() gin.HandlerFunc {
 }
 
 type componentJob struct {
-	RunID     string `json:"runId"`
-	Key       string `json:"key"`
-	Operation string `json:"operation"`
-	Automatic bool   `json:"automatic"`
-	State     string `json:"state"`
-	Stage     string `json:"stage"`
-	Error     string `json:"error,omitempty"`
-	Detail    string `json:"detail,omitempty"`
-	StartedAt string `json:"startedAt"`
+	RunID      string `json:"runId"`
+	Key        string `json:"key"`
+	Operation  string `json:"operation"`
+	Automatic  bool   `json:"automatic"`
+	State      string `json:"state"`
+	Stage      string `json:"stage"`
+	Error      string `json:"error,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+	StartedAt  string `json:"startedAt"`
 	FinishedAt string `json:"finishedAt,omitempty"`
 }
 
 type componentUpdateSnapshot struct {
-	Enabled map[string]bool `json:"enabled"`
-	Jobs map[string]componentJob `json:"jobs"`
-	Active string `json:"active,omitempty"`
+	Enabled map[string]bool         `json:"enabled"`
+	Jobs    map[string]componentJob `json:"jobs"`
+	Active  string                  `json:"active,omitempty"`
 }
 
 type componentUpdateManager struct {
-	mu sync.Mutex
-	ctx context.Context
-	wg sync.WaitGroup
-	loaded bool
+	mu      sync.Mutex
+	ctx     context.Context
+	wg      sync.WaitGroup
+	loaded  bool
 	enabled map[string]bool
-	jobs map[string]componentJob
-	next map[string]time.Time
-	active string
+	jobs    map[string]componentJob
+	next    map[string]time.Time
+	active  string
 	loadErr error
+	inspect func(context.Context, string, bool) (componentInspection, error)
+	apply   func(context.Context, string, string) error
 }
 
 func newComponentUpdateManager() *componentUpdateManager {
 	return &componentUpdateManager{
-		enabled: make(map[string]bool), jobs: make(map[string]componentJob),
-		next: make(map[string]time.Time),
+		enabled: make(map[string]bool),
+		jobs:    make(map[string]componentJob),
+		next:    make(map[string]time.Time),
+		inspect: inspectComponent,
+		apply:   applyComponent,
 	}
 }
 
@@ -196,7 +202,7 @@ func (m *componentUpdateManager) setAuto(ctx context.Context, key string, enable
 		return errors.New("unknown component")
 	}
 	if enabled {
-		check, err := inspectComponent(ctx, key, true)
+		check, err := m.inspect(ctx, key, true)
 		if err != nil {
 			return err
 		}
@@ -372,7 +378,7 @@ func (m *componentUpdateManager) execute(parent context.Context, job componentJo
 	fail := func(err error) {
 		job.State, job.Error = "failed", err.Error()
 	}
-	check, err := inspectComponent(ctx, job.Key, false)
+	check, err := m.inspect(ctx, job.Key, false)
 	if err != nil {
 		fail(err)
 		return
@@ -382,6 +388,13 @@ func (m *componentUpdateManager) execute(parent context.Context, job componentJo
 		enabled := m.enabled[job.Key]
 		m.mu.Unlock()
 		if !enabled || !check.installed || !check.eligible || !check.update {
+			// A removed component must never be automatically reinstalled.
+			if enabled && !check.installed {
+				if err := m.setAuto(ctx, job.Key, false); err != nil {
+					fail(err)
+					return
+				}
+			}
 			job.State, job.Stage = "skipped", "complete"
 			if !check.installed || !check.eligible {
 				job.Detail = "not-installed-or-managed"
@@ -402,13 +415,13 @@ func (m *componentUpdateManager) execute(parent context.Context, job componentJo
 	}
 	job.Stage = "applying"
 	m.publish(job)
-	if err := applyComponent(ctx, job.Key, job.Operation); err != nil {
+	if err := m.apply(ctx, job.Key, job.Operation); err != nil {
 		fail(err)
 		return
 	}
 	job.Stage = "verifying"
 	m.publish(job)
-	verified, err := inspectComponent(ctx, job.Key, true)
+	verified, err := m.inspect(ctx, job.Key, true)
 	if err != nil {
 		fail(err)
 		return
@@ -422,8 +435,8 @@ func (m *componentUpdateManager) execute(parent context.Context, job componentJo
 
 type componentInspection struct {
 	installed bool
-	eligible bool
-	update bool
+	eligible  bool
+	update    bool
 }
 
 func inspectComponent(ctx context.Context, key string, local bool) (componentInspection, error) {
