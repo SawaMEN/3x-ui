@@ -2091,8 +2091,8 @@ install_x-ui() {
             echo -e "${yellow}Warning: failed to install telemt.service; Telemt binary was installed but the service is unavailable.${plain}" >&2
         fi
 
-        # Install the official Telemt updater. It verifies the upstream SHA256
-        # checksum before replacing the binary and preserves the running service.
+        # Install the verified Telemt updater and its units. The administrator
+        # controls whether the optional update timer is enabled.
         if [[ -f telemt-update.sh && -f telemt-update.service && -f telemt-update.timer ]]; then
             chown root:root "${xui_folder}/telemt-update.sh"
             chmod 0755 "${xui_folder}/telemt-update.sh"
@@ -2352,12 +2352,8 @@ install_x-ui() {
     if [[ "$release" != alpine && -f "${XUI_BIN_FOLDER:-$xui_folder/bin}/owner-core" ]]; then
         systemctl disable --now hiddify-core-update.timer 2>/dev/null || true
     fi
-    if [[ "$release" != alpine && -f "${xui_service}/telemt-update.service" && -f "${xui_service}/telemt-update.timer" ]]; then
-        if [[ "$telemt_was_installed" == 1 ]]; then
-            systemctl enable --now telemt-update.timer 2>/dev/null || echo "Warning: Telemt auto-update timer was not enabled" >&2
-        else
-            systemctl disable --now telemt-update.timer 2>/dev/null || true
-        fi
+    if [[ "$release" != alpine && "$telemt_was_installed" != 1 && -f "${xui_service}/telemt-update.timer" ]]; then
+        systemctl disable --now telemt-update.timer 2>/dev/null || true
     fi
 
     # IP Limit relies on fail2ban; install + configure it now so the feature

@@ -25,7 +25,6 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/githubrelease"
-	"github.com/SawaMEN/3x-ui/v3/internal/logger"
 	"github.com/SawaMEN/3x-ui/v3/internal/mtproto"
 )
 
@@ -476,15 +475,6 @@ func telemtUpdate(args ...string) error {
 		return fmt.Errorf("telemt: update failed: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
-}
-
-func enableTelemtAutoUpdates() {
-	if _, err := os.Stat("/run/systemd/system"); err != nil {
-		return
-	}
-	if err := systemctl("enable", "--now", telemtUpdateTimer); err != nil {
-		logger.Warningf("telemt: could not enable automatic updates: %v", err)
-	}
 }
 
 func lockTelemtUpdate(path string) (*os.File, error) {
@@ -979,7 +969,6 @@ func (TelemtService) Apply(action string) error {
 		if !(TelemtService{}).IsInstalled() {
 			return errors.New("telemt: installer finished without an executable binary")
 		}
-		enableTelemtAutoUpdates()
 		return nil
 	case "remove":
 		telemtWebOperationMu.Lock()
@@ -1051,11 +1040,7 @@ func (TelemtService) Apply(action string) error {
 		if !(TelemtService{}).IsInstalled() {
 			return errors.New("telemt: not installed; use install")
 		}
-		if err := telemtUpdate("--update-only"); err != nil {
-			return err
-		}
-		enableTelemtAutoUpdates()
-		return nil
+		return telemtUpdate("--update-only")
 	case "meko-enable", "meko-disable":
 		cfg := TelemtService{}.GetMekoConfig()
 		cfg.Enabled = action == "meko-enable"
