@@ -60,7 +60,7 @@ def check(root, arch, revision):
     core = f"bin/{'vetroff-core' if vetroff else 'hiddify-core'}-linux-{arch}"
     binaries = ["x-ui", core, "bin/telemt", "bin/mita", "bin/tuic-server"]
     scripts = ["x-ui.sh", "x-ui-core.sh", "telemt-update.sh", "hiddify-core-update.sh"]
-    required = binaries + scripts + ["core-migration.sh", "fetch-latest-kernel.py", "hiddify-core-update.service", "hiddify-core-update.timer", "bin/target.json", "bin/libcronet.so", "bin/libcronet.so.sha256", "bin/speed-components.json",
+    required = binaries + scripts + ["core-migration.sh", "fetch-latest-kernel.py", "hiddify-core-update.service", "hiddify-core-update.timer", "bin/target.json", "bin/libcronet.so", "bin/libcronet.so.sha256", "bin/mieru-release.json", "bin/mieru.LICENSE",
                                    "x-ui.service.debian", "x-ui.service.arch", "x-ui.service.rhel",
                                    "bin/geoip.dat", "bin/geosite.dat",
                                    "bin/geoip_IR.dat", "bin/geosite_IR.dat",
@@ -72,6 +72,10 @@ def check(root, arch, revision):
         path = root / name
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError("Missing/empty package member: " + name)
+    subprocess.run(
+        ["python3", str(Path(__file__).resolve().parents[1] / "fetch-mieru.py"),
+         "--arch", arch, "--output", str(root / "bin"), "--verify"],
+        check=True, timeout=30)
     for name in binaries:
         with (root / name).open("rb") as source:
             header = source.read(20)

@@ -1484,6 +1484,12 @@ update_x-ui() {
         telemt_preserved_binary="$(mktemp "${TMPDIR:-/tmp}/x-ui-telemt.XXXXXX")" || _fail "Cannot create Telemt backup"
         cp -p "${xui_folder}/bin/telemt" "${telemt_preserved_binary}" || _fail "Cannot preserve installed Telemt"
     fi
+    local preserve_legacy_mita=0
+    if [[ -x "${xui_folder}/bin/mita" ]] &&
+        [[ "$(timeout 5 "${xui_folder}/bin/mita" --xui-speed-broker-version 2>/dev/null)" == xui-speed-broker-v1 ]]; then
+        preserve_legacy_mita=1
+        cm_core_tar_args+=(--exclude=x-ui/bin/mita)
+    fi
     echo -e "${green}Installing new x-ui version...${plain}"
     report_update_progress "Установка файлов панели"
     if ! tar xzf "${archive}" "${cm_core_tar_args[@]}" -C "${install_parent}" > /dev/null 2>&1; then
@@ -1504,6 +1510,10 @@ update_x-ui() {
         owner_binary="vetroff-core-linux-${machine_arch}"
     fi
     chmod +x x-ui "bin/$owner_binary" || _fail "Managed core binary missing"
+    if [[ "${preserve_legacy_mita}" == 1 ]]; then
+        rm -f bin/mieru-release.json
+        echo -e "${yellow}Existing speed-enabled Mita preserved for compatibility; fresh installations use official Mita.${plain}"
+    fi
     # Sudoku is downloaded explicitly from its component card.
     rm -rf -- bin/optional/sudoku
     # Release archives may contain Telemt, but it must stay opt-in.

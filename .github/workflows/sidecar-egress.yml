@@ -16,7 +16,7 @@ on:
       - 'internal/web/service/singbox*'
       - 'go.mod'
       - 'go.sum'
-      - 'tools/build-speed-components.py'
+      - 'tools/fetch-mieru.py'
   pull_request:
     paths: *sidecar_paths
   workflow_dispatch:

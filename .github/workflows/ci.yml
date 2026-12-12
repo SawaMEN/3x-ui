@@ -5,8 +5,8 @@ on:
   pull_request:
     paths:
       - "**.go"
-      - "deploy/speed/**"
-      - "tools/build-speed-components.py"
+      - "deploy/mieru/**"
+      - "tools/fetch-mieru.py"
       - "deploy/hiddify/**"
       - "tools/build-hiddify-core.sh"
       - "tools/fetch-latest-kernel.py"
@@ -39,8 +39,8 @@ on:
       - domen
     paths:
       - "**.go"
-      - "deploy/speed/**"
-      - "tools/build-speed-components.py"
+      - "deploy/mieru/**"
+      - "tools/fetch-mieru.py"
       - "deploy/hiddify/**"
       - "tools/build-hiddify-core.sh"
       - "tools/fetch-latest-kernel.py"
@@ -772,22 +772,24 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Build companion protocols and fetch CI-run-pinned stable core
+      - name: Fetch official Mieru and CI-run-pinned stable core
         env:
           GH_TOKEN: ${{ github.token }}
           CORE_RELEASE_LOCK: ${{ needs.resolve-core.outputs.lock }}
         run: |
           make dist-stub
-          python3 tools/build-speed-components.py --output "$RUNNER_TEMP/speed-bin"
+          python3 -m unittest discover -s tools -p test_fetch_mieru.py
+          python3 tools/fetch-mieru.py --arch amd64 --output "$RUNNER_TEMP/speed-bin"
           printf '%s\n' "$CORE_RELEASE_LOCK" > "$RUNNER_TEMP/ci-core-lock.json"
           python3 tools/fetch-vetroff-core.py --release-lock "$RUNNER_TEMP/ci-core-lock.json" --arch amd64 --output "$RUNNER_TEMP/speed-core"
           printf 'vetroff\n' > "$RUNNER_TEMP/speed-core/owner-core"
           printf 'LD_LIBRARY_PATH=%s\n' "$RUNNER_TEMP/speed-core" >> "$GITHUB_ENV"
-      - name: Exercise shared TCP budget and real Mieru Sudoku MASQUE payloads
+      # Upstream Mita and Sudoku do not implement the private panel broker.
+      # Keep the broker tests for compatible runtimes; test official Mita.
+      - name: Exercise shared TCP budget, official Mieru and MASQUE
         env:
           MIERU_TEST_BINARY: ${{ runner.temp }}/speed-bin/mita
-          SUDOKU_SPEED_TEST_BINARY: ${{ runner.temp }}/speed-bin/sudoku-tunnel
           SINGBOX_TEST_BINARY: ${{ runner.temp }}/speed-core/vetroff-core-linux-amd64
           HIDDIFY_CONFIG_CHECK_BINARY: ${{ runner.temp }}/speed-core/vetroff-core-linux-amd64
-        run: go test -race ./internal/clientlimit/... ./internal/mieru ./internal/sudoku ./internal/singbox ./internal/web/service -run '^TestNativeBroker|^TestMieruSpeedLimitLiveServer$|^TestMieruAndNativeCoreConcurrentTraffic$|^TestSudokuSpeedLimits$|^TestMASQUESpeedLimits$|^TestClientSpeedLimit' -count=1 -timeout=5m
+        run: go test -race ./internal/clientlimit/... ./internal/mieru ./internal/sudoku ./internal/singbox ./internal/web/service -run '^TestNativeBroker|^TestOfficialMieruRejectsUnsupportedSpeedLimits$|^TestMieruAndNativeCoreConcurrentTraffic$|^TestMASQUESpeedLimits$|^TestClientSpeedLimit' -count=1 -timeout=5m
 

@@ -47,7 +47,7 @@ func CheckBrokerBinary(ctx context.Context, binary string) error {
 	defer cancel()
 	data, err := exec.CommandContext(ctx, binary, "--xui-speed-broker-version").Output()
 	if err != nil || strings.TrimSpace(string(data)) != BrokerVersion {
-		return fmt.Errorf("%s does not support per-client speed limiting; install the panel's speed-enabled component build", binary)
+		return fmt.Errorf("%s does not support the configured per-client speed limits; use a compatible binary or explicitly remove the unsupported limits", binary)
 	}
 	return nil
 }

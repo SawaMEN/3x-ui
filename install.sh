@@ -2155,6 +2155,15 @@ install_x-ui() {
     fi
     [[ -f bin/mita ]] && chmod +x bin/mita
 
+    # Retain an existing speed-enabled Mita rather than breaking configured
+    # per-user limits. No new custom binary is built or shipped.
+    if [[ -n "${custom_bin_backup}" && -x "${custom_bin_backup}/mita" ]] &&
+        [[ "$(timeout 5 "${custom_bin_backup}/mita" --xui-speed-broker-version 2>/dev/null)" == xui-speed-broker-v1 ]]; then
+        install -m 0755 -o root -g root "${custom_bin_backup}/mita" bin/mita || exit 1
+        rm -f bin/mieru-release.json
+        echo -e "${yellow}Existing speed-enabled Mita preserved for compatibility; fresh installations use official Mita.${plain}"
+    fi
+
     # Preserve the explicitly managed Telemt version, which can be newer than
     # the binary bundled in this panel release. Its own updater owns upgrades.
     if [[ "${telemt_was_installed}" == 1 && -n "${custom_bin_backup}" && -f "${custom_bin_backup}/telemt" ]]; then

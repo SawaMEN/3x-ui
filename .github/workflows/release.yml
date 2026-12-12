@@ -306,10 +306,10 @@ jobs:
 
           cd ../..
 
-      - name: Build independent speed protocol server
+      - name: Download verified official Mieru server
         run: |
           set -euo pipefail
-          python3 tools/build-speed-components.py --component mieru --output "$PWD/x-ui/bin"
+          python3 tools/fetch-mieru.py --arch "${{ matrix.platform }}" --output "$PWD/x-ui/bin"
 
       - name: Download and verify selected stable VetrOFF-Core
         env:
