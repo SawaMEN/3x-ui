@@ -1,16 +1,77 @@
-# Embedded before the pinned upstream main invocation.
+# Invoked by the panel with fixed source revisions and managed paths.
+set -euo pipefail
+
+stage() {
+	printf '3XUI_OLCRTC_STAGE=%s\n' "$1"
+	if [ -n "${OLCRTC_STAGE_FILE:-}" ]; then printf '%s\n' "$1" > "$OLCRTC_STAGE_FILE"; fi
+}
+
+install_packages() {
+	case "$OLCRTC_PACKAGE_MANAGER" in
+		pacman) pacman -S --noconfirm --needed ca-certificates curl git tar xz iproute2 iptables procps-ng coreutils grep sed ;;
+		apt)
+			apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 update
+			DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends \
+				ca-certificates curl git tar xz-utils iproute2 iptables procps coreutils grep sed
+			;;
+		*) printf '%s\n' 'Unsupported package manager' >&2; return 1 ;;
+	esac
+}
+
+need_root() {
+	test "$EUID" -eq 0
+}
+
+write_config_if_missing() {
+	if [ -f "$CONFIG_PATH" ]; then return; fi
+	printf '{"version":1,"name":"OlcRTC","port":%s,"clients":[]}\n' "$PANEL_PORT" > "$CONFIG_PATH"
+}
+
+write_panel_env_if_missing() {
+	if [ -f "$PANEL_ENV_PATH" ]; then return; fi
+	local password
+	password="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+	printf "OLCRTC_MANAGER_USER='admin'\nOLCRTC_MANAGER_PASS='%s'\n" "$password" > "$PANEL_ENV_PATH"
+}
+
+install_service() {
+	cat > "$MANAGED_SERVICE_PATH" <<EOF
+[Unit]
+Description=OlcRTC Manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=OLCRTC_MANAGER_ADDR=127.0.0.1
+EnvironmentFile=-$PANEL_ENV_PATH
+UnsetEnvironment=OLCRTC_MANAGER_TLS_CERT OLCRTC_MANAGER_TLS_KEY OLCRTC_MANAGER_PORT OLCRTC_PATH
+ExecStart=$MANAGED_BIN_DIR/olcrtc-manager -config $CONFIG_PATH -addr 127.0.0.1
+ExecReload=/bin/kill -HUP \$MAINPID
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=30s
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	chmod 0644 "$MANAGED_SERVICE_PATH"
+	systemctl daemon-reload
+	systemctl enable --now olcrtc-manager
+}
+
 managed_toolchain() {
 	local arch checksum cache archive
-	arch="$(go_arch)"
-	case "$arch" in
-		amd64) checksum=ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5 ;;
-		arm64) checksum=94f3e30b8e374bc285e7dadc11e0865726b9bc6e85b841ccceaabc0214c6b7c8 ;;
-		*) die 'unsupported toolchain architecture' ;;
+	case "$(uname -m)" in
+		x86_64) arch=amd64; checksum=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 ;;
+		aarch64) arch=arm64; checksum=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92 ;;
+		*) printf '%s\n' 'Unsupported toolchain architecture' >&2; return 1 ;;
 	esac
-	cache="/opt/3x-ui/olcrtc/toolchains/go1.27.2-$arch"
+	cache="/opt/3x-ui/olcrtc/toolchains/go1.27.4-$arch"
 	if [ ! -x "$cache/go/bin/go" ] || [ "$(cat "$cache/checksum" 2>/dev/null || true)" != "$checksum" ]; then
 		archive="$work/go.tar.gz"
-		curl -fsSL --retry 3 --connect-timeout 15 --max-time 300 "https://go.dev/dl/go1.27.2.linux-$arch.tar.gz" -o "$archive"
+		curl -fsSL --retry 3 --connect-timeout 15 --max-time 300 "https://go.dev/dl/go1.27.4.linux-$arch.tar.gz" -o "$archive"
 		printf '%s  %s\n' "$checksum" "$archive" | sha256sum -c -
 		mkdir -p -m 0700 "$cache"
 		tar -C "$cache" -xzf "$archive"
@@ -48,7 +109,7 @@ managed_sources() {
 	git -C "$dest" remote add origin "$repo"
 	git -C "$dest" fetch -q --depth 1 origin "$revision"
 	git -C "$dest" checkout -q --detach FETCH_HEAD
-	[ "$(git -C "$dest" rev-parse HEAD)" = "$revision" ] || die 'source revision mismatch'
+	[ "$(git -C "$dest" rev-parse HEAD)" = "$revision" ]
 }
 
 managed_files() {
@@ -73,6 +134,11 @@ recover_install() {
 	fi
 	printf '3XUI_OLCRTC_RECOVERY=started\n'
 	systemctl stop olcrtc-manager || { if systemctl is-active --quiet olcrtc-manager; then failed=1; fi; }
+	# Disable the new unit while its file still exists. On a failed first
+	# install there is no previous unit to restore.
+	if [ ! -f "$transaction/enabled" ] && [ -f "$MANAGED_SERVICE_PATH" ]; then
+		systemctl disable olcrtc-manager || failed=1
+	fi
 	managed_files
 	for i in "${!files[@]}"; do
 		if [ -f "$transaction/$i" ]; then
@@ -84,13 +150,11 @@ recover_install() {
 	systemctl daemon-reload || failed=1
 	if [ -f "$transaction/enabled" ]; then
 		systemctl enable olcrtc-manager || failed=1
-	else
-		if [ -f "$MANAGED_SERVICE_PATH" ]; then systemctl disable olcrtc-manager || failed=1; fi
 	fi
 	if [ -f "$transaction/active" ]; then
 		systemctl start olcrtc-manager || failed=1
 	fi
-	[ "$failed" = 0 ] || { printf '3XUI_OLCRTC_STAGE=rollback\n'; return 1; }
+	[ "$failed" = 0 ] || { stage rollback; return 1; }
 	rm -f -- "$MANAGED_BIN_DIR/olcrtc.new" "$MANAGED_BIN_DIR/olcrtc-manager.new"
 	cleanup_transaction
 }
@@ -128,20 +192,32 @@ snapshot_install() {
 }
 
 manager_ready() {
-	local user pass attempt auth
-	user="$(read_env_value OLCRTC_MANAGER_USER "$PANEL_ENV_PATH")"
-	pass="$(read_env_value OLCRTC_MANAGER_PASS "$PANEL_ENV_PATH")"
+	local user pass auth
+	user="$(manager_env_value OLCRTC_MANAGER_USER)"
+	pass="$(manager_env_value OLCRTC_MANAGER_PASS)"
 	[ -n "$user" ] && [ -n "$pass" ] || return 1
 	auth="$(printf '%s' "$user:$pass" | base64 | tr -d '\n')"
-	for attempt in $(seq 1 15); do
+	for _ in {1..15}; do
 		if printf 'header = "Authorization: Basic %s"\n' "$auth" | curl --config - --fail --silent --max-time 2 --noproxy '*' "http://127.0.0.1:$PANEL_PORT/api/settings" -o /dev/null; then return 0; fi
 		sleep 1
 	done
 	return 1
 }
 
+manager_env_value() {
+	local value
+	value="$(sed -n "s/^$1=//p" "$PANEL_ENV_PATH" | tail -n 1)"
+	value="${value%\'}"
+	value="${value#\'}"
+	value="${value%\"}"
+	printf '%s' "${value#\"}"
+}
+
 main() {
 	need_root
+	umask 077
+	stage packages
+	install_packages
 	# Globals intentionally survive until the EXIT handler runs.
 	work="$(mktemp -d /tmp/3x-ui-olcrtc.XXXXXX)"
 	transaction="$CONFIG_DIR/.3x-ui-transaction"
@@ -149,44 +225,37 @@ main() {
 	trap 'exit 130' INT TERM
 	recover_install
 	local panel_src="$work/panel" olcrtc_src="$work/server-src"
-	printf '3XUI_OLCRTC_STAGE=packages\n'
-	install_packages
-	printf '3XUI_OLCRTC_STAGE=toolchain\n'
+	stage toolchain
 	managed_toolchain
-	printf '3XUI_OLCRTC_STAGE=memory\n'
-	ensure_build_memory
-	printf '3XUI_OLCRTC_STAGE=sources\n'
+	stage sources
 	managed_sources "$OLCRTC_REPO" "$OLCRTC_REF" "$olcrtc_src"
 	managed_sources "$PANEL_REPO" "$PANEL_REF" "$panel_src"
 	git -C "$panel_src" apply --check "$MANAGER_PATCH_PATH"
 	git -C "$panel_src" apply "$MANAGER_PATCH_PATH"
 	cp "$MANAGER_SAFETY_PATH" "$panel_src/cmd/olcrtc-manager/panel_safety.go"
-	printf '3XUI_OLCRTC_STAGE=dependencies-server\n'
+	stage dependencies-server
 	managed_dependencies "$olcrtc_src"
-	printf '3XUI_OLCRTC_STAGE=build-server\n'
-	(cd "$olcrtc_src" && CGO_ENABLED=0 go build -p "${GO_BUILD_P:-2}" -o "$work/olcrtc" ./cmd/olcrtc)
-	[ -f "$panel_src/cmd/olcrtc-manager/web/dist/index.html" ] || die 'manager frontend bundle is missing'
-	printf '3XUI_OLCRTC_STAGE=dependencies-manager\n'
+	stage build-server
+	(cd "$olcrtc_src" && go build -buildvcs=true -trimpath -ldflags '-s -w' -p "${GO_BUILD_P:-2}" -o "$work/olcrtc" ./cmd/olcrtc)
+	"$work/olcrtc" --version | grep -F -e "olcrtc $OLCRTC_VERSION" -e "${OLCRTC_REF:0:12}"
+	test -f "$panel_src/cmd/olcrtc-manager/web/dist/index.html"
+	stage dependencies-manager
 	managed_dependencies "$panel_src"
-	printf '3XUI_OLCRTC_STAGE=build-manager\n'
+	stage build-manager
 	(cd "$panel_src" && CGO_ENABLED=0 go build -p "${GO_BUILD_P:-2}" -o "$work/olcrtc-manager" ./cmd/olcrtc-manager)
-	printf '3XUI_OLCRTC_STAGE=deploy\n'
+	stage deploy
 	snapshot_install
 	install -m 0755 "$work/olcrtc" "$MANAGED_BIN_DIR/olcrtc.new"
 	install -m 0755 "$work/olcrtc-manager" "$MANAGED_BIN_DIR/olcrtc-manager.new"
 	mv -f "$MANAGED_BIN_DIR/olcrtc.new" "$MANAGED_BIN_DIR/olcrtc"
 	mv -f "$MANAGED_BIN_DIR/olcrtc-manager.new" "$MANAGED_BIN_DIR/olcrtc-manager"
-	detect_manager_features
-	printf '3XUI_OLCRTC_STAGE=config\n'
+	stage config
 	write_config_if_missing
-	apply_config_port
 	write_panel_env_if_missing
-	printf '%s|%s|%s\n' "$PANEL_REF" "$OLCRTC_REF" "$MANAGER_PATCH_VERSION" > "$BUILT_REVISIONS_PATH"
-	install -m 0600 "$BUILT_REVISIONS_PATH" "$CONFIG_DIR/.3x-ui-revisions"
-	printf '3XUI_OLCRTC_STAGE=service\n'
+	printf '%s|%s|%s\n' "$PANEL_REF" "$OLCRTC_REF" "$MANAGER_PATCH_VERSION" > "$CONFIG_DIR/.3x-ui-revisions"
+	stage service
 	install_service
-	systemctl restart olcrtc-manager
-	printf '3XUI_OLCRTC_STAGE=health\n'
+	stage health
 	manager_ready
 	# The health check is part of the transaction. Failed starts restore both
 	# binaries, unit, clients, credentials, revision, active/enabled state.
@@ -196,6 +265,5 @@ main() {
 	touch "$transaction/committed"
 	sync -f "$transaction"
 	cleanup_transaction
-	printf '3XUI_OLCRTC_STAGE=complete\n'
+	stage complete
 }
-main "$@"

@@ -11,6 +11,19 @@ import (
 func NewOlcRTCController(g *gin.RouterGroup) {
 	group := g.Group("/olcrtc")
 	group.GET("/status", func(c *gin.Context) { jsonObj(c, olcrtc.GetStatus(c.Request.Context()), nil) })
+	group.GET("/settings", func(c *gin.Context) {
+		settings, err := olcrtc.GetSettings()
+		jsonObj(c, settings, err)
+	})
+	group.POST("/settings", func(c *gin.Context) {
+		var defaults olcrtc.Defaults
+		if err := c.ShouldBindJSON(&defaults); err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		settings, err := olcrtc.SaveSettings(defaults)
+		jsonObj(c, settings, err)
+	})
 	group.GET("/live", func(c *gin.Context) {
 		status, err := olcrtc.Live(c.Request.Context())
 		jsonObj(c, status, err)
@@ -32,6 +45,7 @@ func NewOlcRTCController(g *gin.RouterGroup) {
 				locations = append(locations, gin.H{
 					"name": loc.Name, "carrier": loc.Carrier,
 					"endpoint": loc.Endpoint, "transport": loc.Transport, "dns": loc.DNS,
+					"options": loc.Options, "link": olcrtc.RoomLink(loc),
 				})
 			}
 			simple := len(client.Locations) == 1 && olcrtc.SimpleLocation(client.Locations[0])

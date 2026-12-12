@@ -11,7 +11,7 @@ import (
 
 func TestNormalizeJitsiDefaults(t *testing.T) {
 	input := ClientInput{ClientID: "example"}
-	if err := normalize(&input); err != nil {
+	if err := normalize(&input, defaultSettings()); err != nil {
 		t.Fatal(err)
 	}
 	if input.Carrier != "jitsi" || input.Transport != "datachannel" {
@@ -33,11 +33,13 @@ func TestNormalizeRejectsUnsupportedCombinations(t *testing.T) {
 		{"telemost", "datachannel"},
 		{"telemost", "seichannel"},
 		{"wbstream", "datachannel"},
+		{"ktalk", "vp8channel"},
+		{"vkcalls", "datachannel"},
 		{"other", "datachannel"},
 	} {
 		t.Run(tc.carrier+"_"+tc.transport, func(t *testing.T) {
 			input := ClientInput{ClientID: "test", Carrier: tc.carrier, Transport: tc.transport, RoomID: "room"}
-			if err := normalize(&input); err == nil {
+			if err := normalize(&input, defaultSettings()); err == nil {
 				t.Fatalf("expected error for %+v", input)
 			}
 		})
@@ -47,7 +49,7 @@ func TestNormalizeRejectsUnsupportedCombinations(t *testing.T) {
 func TestNormalizeRequiresExternalRoom(t *testing.T) {
 	for _, provider := range []string{"telemost", "wbstream"} {
 		input := ClientInput{ClientID: "test", Carrier: provider}
-		if err := normalize(&input); err == nil {
+		if err := normalize(&input, defaultSettings()); err == nil {
 			t.Fatalf("%s must require existing room", provider)
 		}
 	}
@@ -61,7 +63,7 @@ func TestNormalizeRejectsBadInputs(t *testing.T) {
 		"invalid DNS":   {ClientID: "a", Carrier: "jitsi", DNS: "1.1.1.1:70000"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := normalize(&input); err == nil {
+			if err := normalize(&input, defaultSettings()); err == nil {
 				t.Fatalf("expected error for %s", name)
 			}
 		})
@@ -110,7 +112,7 @@ func TestNormalizeQuotaValidation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			input := ClientInput{ClientID: "example", Quota: &quota}
-			if err := normalize(&input); err == nil {
+			if err := normalize(&input, defaultSettings()); err == nil {
 				t.Fatalf("expected invalid quota to fail: %+v", quota)
 			}
 		})
@@ -119,7 +121,7 @@ func TestNormalizeQuotaValidation(t *testing.T) {
 		ClientID: "example",
 		Quota:    &Quota{SpeedMbps: 20, TrafficGB: 100, ExpiresAt: "2026-12-31"},
 	}
-	if err := normalize(&valid); err != nil {
+	if err := normalize(&valid, defaultSettings()); err != nil {
 		t.Fatalf("valid quota rejected: %v", err)
 	}
 }
@@ -140,7 +142,7 @@ func TestDecodeLiveRedactsSecrets(t *testing.T) {
 				"runtime": {"status": "running", "peer_count": 2}
 			}, {
 				"running": false,
-				"runtime": {"status": "stopped"}
+				"runtime": {"status": "stopped", "peer_count": 3}
 			}]
 		}]
 	}`)
@@ -222,29 +224,5 @@ func TestInstallerFailureExit127RedactsCredentials(t *testing.T) {
 func TestMissingUpstreamRevisionIsNotAdvertisedAsAvailable(t *testing.T) {
 	if got := revisionLabel(""); got != "" {
 		t.Fatalf("expected an empty label for an unknown revision, got %q", got)
-	}
-}
-
-func TestInstallerPrerequisitesCoverEarlyCommands(t *testing.T) {
-	for _, tc := range []struct{ manager, pkg string }{
-		{"apt", "coreutils"},
-		{"apt", "iproute2"},
-		{"apt", "gawk"},
-		{"pacman", "coreutils"},
-		{"pacman", "iproute2"},
-		{"pacman", "gawk"},
-	} {
-		found := false
-		for _, pkg := range installerPrerequisitePackages(tc.manager) {
-			if pkg == tc.pkg {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("%s lacks %s", tc.manager, tc.pkg)
-		}
-	}
-	if installerPrerequisitePackages("unsupported") != nil {
-		t.Fatal("unsupported manager has packages")
 	}
 }

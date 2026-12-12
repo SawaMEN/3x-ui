@@ -146,7 +146,7 @@ test('shows only the active core configuration menu', () => {
   expect(screen.queryByText('API Docs')).toBeNull();
 });
 
-test('shows OlcRTC only after a successful installed status response', async () => {
+test('shows OlcRTC before installation on supported hosts', async () => {
   const view = renderSidebar();
   fireEvent.mouseEnter(view.container.querySelector('.ant-sidebar')!);
   await waitFor(() =>
@@ -154,19 +154,19 @@ test('shows OlcRTC only after a successful installed status response', async () 
       silent: true,
     }),
   );
-  expect(screen.queryByText('OlcRTC — клиенты')).toBeNull();
+  expect(screen.queryByText('OlcRTC')).toBeNull();
 
   vi.mocked(HttpUtil.get).mockResolvedValue({
     success: true,
-    obj: { installed: true },
+    obj: { installed: false, supported: true },
   } as never);
   window.dispatchEvent(new Event('focus'));
-  await waitFor(() => expect(screen.getByText('OlcRTC — клиенты')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('OlcRTC')).toBeTruthy());
 
   vi.mocked(HttpUtil.get).mockResolvedValue({
     success: true,
-    obj: { installed: false },
+    obj: { installed: false, supported: false },
   } as never);
   window.dispatchEvent(new Event('focus'));
-  await waitFor(() => expect(screen.queryByText('OlcRTC — клиенты')).toBeNull());
+  await waitFor(() => expect(screen.queryByText('OlcRTC')).toBeNull());
 });

@@ -1,31 +1,61 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Space, Tag, Typography, message } from 'antd';
+import { Alert, Button, Flex, Progress, Space, Spin, Tabs, Tag, Typography, message } from 'antd';
+import { DownloadOutlined, ReloadOutlined, SyncOutlined } from '@ant-design/icons';
 import { HttpUtil } from '@/utils';
-import OlcRTCClientsModal from './OlcRTCClientsModal';
+import OlcRTCClients from './OlcRTCClients';
+import OlcRTCDefaults from './OlcRTCDefaults';
+import { OLCRTC_API, type ApiResponse, type Settings } from './olcrtc';
 
 type Status = {
   installed?: boolean;
+  managed?: boolean;
   running?: boolean;
   busy?: boolean;
+  supported?: boolean;
+  unsupportedReason?: string;
+  updateAvailable?: boolean;
+  installedVersion?: string;
+  availableVersion?: string;
+  engineVersion?: string;
+  clientVersion?: string;
+  needsMigration?: boolean;
   operation?: string;
+  stage?: string;
   error?: string;
 };
-type Response = { success?: boolean; msg?: string; obj?: Status };
+
+const phases = [
+  ['packages', 'Установка системных пакетов'],
+  ['toolchain', 'Подготовка Go'],
+  ['sources', 'Загрузка исходников'],
+  ['dependencies-server', 'Загрузка зависимостей движка'],
+  ['build-server', 'Сборка движка'],
+  ['dependencies-manager', 'Загрузка зависимостей менеджера'],
+  ['build-manager', 'Сборка менеджера'],
+  ['deploy', 'Развёртывание'],
+  ['config', 'Подготовка конфигурации'],
+  ['service', 'Запуск службы'],
+  ['health', 'Проверка службы'],
+  ['complete', 'Готово'],
+];
+
+type Operation = 'install' | 'update' | 'restart';
 
 export default function OlcRTCManagement() {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [restarting, setRestarting] = useState(false);
-  const [clientsOpen, setClientsOpen] = useState(false);
-  const [api, contextHolder] = message.useMessage();
+  const [operation, setOperation] = useState<Operation | null>(null);
+  const [tab, setTab] = useState('service');
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [settingsError, setSettingsError] = useState('');
+  const [toast, holder] = message.useMessage();
 
   const refresh = useCallback(async () => {
-    setLoading(true);
     try {
-      const response = (await HttpUtil.get('/panel/api/olcrtc/status', undefined, {
+      const response = (await HttpUtil.get(`${OLCRTC_API}/status`, undefined, {
         silent: true,
-      })) as Response;
+      })) as ApiResponse<Status>;
       if (!response.success || !response.obj) {
         throw new Error(response.msg || 'Не удалось получить состояние OlcRTC.');
       }
@@ -39,13 +69,8 @@ export default function OlcRTCManagement() {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    void Promise.resolve().then(() => {
-      if (active) void refresh();
-    });
-    return () => {
-      active = false;
-    };
+    const timer = window.setTimeout(() => void refresh(), 0);
+    return () => window.clearTimeout(timer);
   }, [refresh]);
 
   useEffect(() => {
@@ -63,60 +88,201 @@ export default function OlcRTCManagement() {
     };
   }, [status?.busy, refresh]);
 
-  const restart = async () => {
-    setRestarting(true);
+  const loadSettings = useCallback(async () => {
+    setSettingsError('');
     try {
-      const response = (await HttpUtil.post('/panel/api/olcrtc/restart')) as Response;
-      if (!response.success) throw new Error(response.msg || 'Не удалось перезапустить OlcRTC.');
-      api.success('Перезапуск службы OlcRTC запущен.');
+      const result = (await HttpUtil.get(`${OLCRTC_API}/settings`, undefined, {
+        silent: true,
+      })) as ApiResponse<Settings>;
+      if (!result.success || !result.obj) {
+        throw new Error(result.msg || 'Не удалось загрузить настройки OlcRTC.');
+      }
+      setSettings(result.obj);
+    } catch (cause) {
+      setSettingsError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'service' || settings) return;
+    const timer = window.setTimeout(() => void loadSettings(), 0);
+    return () => window.clearTimeout(timer);
+  }, [tab, settings, loadSettings]);
+
+  const start = async (action: Operation) => {
+    setOperation(action);
+    try {
+      const response = (await HttpUtil.post(`${OLCRTC_API}/${action}`)) as ApiResponse<unknown>;
+      if (!response.success) throw new Error(response.msg || 'Не удалось выполнить операцию.');
+      setStatus(
+        (current) => current && { ...current, busy: true, stage: '', operation: action, error: '' },
+      );
       await refresh();
     } catch (cause) {
-      api.error(cause instanceof Error ? cause.message : String(cause));
+      toast.error(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setRestarting(false);
+      setOperation(null);
     }
   };
 
+  const disabled = loading || !!status?.busy || operation !== null || !status?.supported;
+  const phaseIndex = phases.findIndex(([id]) => id === status?.stage);
+  const installing =
+    status?.busy && (status.operation === 'install' || status.operation === 'update');
+  const settingsLoadState = settingsError ? (
+    <Alert
+      type="error"
+      showIcon
+      title={settingsError}
+      action={<Button onClick={() => void loadSettings()}>Повторить</Button>}
+    />
+  ) : (
+    <Spin />
+  );
+
   return (
-    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      {contextHolder}
-      <Typography.Title level={4}>OlcRTC — управление клиентами</Typography.Title>
+    <>
+      {holder}
+      <Typography.Title level={3} style={{ marginTop: 0 }}>
+        OlcRTC
+      </Typography.Title>
       {error && <Alert type="error" showIcon title={error} />}
-      {!loading && !status?.installed ? (
-        <Alert
-          type="info"
-          showIcon
-          title="Для работы требуется установка OlcRTC"
-          description="Установите OlcRTC через «Настройки → Системные пакеты и ядро Linux». После установки здесь появятся настройки клиентов и управление службой."
-        />
-      ) : (
-        <>
-          <Tag color={status?.running ? 'success' : 'warning'}>
-            {loading ? 'Загрузка…' : status?.running ? 'Служба работает' : 'Служба остановлена'}
-          </Tag>
-          {status?.error && <Alert type="warning" showIcon title={status.error} />}
-          <Space wrap>
-            <Button
-              type="primary"
-              disabled={!status?.installed || !status?.running || status?.busy || loading}
-              onClick={() => setClientsOpen(true)}
-            >
-              Настроить клиентов
-            </Button>
-            <Button
-              disabled={!status?.installed || status?.busy || restarting || loading}
-              loading={restarting}
-              onClick={() => void restart()}
-            >
-              Перезапустить службу
-            </Button>
-          </Space>
-        </>
-      )}
-      <Button onClick={() => void refresh()} loading={loading}>
-        Обновить состояние
-      </Button>
-      <OlcRTCClientsModal open={clientsOpen} onClose={() => setClientsOpen(false)} />
-    </Space>
+      <Tabs
+        activeKey={tab}
+        onChange={setTab}
+        destroyOnHidden
+        items={[
+          {
+            key: 'service',
+            label: 'Служба',
+            children: (
+              <Flex vertical gap={16}>
+                <Space wrap>
+                  <Tag
+                    color={status?.running ? 'success' : status?.installed ? 'warning' : 'default'}
+                  >
+                    {loading
+                      ? 'Загрузка…'
+                      : status?.running
+                        ? 'Служба работает'
+                        : status?.installed
+                          ? 'Служба остановлена'
+                          : 'Не установлено'}
+                  </Tag>
+                  {status?.installedVersion && (
+                    <Typography.Text>{status.installedVersion}</Typography.Text>
+                  )}
+                </Space>
+                {status?.supported === false && status.unsupportedReason && (
+                  <Alert type="warning" showIcon title={status.unsupportedReason} />
+                )}
+                {status?.error && <Alert type="error" showIcon title={status.error} />}
+                {status?.needsMigration && (
+                  <Alert
+                    type="info"
+                    showIcon
+                    title={`Доступен переход на OlcRTC ${status.engineVersion}`}
+                    description="Во время обновления служба перезапустится. Для подключения выберите клиент с поддержкой OLC2."
+                  />
+                )}
+                {status?.installed && status.managed === false && (
+                  <Alert type="info" showIcon title="Компонент установлен вне 3x-ui" />
+                )}
+                <Space wrap>
+                  {(!status?.installed || status?.updateAvailable) && (
+                    <Button
+                      type="primary"
+                      icon={status?.installed ? <SyncOutlined /> : <DownloadOutlined />}
+                      disabled={disabled}
+                      loading={operation === 'install' || operation === 'update'}
+                      onClick={() => void start(status?.installed ? 'update' : 'install')}
+                    >
+                      {status?.installed ? 'Обновить OlcRTC' : 'Установить OlcRTC'}
+                    </Button>
+                  )}
+                  {status?.installed && (
+                    <Button
+                      disabled={disabled || status.managed === false}
+                      loading={operation === 'restart'}
+                      onClick={() => void start('restart')}
+                    >
+                      {status.running ? 'Перезапустить службу' : 'Запустить службу'}
+                    </Button>
+                  )}
+                  <Button
+                    icon={<ReloadOutlined />}
+                    onClick={() => void refresh()}
+                    disabled={loading}
+                  >
+                    Обновить состояние
+                  </Button>
+                </Space>
+                {installing && (
+                  <div aria-live="polite">
+                    <Typography.Text>
+                      {phaseIndex >= 0 ? phases[phaseIndex]?.[1] : 'Подготовка к установке'}
+                    </Typography.Text>
+                    <Progress
+                      percent={Math.round(((phaseIndex + 1) / phases.length) * 100)}
+                      status="active"
+                      format={() => `${phaseIndex + 1}/${phases.length}`}
+                    />
+                  </div>
+                )}
+                {status?.busy && !installing && (
+                  <Typography.Text type="secondary">
+                    Выполняется операция со службой…
+                  </Typography.Text>
+                )}
+                {status?.clientVersion && (
+                  <Typography.Link
+                    href={`https://github.com/ghostlane-project/ghostlane/releases/tag/${status.clientVersion}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Скачать Ghostlane {status.clientVersion}
+                  </Typography.Link>
+                )}
+              </Flex>
+            ),
+          },
+          {
+            key: 'clients',
+            label: 'Подключения',
+            children:
+              status?.installed && status.running && !status.busy ? (
+                settings ? (
+                  <OlcRTCClients
+                    settings={settings}
+                    legacyEngine={status.updateAvailable === true || status.managed === false}
+                  />
+                ) : (
+                  settingsLoadState
+                )
+              ) : (
+                <Alert
+                  type="info"
+                  showIcon
+                  title={
+                    status?.busy
+                      ? 'Дождитесь завершения операции со службой'
+                      : 'Установите и запустите службу OlcRTC'
+                  }
+                  action={<Button onClick={() => setTab('service')}>Служба</Button>}
+                />
+              ),
+          },
+          {
+            key: 'defaults',
+            label: 'По умолчанию',
+            children: settings ? (
+              <OlcRTCDefaults settings={settings} onSaved={setSettings} />
+            ) : (
+              settingsLoadState
+            ),
+          },
+        ]}
+      />
+    </>
   );
 }

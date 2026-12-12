@@ -36,24 +36,21 @@ jobs:
           cd /tmp/olcrtc-reviewed-manager
           sudo env PATH="$PATH" OLCRTC_KERNEL_TEST=1 go test -race -count=1 ./cmd/olcrtc-manager
       - name: Install OlcRTC through the production integration on an isolated CI VM
-        env:
-          INSTALLER_URL: https://raw.githubusercontent.com/BigDaddy3334/olcrtc-manager-panel/df626030d21d00286304bc8ef1e990e28c247a55/scripts/install.sh
         run: |
           set -euo pipefail
-          curl --fail --show-error --silent --location "$INSTALLER_URL" -o /tmp/olcrtc-smoke-installer.sh
-          bash -n /tmp/olcrtc-smoke-installer.sh
+          bash -n internal/olcrtc/installer_adapter.sh
           sudo env -u HOME -u GOPATH -u GOCACHE -u GOMODCACHE PATH="$PATH" \
             GOPATH=/tmp/olcrtc-smoke-go GOCACHE=/tmp/olcrtc-smoke-cache \
             OLCRTC_RUN_INSTALL_SMOKE=1 go test -count=1 ./internal/olcrtc -run '^TestManagedInstallationSmoke$' -timeout 28m
-      - name: Validate the pinned upstream installer source
-        env:
-          OLCRTC_PINNED_INSTALLER_PATH: /tmp/olcrtc-smoke-installer.sh
-        run: go test -count=1 ./internal/olcrtc -run '^TestPinned(UpstreamArchInstaller|InstallerInitializersWithoutHostnameI)$'
+      - name: Validate manager configuration with the installed engine
+        working-directory: /tmp/olcrtc-reviewed-manager
+        run: OLCRTC_SMOKE_ENGINE=/usr/local/bin/olcrtc go test -count=1 ./cmd/olcrtc-manager -run '^TestPanelRoomConfigStartsPinnedEngine$'
       - name: Verify service, loopback binding, credentials and local API
         run: |
           set -euo pipefail
           sudo systemctl --no-pager --full status olcrtc-manager
           test -x /usr/local/bin/olcrtc
+          /usr/local/bin/olcrtc --version | grep -E '^olcrtc (v0\.17\.0|.*00189effcb03)'
           test -x /usr/local/bin/olcrtc-manager
           sudo test -s /etc/olcrtc-manager/panel.env
           sudo test -s /etc/olcrtc-manager/config.json
@@ -107,11 +104,5 @@ jobs:
         run: |
           go version
           go test -count=1 ./internal/olcrtc
-      - name: Patch the pinned production installer and validate Bash syntax
-        env:
-          OLCRTC_PINNED_INSTALLER_PATH: /tmp/olcrtc-pinned-installer.sh
-        run: |
-          curl --fail --show-error --silent --location \
-            https://raw.githubusercontent.com/BigDaddy3334/olcrtc-manager-panel/df626030d21d00286304bc8ef1e990e28c247a55/scripts/install.sh \
-            -o "$OLCRTC_PINNED_INSTALLER_PATH"
-          go test -count=1 ./internal/olcrtc -run '^Test(PinnedUpstreamArchInstaller|PinnedInstallerInitializersWithoutHostnameI|ArchRuntimeDetectsPacman)$' -v
+      - name: Validate Bash syntax
+        run: bash -n internal/olcrtc/installer_adapter.sh

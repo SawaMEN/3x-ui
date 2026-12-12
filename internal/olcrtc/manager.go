@@ -1,4 +1,4 @@
-// Package olcrtc manages the independent olcRTC server and its upstream manager.
+// Package olcrtc manages the Ghostlane olcRTC engine and its local manager.
 // It never modifies the panel's sing-box core or inbound configuration.
 package olcrtc
 
@@ -14,9 +14,9 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -32,18 +32,20 @@ const (
 	revisionPath   = "/etc/olcrtc-manager/.3x-ui-revisions"
 	servicePath    = "/etc/systemd/system/olcrtc-manager.service"
 	installLogPath = "/var/log/3x-ui/olcrtc/install.log"
-	// The installer is pinned to the reviewed upstream revision. Source branches
-	// used by upstream's installer are deliberately updated by Update().
-	installerURL        = "https://raw.githubusercontent.com/BigDaddy3334/olcrtc-manager-panel/df626030d21d00286304bc8ef1e990e28c247a55/scripts/install.sh"
+	binDir         = "/usr/local/bin"
+	// Ghostlane v1.0.521 used olcRTC v0.17.0 for its compatibility gate.
 	managerRepo         = "https://github.com/BigDaddy3334/olcrtc-manager-panel.git"
-	serverRepo          = "https://github.com/openlibrecommunity/olcrtc.git"
+	serverRepo          = "https://github.com/ghostlane-project/olcrtc.git"
 	managerRevision     = "df626030d21d00286304bc8ef1e990e28c247a55"
-	serverRevision      = "f3ad8fb7c0d0fa981423f83269526fa94077c23d"
-	managerPatchVersion = "panel-v3"
+	serverRevision      = "00189effcb03c7a3ca1f5a8d0dc46b8f64283b7e"
+	serverVersion       = "v0.17.0"
+	ghostlaneVersion    = "v1.0.521"
+	managerPatchVersion = "panel-v4"
 )
 
 type Status struct {
 	Installed         bool   `json:"installed"`
+	Managed           bool   `json:"managed"`
 	Running           bool   `json:"running"`
 	InstalledVersion  string `json:"installedVersion"`
 	AvailableVersion  string `json:"availableVersion"`
@@ -52,7 +54,11 @@ type Status struct {
 	UnsupportedReason string `json:"unsupportedReason,omitempty"`
 	Busy              bool   `json:"busy"`
 	Operation         string `json:"operation,omitempty"`
+	Stage             string `json:"stage,omitempty"`
 	Error             string `json:"error,omitempty"`
+	EngineVersion     string `json:"engineVersion"`
+	ClientVersion     string `json:"clientVersion"`
+	NeedsMigration    bool   `json:"needsMigration"`
 }
 type SocksProxy struct {
 	Addr string `json:"addr,omitempty"`
@@ -71,10 +77,11 @@ type Location struct {
 		Type    string            `json:"type"`
 		Payload map[string]string `json:"payload,omitempty"`
 	} `json:"transport"`
-	DNS   string     `json:"dns"`
-	Link  string     `json:"link,omitempty"`
-	Data  string     `json:"data,omitempty"`
-	Proxy SocksProxy `json:"proxy,omitempty"`
+	DNS     string      `json:"dns"`
+	Link    string      `json:"link,omitempty"`
+	Data    string      `json:"data,omitempty"`
+	Proxy   SocksProxy  `json:"proxy,omitempty"`
+	Options RoomOptions `json:"options,omitempty"`
 }
 
 func SimpleLocation(loc Location) bool {
@@ -102,15 +109,16 @@ type clientConfig struct {
 	Port    int      `json:"port"`
 }
 type ClientInput struct {
-	ClientID  string `json:"client_id"`
-	RoomID    string `json:"room_id"`
-	Key       string `json:"key"`
-	Carrier   string `json:"carrier"`
-	Transport string `json:"transport"`
-	DNS       string `json:"dns"`
-	Name      string `json:"name"`
-	Refresh   string `json:"refresh,omitempty"`
-	Quota     *Quota `json:"quota,omitempty"`
+	ClientID  string       `json:"client_id"`
+	RoomID    string       `json:"room_id"`
+	Key       string       `json:"key"`
+	Carrier   string       `json:"carrier"`
+	Transport string       `json:"transport"`
+	DNS       string       `json:"dns"`
+	Name      string       `json:"name"`
+	Refresh   string       `json:"refresh,omitempty"`
+	Quota     *Quota       `json:"quota,omitempty"`
+	Options   *RoomOptions `json:"options,omitempty"`
 }
 
 var (
@@ -118,9 +126,10 @@ var (
 	operationMu sync.RWMutex
 	state       = struct {
 		sync.Mutex
-		busy      bool
-		operation string
-		lastError string
+		busy         bool
+		operation    string
+		progressPath string
+		lastError    string
 	}{}
 )
 
@@ -163,28 +172,12 @@ func installerPackageManager() string {
 	return ""
 }
 
-// The upstream installer is pinned but currently accepts apt only. Add the
-// Arch-specific dependency installation before the apt branch without forking
-// its build/service setup. Fail closed if upstream changes this anchor.
-func addArchPackagesToInstaller(original []byte) ([]byte, error) {
-	const marker = "install_packages() {\n"
-	const aptOnly = "unsupported OS: this installer currently supports apt-based Linux distributions"
-	if bytes.Count(original, []byte(marker)) != 1 || !bytes.Contains(original, []byte(aptOnly)) {
-		return nil, errors.New("upstream OlcRTC installer changed; refusing unsafe Arch patch")
-	}
-	const arch = "	if command -v pacman >/dev/null 2>&1; then\n" +
-		"		pacman -S --noconfirm --needed ca-certificates curl git tar xz iproute2 iptables openssl procps-ng\n" +
-		"		return\n" +
-		"	fi\n"
-	return bytes.Replace(original, []byte(marker), []byte(marker+arch), 1), nil
-}
-
 func installed() bool {
-	a, e := os.Stat("/usr/local/bin/olcrtc")
+	a, e := os.Stat(filepath.Join(binDir, "olcrtc"))
 	if e != nil || a.IsDir() {
 		return false
 	}
-	b, e := os.Stat("/usr/local/bin/olcrtc-manager")
+	b, e := os.Stat(filepath.Join(binDir, "olcrtc-manager"))
 	return e == nil && !b.IsDir()
 }
 
@@ -199,7 +192,10 @@ func readRevisions() string {
 	return strings.TrimSpace(string(data))
 }
 
-var revisionSHA = regexp.MustCompile("^[a-fA-F0-9]{40}$")
+var (
+	revisionSHA   = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
+	revisionPatch = regexp.MustCompile(`^panel-v[0-9]+$`)
+)
 
 func revisionLabel(value string) string {
 	parts := strings.Split(value, "|")
@@ -212,7 +208,11 @@ func revisionLabel(value string) string {
 		}
 		return sha
 	}
-	label := "manager " + shorten(parts[0]) + " / olcrtc " + shorten(parts[1])
+	engine := shorten(parts[1])
+	if parts[1] == serverRevision {
+		engine = serverVersion
+	}
+	label := "olcRTC " + engine + " / manager " + shorten(parts[0])
 	if len(parts) == 3 {
 		label += " / " + parts[2]
 	}
@@ -221,7 +221,10 @@ func revisionLabel(value string) string {
 
 func GetStatus(ctx context.Context) Status {
 	yes, reason := Supported()
-	result := Status{Installed: installed(), Supported: yes, UnsupportedReason: reason}
+	result := Status{
+		Installed: installed(), Supported: yes, UnsupportedReason: reason,
+		EngineVersion: serverVersion, ClientVersion: ghostlaneVersion,
+	}
 	// Only reviewed source and patch revisions are installable.
 	latest := supportedRevision()
 	result.AvailableVersion = revisionLabel(latest)
@@ -232,13 +235,24 @@ func GetStatus(ctx context.Context) Status {
 		result.Running = err == nil && output == "active"
 		current := readRevisions()
 		result.InstalledVersion = revisionLabel(current)
-		result.UpdateAvailable = latest != "" && current != latest
+		result.Managed = validRevisions(current)
+		result.UpdateAvailable = result.Managed && current != latest
+		result.NeedsMigration = result.UpdateAvailable && strings.Split(current, "|")[1] != serverRevision
 	}
 	state.Lock()
 	result.Busy = state.busy
 	result.Operation = state.operation
 	result.Error = state.lastError
+	progressPath := state.progressPath
 	state.Unlock()
+	if result.Busy && progressPath != "" {
+		if data, err := os.ReadFile(progressPath); err == nil {
+			match := installerStage.FindStringSubmatch("3XUI_OLCRTC_STAGE=" + strings.TrimSpace(string(data)))
+			if len(match) > 1 {
+				result.Stage = match[1]
+			}
+		}
+	}
 	return result
 }
 
@@ -300,7 +314,7 @@ func Start(operation string) error {
 // Upstream logs may include freshly generated admin credentials. Never expose
 // raw installer logs through the API: only allow-list executable names.
 var (
-	installerStage          = regexp.MustCompile(`(?m)^3XUI_OLCRTC_STAGE=(packages|toolchain|memory|sources|dependencies-server|dependencies-manager|build-server|build-manager|deploy|config|service|health|rollback|complete)$`)
+	installerStage          = regexp.MustCompile(`(?m)^3XUI_OLCRTC_STAGE=(packages|toolchain|sources|dependencies-server|dependencies-manager|build-server|build-manager|deploy|config|service|health|rollback|complete)$`)
 	installerMissingCommand = regexp.MustCompile(`(?m)line [0-9]+: ([A-Za-z0-9_.+-]{1,64}): command not found$`)
 )
 
@@ -342,149 +356,90 @@ func installerFailure(err error, logPath string) error {
 	return fmt.Errorf("OlcRTC installation failed before build initialization (%w)", err)
 }
 
-// These commands are used by the pinned install.sh global initializers
-// before install_packages runs. Minimal server images may be missing them.
-var initialInstallerCommands = []string{"bash", "id", "od", "tr", "seq", "ss", "grep", "awk", "cp", "mv", "sync", "sha256sum", "dirname", "base64"}
-
-func missingInstallerCommands() []string {
-	var missing []string
-	for _, name := range initialInstallerCommands {
-		if _, err := exec.LookPath(name); err != nil {
-			missing = append(missing, name)
+func deploymentPort() (int, error) {
+	cfg, err := readConfig()
+	if err == nil {
+		if cfg.Port < 1 || cfg.Port > 65535 {
+			return 0, errors.New("invalid OlcRTC manager port")
 		}
+		return cfg.Port, nil
 	}
-	return missing
+	if !errors.Is(err, os.ErrNotExist) {
+		return 0, fmt.Errorf("read existing OlcRTC config: %w", err)
+	}
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		return 0, fmt.Errorf("select OlcRTC manager port: %w", err)
+	}
+	defer listener.Close()
+	return listener.Addr().(*net.TCPAddr).Port, nil
 }
 
-func installerPrerequisitePackages(pm string) []string {
-	switch pm {
-	case "apt":
-		return []string{"bash", "coreutils", "gawk", "grep", "iproute2"}
-	case "pacman":
-		return []string{"bash", "coreutils", "gawk", "grep", "iproute2"}
-	default:
+func checkManagedDeployment() error {
+	if validRevisions(readRevisions()) {
 		return nil
 	}
-}
-
-func prepareInstallerHost(ctx context.Context) error {
-	missing := missingInstallerCommands()
-	if len(missing) == 0 {
-		return nil
-	}
-	pm := installerPackageManager()
-	packages := installerPrerequisitePackages(pm)
-	if len(packages) == 0 {
-		return fmt.Errorf("OlcRTC installer: missing commands: %s (unsupported package manager)", strings.Join(missing, ", "))
-	}
-	var commands [][]string
-	switch pm {
-	case "apt":
-		commands = append(commands, []string{"apt-get", "update"})
-		commands = append(commands, append([]string{"apt-get", "install", "-y", "--no-install-recommends"}, packages...))
-	case "pacman":
-		// Do not run pacman -Sy: partial upgrades are unsafe on Arch.
-		commands = append(commands, append([]string{"pacman", "-S", "--noconfirm", "--needed"}, packages...))
-	}
-	for _, args := range commands {
-		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
-		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("OlcRTC prerequisites: %s failed (missing: %s): %w", args[0], strings.Join(missing, ", "), err)
+	for _, path := range []string{servicePath, filepath.Join(binDir, "olcrtc"), filepath.Join(binDir, "olcrtc-manager")} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("an existing OlcRTC installation is not managed by 3x-ui")
 		}
-	}
-	if remaining := missingInstallerCommands(); len(remaining) > 0 {
-		return fmt.Errorf("OlcRTC installer: required commands still missing: %s", strings.Join(remaining, ", "))
 	}
 	return nil
 }
 
 func install(ctx context.Context) error {
-	if installed() {
-		if _, err := os.Stat(revisionPath); err != nil {
-			return errors.New("an existing OlcRTC installation is not managed by 3x-ui")
-		}
-	}
-	if err := prepareInstallerHost(ctx); err != nil {
+	if err := checkManagedDeployment(); err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, installerURL, nil)
+	port, err := deploymentPort()
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
-	res, err := client.Do(request)
-	if err != nil {
-		return fmt.Errorf("fetch upstream installer: %w", err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("upstream installer: HTTP %d", res.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, 256<<10))
+	workDir, err := os.MkdirTemp("", "olcrtc-install-*")
 	if err != nil {
 		return err
 	}
-	if !bytes.HasPrefix(data, []byte("#!/usr/bin/env bash")) {
-		return errors.New("unexpected upstream installer format")
-	}
-	patchDir, err := os.MkdirTemp("", "olcrtc-patches-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(patchDir)
+	defer os.RemoveAll(workDir)
 	for _, name := range []string{"manager.patch", "panel_safety.go.txt"} {
 		content, err := managerPatches.ReadFile("patches/" + name)
 		if err != nil {
 			return err
 		}
-		if err = os.WriteFile(patchDir+"/"+name, content, 0o600); err != nil {
+		if err = os.WriteFile(filepath.Join(workDir, name), content, 0o600); err != nil {
 			return err
 		}
 	}
-	data, err = managedInstaller(data, installerPackageManager())
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp("", "olcrtc-installer-*.sh")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if _, err = tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	revisions, err := os.CreateTemp("", "olcrtc-built-revisions-*")
-	if err != nil {
-		return err
-	}
-	builtPath := revisions.Name()
-	_ = revisions.Close()
-	defer os.Remove(builtPath)
-	cmd := exec.CommandContext(ctx, "bash", name)
+
+	progressPath := filepath.Join(workDir, "stage")
+	state.Lock()
+	state.progressPath = progressPath
+	state.Unlock()
+	defer func() {
+		state.Lock()
+		state.progressPath = ""
+		state.Unlock()
+	}()
+
+	cmd := installerCommand(ctx, "main")
 	configureInstallerProcess(cmd)
-	// Never publish the independent admin interface. Native settings go through 3x-ui.
-	cmd.Env = append(installerEnvironment(builtPath), "MANAGER_PATCH_PATH="+patchDir+"/manager.patch", "MANAGER_SAFETY_PATH="+patchDir+"/panel_safety.go.txt")
-	// Installer logs include a generated password: never return them to browsers.
-	logFile, err := os.CreateTemp("", "olcrtc-install-log-*.log")
+	cmd.Env = append(cmd.Env,
+		"PANEL_PORT="+strconv.Itoa(port), "OLCRTC_STAGE_FILE="+progressPath,
+		"MANAGER_PATCH_PATH="+filepath.Join(workDir, "manager.patch"),
+		"MANAGER_SAFETY_PATH="+filepath.Join(workDir, "panel_safety.go.txt"),
+	)
+	logPath := filepath.Join(workDir, "install.log")
+	logFile, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(logFile.Name())
 	defer logFile.Close()
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	if err := cmd.Run(); err != nil {
-		failure := installerFailure(err, logFile.Name())
-		// Keep a root-only diagnostic after the temporary file is removed.
-		// It can contain credentials, so never return its contents via API.
-		if output, readErr := os.ReadFile(logFile.Name()); readErr == nil {
-			if os.MkdirAll("/var/log/3x-ui/olcrtc", 0o700) == nil {
+		failure := installerFailure(err, logPath)
+		// Build and service output is untrusted. Keep the full log local.
+		if output, readErr := os.ReadFile(logPath); readErr == nil {
+			if os.MkdirAll(filepath.Dir(installLogPath), 0o700) == nil {
 				if os.WriteFile(installLogPath, output, 0o600) == nil {
 					return fmt.Errorf("%w; root-only log: %s", failure, installLogPath)
 				}
@@ -492,20 +447,10 @@ func install(ctx context.Context) error {
 		}
 		return failure
 	}
-
-	// Record the commits actually checked out, never remote branch tips which
-	// may have advanced during a long build.
-	built, err := os.ReadFile(builtPath)
-	if err != nil {
-		return err
+	if readRevisions() != supportedRevision() {
+		return errors.New("installer did not record the expected revisions")
 	}
-	if !validRevisions(strings.TrimSpace(string(built))) {
-		return errors.New("installer did not report valid built revisions")
-	}
-	if err := os.WriteFile(revisionPath, built, 0o600); err != nil {
-		return err
-	}
-	return waitForManager(ctx)
+	return nil
 }
 
 func remove(ctx context.Context) error {
@@ -575,54 +520,38 @@ func randomHex(n int) (string, error) {
 	return hex.EncodeToString(value), nil
 }
 
-func normalize(input *ClientInput) error {
+func normalize(input *ClientInput, defaults Defaults) error {
 	input.ClientID = strings.TrimSpace(input.ClientID)
 	input.RoomID = strings.TrimSpace(input.RoomID)
 	input.Carrier = strings.TrimSpace(input.Carrier)
 	input.Transport = strings.TrimSpace(input.Transport)
 	input.DNS = strings.TrimSpace(input.DNS)
+	input.Name = strings.TrimSpace(input.Name)
 	if !idPattern.MatchString(input.ClientID) {
 		return errors.New("client ID must contain 1-64 letters, numbers, dots, underscores or hyphens")
 	}
 	if input.Carrier == "" {
-		input.Carrier = "jitsi"
+		input.Carrier = defaults.Carrier
 	}
-	allowed := map[string][]string{"jitsi": {"datachannel", "vp8channel", "seichannel", "videochannel"}, "telemost": {"vp8channel", "videochannel"}, "wbstream": {"vp8channel", "seichannel", "videochannel"}}
-	variants, ok := allowed[input.Carrier]
-	if !ok {
-		return errors.New("unsupported provider")
+	if input.Transport == "" && input.Carrier == defaults.Carrier {
+		input.Transport = defaults.Transport
 	}
-	if input.Transport == "" {
-		if input.Carrier == "jitsi" {
-			input.Transport = "datachannel"
-		} else {
-			input.Transport = "vp8channel"
-		}
-	}
-	valid := false
-	for _, item := range variants {
-		if item == input.Transport {
-			valid = true
-		}
-	}
-	if !valid {
-		return errors.New("unsupported provider and transport combination")
+	if err := setTransport(input.Carrier, &input.Transport); err != nil {
+		return err
 	}
 	if input.RoomID == "" && input.Carrier == "jitsi" {
 		suffix, err := randomHex(12)
 		if err != nil {
 			return err
 		}
-		input.RoomID = "https://meet.handyweb.org/olcrtc-" + suffix
+		input.RoomID = defaults.JitsiBaseURL + "/olcrtc-" + suffix
 	}
-	if input.RoomID == "" || input.RoomID == "any" || len(input.RoomID) > 512 {
-		return errors.New("enter an existing room ID or URL for the selected provider")
-	}
-	if input.Carrier == "jitsi" {
-		parsed, err := url.Parse(input.RoomID)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
-			return errors.New("Jitsi room must be an HTTPS URL")
+	if input.RoomID != "" || input.Carrier != "salutejazz" {
+		room, err := normalizeRoom(input.Carrier, input.RoomID)
+		if err != nil {
+			return err
 		}
+		input.RoomID = room
 	}
 	if input.Key == "" {
 		var err error
@@ -638,18 +567,18 @@ func normalize(input *ClientInput) error {
 		return errors.New("invalid key")
 	}
 	if input.DNS == "" {
-		input.DNS = "1.1.1.1:53"
+		input.DNS = defaults.DNS
 	}
-	host, port, err := net.SplitHostPort(input.DNS)
-	if err != nil || net.ParseIP(host) == nil {
-		return errors.New("DNS must be an IP:port")
+	if err := validateDNS(input.DNS); err != nil {
+		return err
 	}
-	p, err := strconv.Atoi(port)
-	if err != nil || p < 1 || p > 65535 {
-		return errors.New("invalid DNS port")
+	if len(input.Name) > 128 || strings.ContainsAny(input.Name, "\r\n") {
+		return errors.New("location name must fit on one line (128 bytes)")
 	}
-	if len(input.Name) > 128 {
-		return errors.New("location name is too long")
+	if input.Options != nil {
+		if err := validateRoomOptions(input.Carrier, input.Transport, *input.Options); err != nil {
+			return err
+		}
 	}
 	if input.Name == "" {
 		input.Name = "Main"
@@ -778,8 +707,7 @@ func decodeLive(body []byte) (LiveStatus, error) {
 			Locations []struct {
 				Running bool `json:"running"`
 				Runtime struct {
-					PeerCount *int   `json:"peer_count"`
-					Status    string `json:"status"`
+					PeerCount *int `json:"peer_count"`
 				} `json:"runtime"`
 			} `json:"locations"`
 		} `json:"clients"`
@@ -791,12 +719,12 @@ func decodeLive(body []byte) (LiveStatus, error) {
 	for _, client := range upstream.Clients {
 		row := LiveClient{ID: client.ClientID, LocationCount: len(client.Locations)}
 		for _, location := range client.Locations {
-			if location.Running {
-				row.Running = true
-				result.RunningCount++
-			} else {
+			if !location.Running {
 				row.FailedCount++
+				continue
 			}
+			row.Running = true
+			result.RunningCount++
 			if location.Runtime.PeerCount != nil && *location.Runtime.PeerCount > 0 {
 				row.PeerCount += *location.Runtime.PeerCount
 				result.PeerCount += *location.Runtime.PeerCount
@@ -812,6 +740,7 @@ func CreateClient(ctx context.Context, input ClientInput) (ClientInput, error) {
 		return input, err
 	}
 	defer operationMu.RUnlock()
+	input.ClientID = strings.TrimSpace(input.ClientID)
 	if input.ClientID == "" {
 		suffix, err := randomHex(8)
 		if err != nil {
@@ -819,7 +748,11 @@ func CreateClient(ctx context.Context, input ClientInput) (ClientInput, error) {
 		}
 		input.ClientID = "user-" + suffix
 	}
-	if err := normalize(&input); err != nil {
+	defaults, err := readDefaults(defaultsPath())
+	if err != nil {
+		return input, err
+	}
+	if err := prepareRoom(ctx, &input, defaults); err != nil {
 		return input, err
 	}
 	if err := api(ctx, http.MethodPost, "/api/clients", input); err != nil {
@@ -849,7 +782,8 @@ func UpdateClient(ctx context.Context, id string, input ClientInput) (ClientInpu
 		if len(existing.Locations) != 1 {
 			return input, errors.New("editing multiple-location clients is not supported in the simple editor")
 		}
-		if !SimpleLocation(existing.Locations[0]) {
+		location := existing.Locations[0]
+		if !SimpleLocation(location) {
 			return input, errors.New("advanced proxy, transport or link settings cannot be edited in the simple editor")
 		}
 		// Preserve usage accounting when adjusting speed, traffic and expiry
@@ -868,18 +802,75 @@ func UpdateClient(ctx context.Context, id string, input ClientInput) (ClientInpu
 		if input.ClientID != id {
 			return input, errors.New("changing client IDs is not supported")
 		}
+		if strings.TrimSpace(input.Carrier) == "" {
+			input.Carrier = location.Carrier
+		}
+		if input.Carrier == location.Carrier {
+			if strings.TrimSpace(input.RoomID) == "" {
+				input.RoomID = location.Endpoint.RoomID
+			}
+			if strings.TrimSpace(input.Transport) == "" {
+				input.Transport = location.Transport.Type
+			}
+		}
+		if input.Key == "" {
+			input.Key = location.Endpoint.Key
+		}
+		if strings.TrimSpace(input.DNS) == "" {
+			input.DNS = location.DNS
+		}
+		if strings.TrimSpace(input.Name) == "" {
+			input.Name = location.Name
+		}
+		if input.Options == nil {
+			input.Options = &location.Options
+		}
 		break
 	}
 	if !found {
 		return input, errors.New("client not found")
 	}
-	if err := normalize(&input); err != nil {
+	defaults, err := readDefaults(defaultsPath())
+	if err != nil {
+		return input, err
+	}
+	if err := prepareRoom(ctx, &input, defaults); err != nil {
 		return input, err
 	}
 	if err := api(ctx, http.MethodPut, "/api/clients/"+id, input); err != nil {
 		return ClientInput{}, err
 	}
 	return input, nil
+}
+
+func prepareRoom(ctx context.Context, input *ClientInput, defaults Defaults) error {
+	if !installed() {
+		return errors.New("OlcRTC is not installed")
+	}
+	if err := normalize(input, defaults); err != nil {
+		return err
+	}
+	if input.Options == nil {
+		options := defaults.Options
+		options.UDP = options.UDP && supportsUDP(input.Carrier, input.Transport)
+		input.Options = &options
+	}
+	provider, _ := findProvider(input.Carrier)
+	hasRoomOptions := input.Options != nil && *input.Options != (RoomOptions{})
+	if (provider.RequiresUpdate || hasRoomOptions) && readRevisions() != supportedRevision() {
+		return fmt.Errorf("update OlcRTC to %s before using this provider or these room options", serverVersion)
+	}
+	if input.RoomID == "" {
+		if err := api(ctx, http.MethodGet, "/api/settings", nil); err != nil {
+			return err
+		}
+		room, err := generateJazzRoom(ctx, input.DNS)
+		if err != nil {
+			return err
+		}
+		input.RoomID = room
+	}
+	return nil
 }
 
 func DeleteClient(ctx context.Context, id string) error {
@@ -910,11 +901,20 @@ func ClientLink(client Client) string {
 	if len(client.Locations) == 0 {
 		return ""
 	}
-	loc := client.Locations[0]
+	return RoomLink(client.Locations[0])
+}
+
+func RoomLink(loc Location) string {
+	if loc.Endpoint.RoomID == "" || loc.Endpoint.Key == "" || strings.ContainsAny(loc.Endpoint.RoomID, "#\r\n") {
+		return ""
+	}
 	payload := ""
 	if len(loc.Transport.Payload) > 0 {
 		keys := make([]string, 0, len(loc.Transport.Payload))
 		for key := range loc.Transport.Payload {
+			if key == "video-bitrate" || key == "video-hw" {
+				continue
+			}
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
@@ -922,39 +922,21 @@ func ClientLink(client Client) string {
 		for _, key := range keys {
 			parts = append(parts, key+"="+loc.Transport.Payload[key])
 		}
-		payload = "<" + strings.Join(parts, "&") + ">"
+		if len(parts) != 0 {
+			payload = "<" + strings.Join(parts, "&") + ">"
+		}
 	}
-	return "olcrtc://" + loc.Carrier + "?" + loc.Transport.Type + payload + "@" + loc.Endpoint.RoomID + "#" + loc.Endpoint.Key + "$" + loc.Name
+	label := strings.NewReplacer("\r", " ", "\n", " ").Replace(loc.Name)
+	return "olcrtc://" + loc.Carrier + "?" + loc.Transport.Type + payload + "@" + loc.Endpoint.RoomID + "#" + loc.Endpoint.Key + "$" + label
 }
 
 //go:embed installer_adapter.sh
 var installerAdapter []byte
 
-func managedInstaller(original []byte, pm string) ([]byte, error) {
-	var err error
-	if pm == "pacman" {
-		original, err = addArchPackagesToInstaller(original)
-		if err != nil {
-			return nil, err
-		}
-	}
-	original = bytes.ReplaceAll(original, []byte("apt-get install -y --no-install-recommends ca-certificates curl git tar xz-utils iproute2 iptables openssl"), []byte("apt-get install -y --no-install-recommends ca-certificates curl git tar xz-utils iproute2 iptables openssl procps"))
-	const start = `main "$@"`
-	const execStart = "ExecStart=/usr/local/bin/olcrtc-manager -config $CONFIG_PATH"
-	if bytes.Count(original, []byte(start)) != 1 || bytes.Count(original, []byte(execStart)) != 1 {
-		return nil, errors.New("upstream OlcRTC installer changed; refusing unsafe integration patch")
-	}
-	// A preserved panel.env may contain TLS or bind settings from an earlier
-	// standalone installation. Enforce the local HTTP API in systemd itself.
-	original = bytes.Replace(original, []byte(execStart), []byte(execStart+" -addr 127.0.0.1\nUnsetEnvironment=OLCRTC_MANAGER_TLS_CERT OLCRTC_MANAGER_TLS_KEY"), 1)
-	original = bytes.ReplaceAll(original, []byte("/etc/systemd/system/olcrtc-manager.service"), []byte("$MANAGED_SERVICE_PATH"))
-	original = bytes.ReplaceAll(original, []byte("TimeoutStopSec=10s"), []byte("TimeoutStopSec=30s"))
-	return bytes.Replace(original, []byte(start), installerAdapter, 1), nil
-}
-
 func validRevisions(value string) bool {
 	parts := strings.Split(value, "|")
-	return (len(parts) == 2 || (len(parts) == 3 && parts[2] == managerPatchVersion)) && revisionSHA.MatchString(parts[0]) && revisionSHA.MatchString(parts[1])
+	return (len(parts) == 2 || (len(parts) == 3 && revisionPatch.MatchString(parts[2]))) &&
+		revisionSHA.MatchString(parts[0]) && revisionSHA.MatchString(parts[1])
 }
 
 func managerHTTPClient() *http.Client {
@@ -981,19 +963,19 @@ func waitForManager(ctx context.Context) error {
 	}
 }
 
-func installerEnvironment(builtPath string) []string {
-	return append(os.Environ(),
+func installerCommand(ctx context.Context, action string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "bash")
+	cmd.Stdin = strings.NewReader(string(installerAdapter) + "\n" + action + "\n")
+	cmd.Env = append(os.Environ(),
 		"PATH=/usr/local/go/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"PANEL_ADDR=127.0.0.1", "PANEL_TLS=0", "PANEL_ADMIN_PATH=/admin", "AUTO_SWAP=0",
-		// Prevent hostname -I (EX_USAGE=64 with inetutils) in the global
-		// initializer. A local HTTP service does not need a public IP.
-		"PANEL_CERT_IP=127.0.0.1", "PANEL_PUBLIC_HOST=127.0.0.1",
+		"OLCRTC_PACKAGE_MANAGER="+installerPackageManager(),
 		"PANEL_REPO="+managerRepo, "OLCRTC_REPO="+serverRepo,
-		"PANEL_REF="+managerRevision, "OLCRTC_REF="+serverRevision,
+		"PANEL_REF="+managerRevision, "OLCRTC_REF="+serverRevision, "OLCRTC_VERSION="+serverVersion,
 		"MANAGER_PATCH_VERSION="+managerPatchVersion,
-		"MANAGED_BIN_DIR=/usr/local/bin", "MANAGED_SERVICE_PATH="+servicePath,
-		"CONFIG_DIR=/etc/olcrtc-manager", "CONFIG_PATH="+configPath, "PANEL_ENV_PATH="+envPath,
-		"BUILT_REVISIONS_PATH="+builtPath)
+		"MANAGED_BIN_DIR="+binDir, "MANAGED_SERVICE_PATH="+servicePath,
+		"CONFIG_DIR="+filepath.Dir(configPath), "CONFIG_PATH="+configPath, "PANEL_ENV_PATH="+envPath,
+	)
+	return cmd
 }
 
 //go:embed patches/*
@@ -1021,10 +1003,7 @@ func recoverPending(ctx context.Context) error {
 	if _, err := os.Stat("/etc/olcrtc-manager/.3x-ui-transaction"); os.IsNotExist(err) {
 		return nil
 	}
-	definitions := strings.TrimSuffix(string(installerAdapter), "main \"$@\"\n")
-	cmd := exec.CommandContext(ctx, "bash")
-	cmd.Env = installerEnvironment("")
-	cmd.Stdin = strings.NewReader("set -euo pipefail\n" + definitions + "\ntransaction=\"$CONFIG_DIR/.3x-ui-transaction\"\nrecover_install\n")
+	cmd := installerCommand(ctx, "transaction=\"$CONFIG_DIR/.3x-ui-transaction\"; recover_install")
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("OlcRTC interrupted deployment recovery failed; snapshot retained: %w", err)
 	}

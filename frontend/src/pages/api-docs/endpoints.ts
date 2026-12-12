@@ -352,7 +352,18 @@ export const sections: readonly Section[] = [
       {
         method: 'GET',
         path: '/panel/api/olcrtc/status',
-        summary: 'Return OlcRTC installation, version, operation and systemd status.',
+        summary: 'Return OlcRTC engine and client versions, installation stage and service status.',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/olcrtc/settings',
+        summary: 'Read room defaults, supported providers and their Ghostlane transport.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/olcrtc/settings',
+        summary: 'Set the defaults for new rooms and the Jitsi base URL.',
+        body: '{ "carrier": "jitsi", "transport": "datachannel", "jitsiBaseUrl": "https://meet.example.org", "dns": "1.1.1.1:53", "options": { "udp": false, "sessionMinutes": 0 } }',
       },
       {
         method: 'GET',
@@ -388,8 +399,8 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/olcrtc/clients',
-        summary: 'Create an OlcRTC client with an optional generated ID, room and encryption key.',
-        body: '{ "client_id": "alice", "carrier": "jitsi", "transport": "datachannel", "room_id": "https://meet.handyweb.org/room", "dns": "1.1.1.1:53" }',
+        summary: 'Create an OlcRTC client. Jitsi and SaluteJazz can generate a room.',
+        body: '{ "client_id": "alice", "carrier": "jitsi", "transport": "datachannel", "room_id": "", "options": { "sessionMinutes": 45 } }',
       },
       {
         method: 'PUT',

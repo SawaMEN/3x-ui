@@ -2677,7 +2677,7 @@
           "trusttunnel": "HTTPS VPN with TCP and UDP. Manage users in TrustTunnel inbounds.",
           "oxidns": "Your own DNS server. Create and configure it in sing-box → DNS.",
           "dnstt": "A tunnel over DNS. Requires a domain with DNS delegation; configure in sing-box → DNS.",
-          "olcrtc": "A WebRTC tunnel through Jitsi, Telemost or WB Stream. Runs as a separate service.",
+          "olcrtc": "Ghostlane's WebRTC tunnel through Jitsi, Kontur Talk and other meeting services. Runs as a separate service.",
           "telemt": "Telegram proxy: MTProto and WEB Proxy. Configure in Inbounds → MTProto."
         },
         "componentSourceBundled": "Currently using the built-in sing-box.",
