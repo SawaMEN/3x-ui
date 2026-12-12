@@ -2703,6 +2703,32 @@
         "rebootAfterKernel": "A reboot will be required after the kernel update.",
         "runningAsRoot": "Panel has root privileges",
         "notRoot": "Panel is not running as root",
+        "componentMaintenance": {
+          "autoUpdate": "Automatic updates",
+          "autoHint": "Check this installed component after panel startup and every 24 hours. Install available updates automatically; services may briefly restart.",
+          "automatic": "Automatic",
+          "manual": "Manual",
+          "install": "Installation",
+          "update": "Update",
+          "started": "Component operation started",
+          "startFailed": "Could not start component maintenance",
+          "saveFailed": "Could not save automatic update setting",
+          "unavailable": "Component maintenance status unavailable",
+          "failed": "Component operation failed",
+          "finished": "Completed successfully",
+          "lastRun": "Last operation",
+          "stages": {
+            "checking": "Checking component and available version (stage 1 of 3)",
+            "applying": "Running installer (stage 2 of 3)",
+            "verifying": "Checking installation result (stage 3 of 3)",
+            "complete": "Completed"
+          },
+          "skipped": {
+            "up-to-date": "No update needed",
+            "disabled": "Automatic updates disabled",
+            "not-installed-or-managed": "Component is not installed or is not managed by the panel"
+          }
+        },
         "componentDescriptions": {
           "zapret2": "Anti-DPI for selected outbound routes. Install the official nfqws2 component, then create a virtual Zapret2 outbound and route traffic to it.",
           "naiveproxy": "NaïveProxy HTTPS tunnel. A separate core for compatible inbounds.",

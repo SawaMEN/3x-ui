@@ -1,12 +1,12 @@
 import { useNavigate } from 'react-router';
-import { installOpenFlux } from '@/api/openflux-install';
 import { OLCRTC_API, useOlcRTCStatus } from '@/api/olcrtc';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Descriptions,
   Pagination,
   Popconfirm,
@@ -54,6 +54,36 @@ type DependencyKey =
   | 'dnstt'
   | 'olcrtc'
   | 'telemt';
+
+const COMPONENT_UPDATES_API = '/panel/api/component-updates';
+
+type ComponentJob = {
+  runId: string;
+  key: DependencyKey;
+  operation: 'install' | 'update';
+  automatic: boolean;
+  state: 'running' | 'success' | 'failed' | 'skipped';
+  stage: 'checking' | 'applying' | 'verifying' | 'complete';
+  error?: string;
+  detail?: string;
+  startedAt: string;
+  finishedAt?: string;
+};
+
+type ComponentMaintenance = {
+  enabled: Partial<Record<DependencyKey, boolean>>;
+  jobs: Partial<Record<DependencyKey, ComponentJob>>;
+  active?: DependencyKey;
+};
+
+// Progress is based on completed server milestones, not elapsed time or
+// invented download percentages. OlcRTC additionally exposes native stages.
+const componentStagePercent: Record<ComponentJob['stage'], number> = {
+  checking: 0,
+  applying: 33,
+  verifying: 67,
+  complete: 100,
+};
 
 type DependencyStatus = {
   key: DependencyKey;
@@ -309,6 +339,12 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
     return rows;
   }, [bundledDependencies, standaloneDependencies, olcRTC, olcRTCError]);
   const [dependencyBusy, setDependencyBusy] = useState<DependencyKey | null>(null);
+  const [maintenance, setMaintenance] = useState<ComponentMaintenance | null>(null);
+  const [maintenanceError, setMaintenanceError] = useState('');
+  const [autoSaving, setAutoSaving] = useState<DependencyKey | null>(null);
+  const maintenanceSequence = useRef(0);
+  const finishedJobs = useRef<Partial<Record<DependencyKey, string>>>({});
+  const componentBusy = dependencyBusy !== null || Boolean(maintenance?.active || olcRTC?.busy);
 
   const loadDependencyUpdates = useCallback(async () => {
     const [core, sudoku, external, naive, oxidns, dnstt, zapret2, telemt] = await Promise.all([
@@ -487,87 +523,105 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
     }
   }, [includeAllPackages, loadDependencyUpdates, messageApi, componentsOnly, t]);
 
-  const requestDependencyUpdate = useCallback(async (dependency: DependencyStatus) => {
-    switch (dependency.key) {
-      case 'zapret2':
-        return (await HttpUtil.post('/panel/api/setting/zapret2/update', undefined, {
-          timeout: 180000,
-        })) as ApiMsg<unknown>;
-      case 'openflux':
-        return await installOpenFlux();
-      case 'telemt':
-        return (await HttpUtil.post(
-          dependency.installed ? '/panel/api/telemt/action' : '/panel/api/telemt/install',
-          dependency.installed ? { action: 'update' } : undefined,
-          { timeout: 960000, headers: { 'Content-Type': 'application/json' } },
-        )) as ApiMsg<unknown>;
-      case 'dnstt':
-        return (await HttpUtil.post(
-          dependency.installed ? '/panel/api/dnstt/update' : '/panel/api/dnstt/install',
-          undefined,
-          { timeout: 180000 },
-        )) as ApiMsg<unknown>;
-      case 'oxidns':
-        return (await HttpUtil.post(
-          dependency.installed ? '/panel/api/oxidns/update' : '/panel/api/oxidns/install',
-          undefined,
-          { timeout: 180000 },
-        )) as ApiMsg<unknown>;
-      case 'olcrtc':
-        return (await HttpUtil.post(
-          `${OLCRTC_API}/${dependency.installed ? 'update' : 'install'}`,
-        )) as ApiMsg<unknown>;
-      case 'naiveproxy':
-        return (await HttpUtil.post('/panel/api/naiveproxy/update')) as ApiMsg<unknown>;
-      case 'hysteria2':
-        return (await HttpUtil.post(
-          '/panel/api/server/externalvpn/update/hysteria2',
-        )) as ApiMsg<unknown>;
-      case 'sudoku':
-        return (await HttpUtil.post('/panel/api/setting/sudoku/update', undefined, {
-          timeout: 200000,
-        })) as ApiMsg<unknown>;
-      case 'vetroff':
-        return (await HttpUtil.post('/panel/api/server/externalvpn/update/vetroff', undefined, {
-          timeout: 600000,
-        })) as ApiMsg<unknown>;
-      case 'pingtunnel':
-      case 'trusttunnel':
-        return (await HttpUtil.post(
-          `/panel/api/server/externalvpn/update/${dependency.key}`,
-        )) as ApiMsg<unknown>;
+  const refreshMaintenance = useCallback(async () => {
+    const sequence = ++maintenanceSequence.current;
+    try {
+      const response = (await HttpUtil.get(COMPONENT_UPDATES_API, undefined, {
+        silent: true,
+      })) as ApiMsg<ComponentMaintenance>;
+      if (sequence !== maintenanceSequence.current) return;
+      if (!response?.success || !response.obj?.jobs || !response.obj?.enabled) {
+        setMaintenanceError(response?.msg || 'Component maintenance status unavailable');
+        return;
+      }
+      const next = response.obj;
+      setMaintenance(next);
+      setMaintenanceError('');
+      if (next.active === 'olcrtc') void refetchOlcRTC();
+      const completed = Object.values(next.jobs).filter(
+        (job): job is ComponentJob =>
+          Boolean(job && job.state !== 'running' && finishedJobs.current[job.key] !== job.runId),
+      );
+      for (const job of completed) finishedJobs.current[job.key] = job.runId;
+      if (completed.length > 0) {
+        await Promise.all([loadDependencyUpdates(), refetchOlcRTC()]);
+        for (const job of completed) {
+          if (job.state === 'success' && ['oxidns', 'dnstt', 'telemt', 'zapret2'].includes(job.key)) {
+            window.dispatchEvent(new Event(job.key + ':changed'));
+          }
+        }
+      }
+    } catch (error) {
+      if (sequence === maintenanceSequence.current) {
+        setMaintenanceError(error instanceof Error ? error.message : String(error));
+      }
     }
-  }, []);
+  }, [loadDependencyUpdates, refetchOlcRTC]);
+
+  useEffect(() => {
+    if (!componentsOnly) return;
+    let stopped = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      await refreshMaintenance();
+      if (!stopped) timer = window.setTimeout(() => void poll(), 2000);
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      maintenanceSequence.current++;
+    };
+  }, [componentsOnly, refreshMaintenance]);
+
+  const setComponentAuto = async (key: DependencyKey, enabled: boolean) => {
+    setAutoSaving(key);
+    try {
+      const response = (await HttpUtil.post(
+        COMPONENT_UPDATES_API + '/' + key + '/auto?enabled=' + enabled,
+      )) as ApiMsg<ComponentMaintenance>;
+      if (!response?.success || !response.obj) {
+        throw new Error(response?.msg || t('pages.settings.swap.componentMaintenance.saveFailed'));
+      }
+      // Ignore a GET started before the preference was saved.
+      maintenanceSequence.current++;
+      setMaintenance((previous) =>
+        previous
+          ? { ...previous, enabled: response.obj!.enabled }
+          : response.obj!,
+      );
+      void refreshMaintenance();
+    } catch (error) {
+      messageApi.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAutoSaving(null);
+    }
+  };
 
   const updateDependency = async (dependency: DependencyStatus) => {
     if (!dependencyNeedsAction(dependency)) return;
-
     setDependencyBusy(dependency.key);
     try {
-      const response = await requestDependencyUpdate(dependency);
-      if (!response?.success) {
-        throw new Error(response?.msg || `Не удалось обновить ${dependency.label}`);
+      const operation = dependency.installed ? 'update' : 'install';
+      const response = (await HttpUtil.post(
+        COMPONENT_UPDATES_API + '/' + dependency.key + '/run?operation=' + operation,
+      )) as ApiMsg<ComponentJob>;
+      if (!response?.success || !response.obj?.runId) {
+        throw new Error(response?.msg || t('pages.settings.swap.componentMaintenance.startFailed'));
       }
-
-      messageApi.success(
-        dependency.key === 'olcrtc'
-          ? t('pages.settings.olcrtc.operationStarted')
-          : dependency.key === 'telemt' && !dependency.installed
-            ? 'Telemt установлен. Прокси создаются через «Входящие → MTProto».'
-            : dependency.key === 'oxidns' && !dependency.installed
-              ? 'OxiDNS установлен. Теперь можно создать собственный DNS.'
-              : dependency.key === 'dnstt' && !dependency.installed
-                ? 'DNSTT установлен. Настройте домен и ключи в разделе DNS.'
-                : `${dependency.label}: ${t('pages.settings.swap.updateDone')}`,
-      );
-      if (dependency.key === 'olcrtc') await refetchOlcRTC();
-      else await loadDependencyUpdates();
-      if (dependency.key === 'oxidns') window.dispatchEvent(new Event('oxidns:changed'));
-      if (dependency.key === 'dnstt') window.dispatchEvent(new Event('dnstt:changed'));
-      if (dependency.key === 'telemt') window.dispatchEvent(new Event('telemt:changed'));
-      if (dependency.key === 'zapret2') window.dispatchEvent(new Event('zapret2:changed'));
+      const job = response.obj;
+      maintenanceSequence.current++;
+      setMaintenance((previous) => ({
+        enabled: previous?.enabled || {},
+        jobs: { ...previous?.jobs, [job.key]: job },
+        active: job.state === 'running' ? job.key : undefined,
+      }));
+      messageApi.info(t('pages.settings.swap.componentMaintenance.started'));
+      if (dependency.key === 'olcrtc') void refetchOlcRTC();
+      await refreshMaintenance();
     } catch (error) {
       messageApi.error(error instanceof Error ? error.message : String(error));
+      void refreshMaintenance();
     } finally {
       setDependencyBusy(null);
     }
@@ -602,6 +656,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                 ? 'DNSTT остановлен, удалён вместе с ключами и настройками.'
                 : `${dependency.label}: компонент удалён.`,
       );
+      if (maintenance?.enabled[dependency.key]) await setComponentAuto(dependency.key, false);
       if (dependency.key === 'olcrtc') await refetchOlcRTC();
       else await loadDependencyUpdates();
       if (dependency.key === 'oxidns') window.dispatchEvent(new Event('oxidns:changed'));
@@ -892,15 +947,26 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
           }
         />
       )}
+      {componentsOnly && maintenanceError && (
+        <Alert
+          type="warning"
+          showIcon
+          title={t('pages.settings.swap.componentMaintenance.unavailable')}
+          description={maintenanceError}
+        />
+      )}
       {componentsOnly ? (
         <div className="system-component-grid">
           {dependencies.map((dependency) => {
             const standalone = standaloneDependencies.find((row) => row.key === dependency.key);
             const action = standalone || dependency;
+            const job = maintenance?.jobs[dependency.key];
             const olcRTCState = dependency.key === 'olcrtc' ? olcRTC : undefined;
             const olcRTCStage = olcRTCInstallStages.findIndex(
               (stage) => stage === olcRTCState?.stage,
             );
+            const canAutoUpdate =
+              action.installed && action.supported !== false && olcRTCState?.managed !== false;
             const actionLabel =
               !action.installed && isDependencyInstallable(action)
                 ? dependency.key === 'oxidns'
@@ -986,6 +1052,53 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                     })}
                   />
                 )}
+                {job && (
+                  <div aria-live="polite">
+                    <Space wrap size={4}>
+                      <Tag color={job.automatic ? 'blue' : 'default'}>
+                        {t('pages.settings.swap.componentMaintenance.' + (job.automatic ? 'automatic' : 'manual'))}
+                      </Tag>
+                      <Typography.Text strong>
+                        {t('pages.settings.swap.componentMaintenance.' + job.operation)}
+                      </Typography.Text>
+                    </Space>
+                    {job.state === 'running' ? (
+                      <>
+                        <Typography.Paragraph style={{ marginBottom: 4 }}>
+                          {t('pages.settings.swap.componentMaintenance.stages.' + job.stage)}
+                        </Typography.Paragraph>
+                        {!(olcRTCState?.busy && olcRTCStage >= 0) && (
+                          <Progress status="active" percent={componentStagePercent[job.stage]} />
+                        )}
+                      </>
+                    ) : job.state === 'failed' ? (
+                      <>
+                        <Progress status="exception" percent={componentStagePercent[job.stage]} />
+                        <Alert
+                          type="error"
+                          showIcon
+                          title={t('pages.settings.swap.componentMaintenance.failed')}
+                          description={job.error}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <Progress status="success" percent={100} />
+                        <Typography.Text type="secondary">
+                          {t(
+                            'pages.settings.swap.componentMaintenance.' +
+                              (job.state === 'success' ? 'finished' : 'skipped.' + (job.detail || 'up-to-date')),
+                          )}
+                        </Typography.Text>
+                      </>
+                    )}
+                    {job.finishedAt && (
+                      <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+                        {t('pages.settings.swap.componentMaintenance.lastRun')}: {new Date(job.finishedAt).toLocaleString()}
+                      </Typography.Paragraph>
+                    )}
+                  </div>
+                )}
                 {olcRTCState?.busy && (
                   <div aria-live="polite">
                     <Typography.Text>
@@ -1042,12 +1155,23 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                     Отдельное ядро: {standalone.availableVersion || '—'}
                   </Typography.Paragraph>
                 )}
+                {canAutoUpdate && (
+                  <Tooltip title={t('pages.settings.swap.componentMaintenance.autoHint')}>
+                    <Checkbox
+                      checked={maintenance?.enabled[dependency.key] === true}
+                      disabled={!maintenance || autoSaving !== null || componentBusy}
+                      onChange={(event) => void setComponentAuto(dependency.key, event.target.checked)}
+                    >
+                      {t('pages.settings.swap.componentMaintenance.autoUpdate')}
+                    </Checkbox>
+                  </Tooltip>
+                )}
                 <Space wrap className="system-component-actions">
                   {olcRTCState?.installed && olcRTCState.managed && olcRTCState.supported && (
                     <Button
                       size="small"
                       icon={<ReloadOutlined aria-hidden />}
-                      disabled={dependencyBusy !== null || systemUpdateBusy || olcRTCState.busy}
+                      disabled={componentBusy || systemUpdateBusy || olcRTCState.busy}
                       onClick={() => void restartOlcRTC()}
                     >
                       {t(
@@ -1078,7 +1202,9 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                         size="small"
                         aria-label={actionLabel}
                         icon={action.installed ? <ReloadOutlined /> : <DownloadOutlined />}
-                        loading={dependencyBusy === dependency.key || action.busy === true}
+                        loading={
+                          dependencyBusy === dependency.key || action.busy === true || job?.state === 'running'
+                        }
                         disabled={
                           (!action.updateAvailable &&
                             !(isDependencyInstallable(action) && !action.installed)) ||
@@ -1089,7 +1215,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                                 action.key === 'zapret2') &&
                               (!action.installed || action.updateAvailable)
                             )) ||
-                          dependencyBusy !== null ||
+                          componentBusy ||
                           action.busy === true ||
                           systemUpdateBusy
                         }
@@ -1124,7 +1250,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                           aria-label={`Удалить ${action.label}`}
                           icon={<DeleteOutlined />}
                           disabled={
-                            dependencyBusy !== null || systemUpdateBusy || action.busy === true
+                            componentBusy || systemUpdateBusy || action.busy === true
                           }
                         />
                       </Tooltip>

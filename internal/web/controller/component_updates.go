@@ -73,7 +73,7 @@ func componentLifecycleMiddleware() gin.HandlerFunc {
 		// Native asynchronous endpoints are idempotent or report their own
 		// busy state. Other operations must not replace their dependencies.
 		path := relAPIPath(c.FullPath())
-		if nativeComponentBusy() && path != "/server/openflux/install" {
+		if nativeComponentBusy() && (path != "/server/openflux/install" || olcrtc.OperationBusy()) {
 			jsonObj(c, nil, errors.New("another component operation is in progress"))
 			c.Abort()
 			return
@@ -430,17 +430,29 @@ func inspectComponent(ctx context.Context, key string, local bool) (componentIns
 	switch key {
 	case "naiveproxy":
 		s, err := naiveproxy.GetStatus(ctx)
+		if err == nil && !local && s.Installed && s.Supported && s.LatestVersion == "" {
+			err = errors.New("could not check NaiveProxy release")
+		}
 		return componentInspection{s.Installed, s.Supported, s.UpdateAvailable}, err
 	case "zapret2":
 		s, err := zapret2.GetStatus(ctx)
+		if err == nil && !local && s.Installed && s.Supported && s.LatestVersion == "" {
+			err = errors.New("could not check Zapret2 release")
+		}
 		return componentInspection{s.Installed, s.Supported, s.UpdateAvailable}, err
 	case "sudoku":
 		s, err := sudoku.GetStatus(ctx, local)
+		if err == nil && !local && s.Installed && s.Supported && s.LatestVersion == "" {
+			err = errors.New("could not check Sudoku release")
+		}
 		return componentInspection{s.Installed, s.Supported, s.UpdateAvailable}, err
 	case "oxidns":
 		s, err := oxidns.CurrentStatus(ctx)
 		if !local {
 			s, err = oxidns.StatusWithUpdates(ctx)
+			if err == nil && s.Installed && s.Supported && s.LatestVersion == "" {
+				err = errors.New("could not check OxiDNS release")
+			}
 		}
 		return componentInspection{s.Installed, s.Supported, s.UpdateAvailable}, err
 	case "dnstt":
@@ -451,6 +463,9 @@ func inspectComponent(ctx context.Context, key string, local bool) (componentIns
 		return componentInspection{s.Installed, s.Supported && (!s.Installed || s.Managed), s.UpdateAvailable}, nil
 	case "telemt":
 		s := (service.TelemtService{}).Status()
+		if !local && s.Installed && s.Supported && s.LatestVersion == "" {
+			return componentInspection{}, errors.New("could not check Telemt release")
+		}
 		return componentInspection{s.Installed, s.Supported, s.UpdateAvailable}, nil
 	default:
 		protocol, err := parseExternalVPNProtocol(key)
