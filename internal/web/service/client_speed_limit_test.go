@@ -286,7 +286,7 @@ func TestClientSpeedLimitNativeProtocolsSharePlan(t *testing.T) {
 		t.Fatalf("duplicated native budget: %+v", cfg.SpeedLimitPlan)
 	}
 	route := cfg.SpeedLimitPlan.Routes[0]
-	if len(route.Aliases) != 3 || route.Email != "alice" || route.UploadMbps != 1 || route.DownloadMbps != 2 {
+	if len(route.Aliases) != 1 || route.Aliases[0] != "masque:masque:alice" || route.Email != "alice" || route.UploadMbps != 1 || route.DownloadMbps != 2 {
 		t.Fatalf("missing native identities: %+v", route)
 	}
 	for _, rule := range singBoxRouteRules(cfg.Route) {
@@ -302,22 +302,14 @@ func TestClientSpeedLimitNativeProtocolsSharePlan(t *testing.T) {
 	}
 }
 
-func TestClientSpeedLimitSnapshotIncludesSidecars(t *testing.T) {
+func TestClientSpeedLimitRejectsNewSidecarCaps(t *testing.T) {
 	setupBulkDB(t)
 	svc := &ClientService{}
 	for i, protocol := range []model.Protocol{model.Mieru, model.Sudoku} {
 		ib := mkInbound(t, 31200+i, protocol, `{"clients":[]}`)
 		c := model.Client{Email: string(protocol) + "-limited", Password: "test-password", Enable: true, SpeedLimit: &model.ClientSpeedLimit{Enabled: true, UploadMbps: 3}}
-		if err := svc.SyncInbound(nil, ib.Id, []model.Client{c}); err != nil {
-			t.Fatal(err)
-		}
-		snapshot, err := loadNativeConfigSnapshot()
-		if err != nil {
-			t.Fatal(err)
-		}
-		rows := snapshot.clients[ib.Id]
-		if len(rows) != 1 || rows[0].SpeedLimit == nil || rows[0].SpeedLimit.UploadMbps != 3 {
-			t.Fatalf("sidecar cap lost from canonical snapshot: %+v", rows)
+		if err := svc.SyncInbound(nil, ib.Id, []model.Client{c}); err == nil {
+			t.Fatalf("accepted a new unsupported speed limit for %s", protocol)
 		}
 	}
 }

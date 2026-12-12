@@ -1,8 +1,6 @@
 package service
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -71,6 +69,12 @@ func injectClientSpeedLimits(cfg *singbox.Config, clients map[int][]model.Client
 		if ib == nil || !ib.Enable || ib.NodeID != nil {
 			continue
 		}
+		// Official Mieru and Sudoku do not implement the private speed broker.
+		// Ignore their saved historical caps without changing shared client
+		// records, which may still be attached to a supported inbound.
+		if ib.Protocol == model.Mieru || ib.Protocol == model.Sudoku {
+			continue
+		}
 		for _, c := range clients[ib.Id] {
 			if c.SpeedLimit == nil || !c.SpeedLimit.Enabled || !c.Enable {
 				continue
@@ -83,31 +87,8 @@ func injectClientSpeedLimits(cfg *singbox.Config, clients map[int][]model.Client
 			}
 			tag := ib.Tag
 			alias := ""
-			switch ib.Protocol {
-			case model.Mieru:
-				alias = "mieru:" + strings.TrimSpace(c.Email)
-			case model.MASQUE:
+			if ib.Protocol == model.MASQUE {
 				alias = "masque:" + tag + ":" + c.Email
-			case model.Sudoku:
-				key := c.SudokuPrivateKey
-				var settings struct {
-					Clients []model.Client `json:"clients"`
-				}
-				if err := json.Unmarshal([]byte(ib.Settings), &settings); err != nil {
-					return err
-				}
-				for _, stored := range settings.Clients {
-					if stored.Email == c.Email {
-						key = stored.SudokuPrivateKey
-						break
-					}
-				}
-				raw, err := hex.DecodeString(strings.TrimSpace(key))
-				if err != nil || (len(raw) != 32 && len(raw) != 64) {
-					return fmt.Errorf("client %q has no valid Sudoku key", c.Email)
-				}
-				digest := sha256.Sum256(raw)
-				alias = "sudoku:" + hex.EncodeToString(digest[:8])
 			}
 			if alias != "" {
 				aliases[c.Email] = append(aliases[c.Email], alias)

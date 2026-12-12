@@ -66,7 +66,7 @@ it('rejects enabled zero rates and saves a real directional cap', async () => {
   });
 }, 15000);
 
-it.each(['mieru', 'sudoku', 'masque'] as const)(
+it.each(['masque'] as const)(
   'saves a directional client speed limit for %s',
   async (protocol) => {
     const save = open({ enabled: true, uploadMbps: 0, downloadMbps: 10 }, protocol);
@@ -80,3 +80,8 @@ it.each(['mieru', 'sudoku', 'masque'] as const)(
     });
   },
 );
+
+it.each(['mieru', 'sudoku'] as const)('does not offer new speed limits for %s', async (protocol) => {
+  open(undefined, protocol);
+  expect(await screen.findByRole('switch', { name: 'Limit traffic speed' })).toBeDisabled();
+});

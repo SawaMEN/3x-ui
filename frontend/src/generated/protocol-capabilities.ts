@@ -60,7 +60,7 @@ export const protocolCapabilities = {
     "xray": true,
     "upstream": true,
     "native": true,
-    "speedLimit": true,
+    "speedLimit": false,
     "component": "mita"
   },
   "mixed": {
@@ -141,7 +141,7 @@ export const protocolCapabilities = {
     "xray": true,
     "upstream": true,
     "native": true,
-    "speedLimit": true,
+    "speedLimit": false,
     "component": "sudoku-tunnel"
   },
   "trojan": {
