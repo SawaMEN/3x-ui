@@ -477,3 +477,41 @@ it('stores automatic updates only for installed independent components', async (
   );
   await waitFor(() => expect((checkbox as HTMLInputElement).checked).toBe(false));
 });
+
+it('renders all twelve cards immediately even if an upstream status request is slow', async () => {
+  const originalGet = vi.mocked(HttpUtil.get).getMockImplementation()!;
+  let resolveExternal: (() => void) | undefined;
+  const externalDelay = new Promise<void>((resolve) => {
+    resolveExternal = resolve;
+  });
+  vi.mocked(HttpUtil.get).mockImplementation(async (path, ...args) => {
+    if (String(path).includes('/externalvpn/status')) await externalDelay;
+    return originalGet(path, ...args);
+  });
+  renderInstaller('components');
+  try {
+    expect(document.querySelectorAll('.system-component-card')).toHaveLength(12);
+    expect(card('Pingtunnel').getByText('Checking status…')).toBeTruthy();
+    await waitFor(() =>
+      expect((card('Sudoku').getByRole('button', { name: /Установить/ }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    expect((card('Pingtunnel').getByRole('button', { name: /Установить/ }) as HTMLButtonElement).disabled).toBe(true);
+  } finally {
+    resolveExternal?.();
+  }
+  await waitFor(() =>
+    expect((card('Pingtunnel').getByRole('button', { name: /Установить/ }) as HTMLButtonElement).disabled).toBe(false),
+  );
+});
+
+it('keeps other cards usable if one status request rejects', async () => {
+  const originalGet = vi.mocked(HttpUtil.get).getMockImplementation()!;
+  vi.mocked(HttpUtil.get).mockImplementation(async (path, ...args) => {
+    if (String(path).includes('/externalvpn/status')) throw new Error('Upstream timeout');
+    return originalGet(path, ...args);
+  });
+  await openComponents();
+  expect(await card('Pingtunnel').findByText('Upstream timeout')).toBeTruthy();
+  expect(card('Pingtunnel').getByText('Status unavailable')).toBeTruthy();
+  expect(document.querySelectorAll('.system-component-card')).toHaveLength(12);
+});

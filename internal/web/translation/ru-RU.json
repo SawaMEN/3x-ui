@@ -2608,6 +2608,8 @@
             "not-installed-or-managed": "Компонент не установлен или не управляется панелью"
           }
         },
+        "componentStatusChecking": "Проверка состояния…",
+        "componentStatusUnavailable": "Состояние недоступно",
         "componentDescriptions": {
           "zapret2": "Anti-DPI для выбранных исходящих подключений. Установите официальный nfqws2, затем создайте виртуальный outbound Zapret2 и выберите его в маршрутизации.",
           "naiveproxy": "HTTPS-туннель NaïveProxy. Отдельное ядро для совместимых входящих подключений.",

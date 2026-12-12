@@ -104,6 +104,8 @@ type DependencyStatus = {
   ready?: boolean;
   readinessReason?: string;
   activeOutbounds?: number;
+  statusPending?: boolean;
+  statusFailed?: boolean;
 };
 
 type ExternalVPNBinaryStatus = {
@@ -120,6 +122,7 @@ type ExternalVPNBinaryStatus = {
   ready?: boolean;
   readinessReason?: string;
   activeOutbounds?: number;
+  installedVersion?: string;
 };
 
 type ExternalVPNStatus = {
@@ -129,6 +132,63 @@ type ExternalVPNStatus = {
   trusttunnel?: ExternalVPNBinaryStatus;
   vetroff?: ExternalVPNBinaryStatus;
 };
+
+const componentLabels: Record<DependencyKey, string> = {
+  naiveproxy: 'NaiveProxy',
+  hysteria2: 'Hysteria2',
+  sudoku: 'Sudoku',
+  pingtunnel: 'Pingtunnel',
+  trusttunnel: 'TrustTunnel',
+  vetroff: 'VetroffProxy',
+  openflux: 'OpenFlux',
+  zapret2: 'Zapret2',
+  oxidns: 'OxiDNS',
+  dnstt: 'DNSTT',
+  telemt: 'Telemt · MTProto',
+  olcrtc: 'OlcRTC',
+};
+
+const bundledKeys = ['naiveproxy', 'hysteria2'] as const;
+const componentKeys = Object.keys(componentLabels) as DependencyKey[];
+
+function pendingComponent(key: DependencyKey, source?: DependencyStatus['source']): DependencyStatus {
+  return {
+    key,
+    label: componentLabels[key],
+    installed: false,
+    installedVersion: '',
+    availableVersion: '',
+    updateAvailable: false,
+    statusPending: true,
+    source,
+  };
+}
+
+function binaryComponent(
+  key: DependencyKey,
+  data: ExternalVPNBinaryStatus | undefined,
+  error?: string,
+  source?: DependencyStatus['source'],
+): DependencyStatus {
+  return {
+    ...pendingComponent(key, source),
+    installed: data?.installed === true,
+    installedVersion: data?.installedVersion || data?.version || '',
+    availableVersion: data?.latestVersion || '',
+    updateAvailable: data?.updateAvailable === true,
+    supported: data?.supported,
+    unsupportedReason: data?.unsupportedReason,
+    fallbackReason: data?.fallbackReason,
+    mixed: data?.source === 'mixed',
+    error: data?.error || error,
+    running: data?.running,
+    ready: data?.ready,
+    readinessReason: data?.readinessReason,
+    activeOutbounds: data?.activeOutbounds,
+    statusPending: false,
+    statusFailed: !data,
+  };
+}
 
 const olcRTCInstallStages = [
   'packages',
@@ -311,8 +371,17 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
   const [cleanupResult, setCleanupResult] = useState<SystemCleanupResult | null>(null);
   const [includeAllPackages, setIncludeAllPackages] = useState(false);
   const [packagePage, setPackagePage] = useState(1);
-  const [bundledDependencies, setBundledDependencies] = useState<DependencyStatus[]>([]);
-  const [standaloneDependencies, setStandaloneDependencies] = useState<DependencyStatus[]>([]);
+  const [bundledDependencies, setBundledDependencies] = useState<DependencyStatus[]>(() =>
+    componentKeys
+      .filter((key) => key !== 'olcrtc')
+      .map((key) =>
+        pendingComponent(key, bundledKeys.some((bundled) => bundled === key) ? 'sing-box' : 'standalone'),
+      ),
+  );
+  const [standaloneDependencies, setStandaloneDependencies] = useState<DependencyStatus[]>(() =>
+    bundledKeys.map((key) => pendingComponent(key, 'standalone')),
+  );
+  const dependencyLoadSequence = useRef(0);
   const dependencies = useMemo(() => {
     const rows = bundledDependencies.map((dependency) => {
       const standalone = standaloneDependencies.find((row) => row.key === dependency.key);
@@ -321,8 +390,8 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
         ? { ...dependency, fallbackReason: standalone.fallbackReason }
         : dependency;
     });
-    if (olcRTC || olcRTCError) {
-      rows.push({
+    rows.push({
+        ...pendingComponent('olcrtc', 'standalone'),
         key: 'olcrtc',
         label: 'OlcRTC',
         source: 'standalone',
@@ -334,8 +403,9 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
         unsupportedReason: olcRTC?.unsupportedReason,
         busy: olcRTC?.busy,
         error: olcRTC?.error || olcRTCError?.message,
+        statusPending: !olcRTC && !olcRTCError,
+        statusFailed: !olcRTC && Boolean(olcRTCError),
       });
-    }
     return rows;
   }, [bundledDependencies, standaloneDependencies, olcRTC, olcRTCError]);
   const [dependencyBusy, setDependencyBusy] = useState<DependencyKey | null>(null);
@@ -347,160 +417,91 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
   const componentBusy = dependencyBusy !== null || Boolean(maintenance?.active || olcRTC?.busy);
 
   const loadDependencyUpdates = useCallback(async () => {
-    const [core, sudoku, external, naive, oxidns, dnstt, zapret2, telemt] = await Promise.all([
-      HttpUtil.get('/panel/api/setting/singbox/status') as Promise<
-        ApiMsg<{ installed?: boolean; version?: string }>
-      >,
-      HttpUtil.get('/panel/api/setting/sudoku/status') as Promise<ApiMsg<ExternalVPNBinaryStatus>>,
-      HttpUtil.get('/panel/api/server/externalvpn/status') as Promise<ApiMsg<ExternalVPNStatus>>,
-      HttpUtil.get('/panel/api/naiveproxy/status', undefined, { silent: true }) as Promise<
-        ApiMsg<ExternalVPNBinaryStatus>
-      >,
-      HttpUtil.get('/panel/api/oxidns/status?check=true', undefined, {
-        silent: true,
-        timeout: 26000,
-      }) as Promise<
-        ApiMsg<ExternalVPNBinaryStatus & { installedVersion?: string; latestVersion?: string }>
-      >,
-      HttpUtil.get('/panel/api/dnstt/status', undefined, { silent: true }) as Promise<
-        ApiMsg<ExternalVPNBinaryStatus & { installedVersion?: string; latestVersion?: string }>
-      >,
-      HttpUtil.get('/panel/api/setting/zapret2/status', undefined, { silent: true }) as Promise<
-        ApiMsg<ExternalVPNBinaryStatus>
-      >,
-      HttpUtil.get('/panel/api/telemt/status', undefined, { silent: true }) as Promise<
-        ApiMsg<{
-          installed?: boolean;
-          version?: string;
-          latestVersion?: string;
-          updateAvailable?: boolean;
-          supported?: boolean;
-          unsupportedReason?: string;
-        }>
-      >,
+    const sequence = ++dependencyLoadSequence.current;
+    const merge = (previous: DependencyStatus[], updates: DependencyStatus[]) =>
+      previous.map((row) => updates.find((update) => update.key === row.key) || row);
+    const setRows = (updates: DependencyStatus[], standalone = false) => {
+      if (sequence !== dependencyLoadSequence.current) return;
+      const setter = standalone ? setStandaloneDependencies : setBundledDependencies;
+      setter((previous) => merge(previous, updates));
+    };
+
+    // Each response updates its own cards. A slow or rejected release request
+    // must not delay or hide the other components.
+    const request = async <T,>(
+      fetchStatus: () => Promise<ApiMsg<T>>,
+      apply: (data: T | undefined, error?: string) => void,
+    ) => {
+      let response: ApiMsg<T>;
+      try {
+        response = await fetchStatus();
+      } catch (error) {
+        apply(undefined, error instanceof Error ? error.message : String(error));
+        return;
+      }
+      apply(response?.success ? response.obj : undefined, response?.msg);
+    };
+
+    const single = (
+      key: DependencyKey,
+      path: string,
+      timeout?: number,
+      standalone = false,
+    ) =>
+      request<ExternalVPNBinaryStatus>(
+        () =>
+          HttpUtil.get(path, undefined, { silent: true, ...(timeout ? { timeout } : {}) }) as Promise<
+            ApiMsg<ExternalVPNBinaryStatus>
+          >,
+        (data, error) =>
+          setRows(
+            [binaryComponent(key, data, error, standalone && data?.installed && data.source === 'sing-box'
+              ? 'sing-box'
+              : 'standalone')],
+            standalone,
+          ),
+      );
+
+    await Promise.all([
+      request<{ installed?: boolean; version?: string }>(
+        () => HttpUtil.get('/panel/api/setting/singbox/status') as Promise<
+          ApiMsg<{ installed?: boolean; version?: string }>
+        >,
+        (core, error) =>
+          setRows(
+            bundledKeys.map((key) => ({
+              ...pendingComponent(key, 'sing-box'),
+              installed: core?.installed === true,
+              installedVersion: core?.version || '',
+              statusPending: false,
+              statusFailed: !core,
+              error,
+            })),
+          ),
+      ),
+      single('sudoku', '/panel/api/setting/sudoku/status'),
+      single('naiveproxy', '/panel/api/naiveproxy/status', undefined, true),
+      single('oxidns', '/panel/api/oxidns/status?check=true', 26000),
+      single('dnstt', '/panel/api/dnstt/status'),
+      single('zapret2', '/panel/api/setting/zapret2/status'),
+      single('telemt', '/panel/api/telemt/status'),
+      request<ExternalVPNStatus>(
+        () => HttpUtil.get('/panel/api/server/externalvpn/status') as Promise<ApiMsg<ExternalVPNStatus>>,
+        (external, error) => {
+          setRows(
+            (['pingtunnel', 'trusttunnel', 'vetroff', 'openflux'] as const).map((key) =>
+              binaryComponent(key, external?.[key], error, 'standalone'),
+            ),
+          );
+          const hysteria = external?.hysteria2;
+          setRows(
+            [binaryComponent('hysteria2', hysteria, error,
+              hysteria?.installed && hysteria.source === 'sing-box' ? 'sing-box' : 'standalone')],
+            true,
+          );
+        },
+      ),
     ]);
-    const bundled = ['naiveproxy', 'hysteria2'].map((key) => ({
-      key: key as DependencyKey,
-      label: key === 'naiveproxy' ? 'NaiveProxy' : 'Hysteria2',
-      source: 'sing-box' as const,
-      installed: core.success === true && core.obj?.installed === true,
-      installedVersion: core.obj?.version || '',
-      availableVersion: '',
-      updateAvailable: false,
-    }));
-    const rows: DependencyStatus[] = [...bundled];
-    for (const key of ['sudoku', 'pingtunnel', 'trusttunnel', 'vetroff', 'openflux'] as const) {
-      const data =
-        key === 'sudoku'
-          ? sudoku.success
-            ? sudoku.obj
-            : undefined
-          : external.success
-            ? external.obj?.[key]
-            : undefined;
-      rows.push({
-        key,
-        label:
-          key === 'openflux'
-            ? 'OpenFlux'
-            : key === 'vetroff'
-              ? 'VetroffProxy'
-              : key === 'sudoku'
-                ? 'Sudoku'
-                : key === 'pingtunnel'
-                  ? 'Pingtunnel'
-                  : 'TrustTunnel',
-        installed: data?.installed === true,
-        installedVersion: data?.version || '',
-        availableVersion: data?.latestVersion || '',
-        updateAvailable: data?.updateAvailable === true,
-        supported: data?.supported,
-        unsupportedReason: data?.unsupportedReason,
-        error:
-          data?.error ||
-          (key === 'sudoku'
-            ? !sudoku.success
-              ? sudoku.msg
-              : undefined
-            : !external.success
-              ? external.msg
-              : undefined),
-      });
-    }
-    rows.push({
-      key: 'zapret2',
-      label: 'Zapret2',
-      source: 'standalone',
-      installed: zapret2.success === true && zapret2.obj?.installed === true,
-      installedVersion: zapret2.obj?.version || '',
-      availableVersion: zapret2.obj?.latestVersion || '',
-      updateAvailable: zapret2.obj?.updateAvailable === true,
-      supported: zapret2.obj?.supported,
-      unsupportedReason: zapret2.obj?.unsupportedReason,
-      ready: zapret2.obj?.ready === true,
-      readinessReason: zapret2.obj?.readinessReason,
-      running: zapret2.obj?.running === true,
-      activeOutbounds: zapret2.obj?.activeOutbounds ?? 0,
-      error: zapret2.success ? undefined : zapret2.msg,
-    });
-    rows.push({
-      key: 'oxidns',
-      label: 'OxiDNS',
-      source: 'standalone',
-      installed: oxidns.obj?.installed === true,
-      installedVersion: oxidns.obj?.installedVersion || '',
-      availableVersion: oxidns.obj?.latestVersion || '',
-      updateAvailable: oxidns.obj?.updateAvailable === true,
-      supported: oxidns.obj?.supported,
-      unsupportedReason: oxidns.obj?.unsupportedReason,
-      error: oxidns.obj?.error || (oxidns.success ? undefined : oxidns.msg),
-    });
-    rows.push({
-      key: 'dnstt',
-      label: 'DNSTT',
-      source: 'standalone',
-      installed: dnstt.obj?.installed === true,
-      installedVersion: dnstt.obj?.installedVersion || '',
-      availableVersion: dnstt.obj?.latestVersion || '',
-      updateAvailable: dnstt.obj?.updateAvailable === true,
-      supported: dnstt.obj?.supported,
-      unsupportedReason: dnstt.obj?.unsupportedReason,
-      error: dnstt.obj?.error || (dnstt.success ? undefined : dnstt.msg),
-    });
-    rows.push({
-      key: 'telemt',
-      label: 'Telemt · MTProto',
-      source: 'standalone',
-      installed: telemt.success === true && telemt.obj?.installed === true,
-      installedVersion: telemt.obj?.version || '',
-      availableVersion: telemt.obj?.latestVersion || '',
-      updateAvailable: telemt.obj?.updateAvailable === true,
-      supported: telemt.obj?.supported,
-      unsupportedReason: telemt.obj?.unsupportedReason,
-      error: telemt.success ? undefined : telemt.msg,
-    });
-    setBundledDependencies(rows);
-    setStandaloneDependencies(
-      (['naiveproxy', 'hysteria2'] as const).map((key) => {
-        const response = key === 'naiveproxy' ? naive : external;
-        const data = key === 'naiveproxy' ? naive.obj : external.obj?.hysteria2;
-        return {
-          key,
-          label: key === 'naiveproxy' ? 'NaiveProxy' : 'Hysteria2',
-          source:
-            data?.installed === true && data.source === 'sing-box' ? 'sing-box' : 'standalone',
-          fallbackReason: data?.fallbackReason,
-          mixed: data?.source === 'mixed',
-          supported: data?.supported,
-          unsupportedReason: data?.unsupportedReason,
-          installed: data?.installed === true,
-          installedVersion: data?.version || '',
-          availableVersion: data?.latestVersion || '',
-          updateAvailable: data?.updateAvailable === true,
-          error: data?.error || (response.success ? undefined : response.msg),
-        };
-      }),
-    );
   }, []);
 
   const checkSystemUpdates = useCallback(async () => {
@@ -596,7 +597,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
   };
 
   const updateDependency = async (dependency: DependencyStatus) => {
-    if (!dependencyNeedsAction(dependency)) return;
+    if (dependency.statusPending || dependency.statusFailed || !dependencyNeedsAction(dependency)) return;
     setDependencyBusy(dependency.key);
     try {
       const operation = dependency.installed ? 'update' : 'install';
@@ -962,8 +963,10 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
             const olcRTCStage = olcRTCInstallStages.findIndex(
               (stage) => stage === olcRTCState?.stage,
             );
+            const statusPending = action.statusPending === true;
+            const statusFailed = action.statusFailed === true;
             const canAutoUpdate =
-              action.installed && action.supported !== false && olcRTCState?.managed !== false;
+              action.installed && !statusPending && !statusFailed && action.supported !== false && olcRTCState?.managed !== false;
             const actionLabel =
               !action.installed && isDependencyInstallable(action)
                 ? dependency.key === 'oxidns'
@@ -983,7 +986,11 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                 className="system-component-card"
                 title={dependency.label}
                 extra={
-                  dependency.updateAvailable ? (
+                  statusPending ? (
+                    <Tag>{t('pages.settings.swap.componentStatusChecking')}</Tag>
+                  ) : statusFailed ? (
+                    <Tag color="warning">{t('pages.settings.swap.componentStatusUnavailable')}</Tag>
+                  ) : dependency.updateAvailable ? (
                     <Tag color="warning">{t('pages.settings.swap.updatesAvailable')}</Tag>
                   ) : dependency.installed ? (
                     <Tag color="success">{t('pages.settings.swap.upToDate')}</Tag>
@@ -1000,6 +1007,9 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                     description={dependency.fallbackReason}
                     style={{ marginBottom: 10 }}
                   />
+                )}
+                {statusFailed && !action.error && (
+                  <Alert type="warning" showIcon title={t('pages.settings.swap.componentStatusUnavailable')} />
                 )}
                 {action.error && (
                   <Alert
@@ -1153,7 +1163,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                     <Typography.Text strong>{dependency.availableVersion || '—'}</Typography.Text>
                   </div>
                 </div>
-                {standalone && !standalone.installed && (
+                {standalone && !standalone.installed && !standalone.statusPending && !standalone.statusFailed && (
                   <Typography.Paragraph type="secondary" className="system-component-description">
                     Отдельное ядро: {standalone.availableVersion || '—'}
                   </Typography.Paragraph>
@@ -1174,7 +1184,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                     <Button
                       size="small"
                       icon={<ReloadOutlined aria-hidden />}
-                      disabled={componentBusy || systemUpdateBusy || olcRTCState.busy}
+                      disabled={componentBusy || olcRTCState.busy}
                       onClick={() => void restartOlcRTC()}
                     >
                       {t(
@@ -1211,6 +1221,8 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                           job?.state === 'running'
                         }
                         disabled={
+                          statusPending ||
+                          statusFailed ||
                           (!action.updateAvailable &&
                             !(isDependencyInstallable(action) && !action.installed)) ||
                           (!action.availableVersion &&
@@ -1221,14 +1233,13 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                               (!action.installed || action.updateAvailable)
                             )) ||
                           componentBusy ||
-                          action.busy === true ||
-                          systemUpdateBusy
+                          action.busy === true
                         }
                         onClick={() => void updateDependency(action)}
                       />
                     </Tooltip>
                   )}
-                  {action.installed && olcRTCState?.managed !== false && (
+                  {action.installed && !statusFailed && !statusPending && olcRTCState?.managed !== false && (
                     <Popconfirm
                       title={`Удалить ${action.label}?`}
                       description={
@@ -1255,7 +1266,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                           aria-label={`Удалить ${action.label}`}
                           icon={<DeleteOutlined />}
                           disabled={
-                            componentBusy || systemUpdateBusy || action.busy === true
+                            componentBusy || action.busy === true
                           }
                         />
                       </Tooltip>

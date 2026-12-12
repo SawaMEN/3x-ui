@@ -2729,6 +2729,8 @@
             "not-installed-or-managed": "Component is not installed or is not managed by the panel"
           }
         },
+        "componentStatusChecking": "Checking status…",
+        "componentStatusUnavailable": "Status unavailable",
         "componentDescriptions": {
           "zapret2": "Anti-DPI for selected outbound routes. Install the official nfqws2 component, then create a virtual Zapret2 outbound and route traffic to it.",
           "naiveproxy": "NaïveProxy HTTPS tunnel. A separate core for compatible inbounds.",
