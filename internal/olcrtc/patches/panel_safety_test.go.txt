@@ -57,6 +57,39 @@ func TestPanelConcurrentConfigTransactions(t *testing.T) {
 		t.Fatalf("lost updates: %s", b)
 	}
 }
+
+func TestPanelRoomConfigStartsPinnedEngine(t *testing.T) {
+	bin := os.Getenv("OLCRTC_SMOKE_ENGINE")
+	if bin == "" {
+		t.Skip("set OLCRTC_SMOKE_ENGINE to the built olcRTC binary")
+	}
+	loc := testLocation("https://127.0.0.1:1/olcrtc-test", "Test")
+	loc.Endpoint.Key = strings.Repeat("a", 64)
+	loc.Carrier = "jitsi"
+	loc.Transport = Transport{Type: "vp8channel"}
+	loc.Data = "data"
+	loc.Options = roomOptions{UDP: true, SessionMinutes: 45}
+	cfg, err := serverConfig(loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Data != "" || cfg.UDP == nil || !cfg.UDP.Enabled || cfg.Lifecycle == nil || cfg.Lifecycle.MaxSessionDuration != "45m" {
+		t.Fatalf("unexpected generated room configuration: %+v", cfg)
+	}
+	path, err := writeTempOlcrtcConfig("olcrtc-smoke", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	output, _ := exec.CommandContext(ctx, bin, path).CombinedOutput()
+	// No network service is needed. The engine has parsed and validated the
+	// generated YAML once it attempts to join the loopback test room.
+	if !strings.Contains(string(output), "Connecting transport=vp8channel provider=jitsi") {
+		t.Fatalf("engine rejected the generated room configuration: %s", output)
+	}
+}
 func TestPanelConfigRollbackAfterReloadFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	_ = os.WriteFile(path, []byte("original"), 0600)

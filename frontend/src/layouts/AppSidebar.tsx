@@ -108,7 +108,7 @@ function AppSidebar() {
   const navigate = useNavigate();
   const { pathname, hash } = useLocation();
   const { allSetting } = useAllSettings();
-  const [olcrtcInstalled, setOlcrtcInstalled] = useState(false);
+  const [olcrtcAvailable, setOlcrtcAvailable] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -116,13 +116,12 @@ function AppSidebar() {
       try {
         const response = (await HttpUtil.get('/panel/api/olcrtc/status', undefined, {
           silent: true,
-        })) as { success?: boolean; obj?: { installed?: boolean } };
+        })) as { success?: boolean; obj?: { installed?: boolean; supported?: boolean } };
         if (active && response.success && response.obj) {
-          setOlcrtcInstalled(response.obj.installed === true);
+          setOlcrtcAvailable(response.obj.installed === true || response.obj.supported === true);
         }
       } catch {
-        // Do not show the menu before a confirmed installation. Preserve the
-        // last successful state if a later request fails temporarily.
+        // Preserve the last successful state if a later request fails temporarily.
       }
     };
     void refreshOlcRTC();
@@ -248,9 +247,7 @@ function AppSidebar() {
       { key: '/', icon: 'dashboard' as IconName, title: t('menu.dashboard') },
       { key: '/inbounds', icon: 'inbound' as IconName, title: t('menu.inbounds') },
       { key: '/clients', icon: 'team' as IconName, title: t('menu.clients') },
-      ...(olcrtcInstalled
-        ? [{ key: '/olcrtc', icon: 'team' as IconName, title: 'OlcRTC — клиенты' }]
-        : []),
+      ...(olcrtcAvailable ? [{ key: '/olcrtc', icon: 'tool' as IconName, title: 'OlcRTC' }] : []),
       { key: '/groups', icon: 'groups' as IconName, title: t('menu.groups') },
       { key: '/nodes', icon: 'cluster' as IconName, title: t('menu.nodes') },
       { key: '/manager', icon: 'tool' as IconName, title: t('menu.manager') },
@@ -277,7 +274,7 @@ function AppSidebar() {
       { key: LOGOUT_KEY, icon: 'logout' as IconName, title: t('logout') },
     ];
     return base;
-  }, [t, singBoxChildren, olcrtcInstalled, allSetting.coreType]);
+  }, [t, singBoxChildren, olcrtcAvailable, allSetting.coreType]);
 
   const navItems = useMemo(() => tabs.filter((tab) => tab.icon !== 'logout'), [tabs]);
   const utilItems = useMemo(() => tabs.filter((tab) => tab.icon === 'logout'), [tabs]);

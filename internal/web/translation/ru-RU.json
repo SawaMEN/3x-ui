@@ -2556,7 +2556,7 @@
           "trusttunnel": "VPN по HTTPS с TCP и UDP. Пользователи — во входящих TrustTunnel.",
           "oxidns": "Собственный DNS-сервер. Создание и настройка — в «sing-box → DNS».",
           "dnstt": "Туннель через DNS. Нужен домен с делегированием DNS; настройка — в «sing-box → DNS».",
-          "olcrtc": "WebRTC-туннель через Jitsi, Телемост или WB Stream. Работает отдельной службой.",
+          "olcrtc": "WebRTC-туннель Ghostlane через Jitsi, Контур.Толк и другие сервисы видеосвязи. Работает отдельной службой.",
           "telemt": "Прокси для Telegram: MTProto и WEB Proxy. Настройка — «Входящие → MTProto»."
         },
         "componentSourceBundled": "Сейчас работает встроенный sing-box.",

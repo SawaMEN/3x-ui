@@ -1,9 +1,7 @@
 package olcrtc
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,76 +13,37 @@ import (
 	"time"
 )
 
-// Run this against the exact downloaded script, including its global variable
-// initializers. Syntax-only tests missed the inetutils hostname -I failure.
-func TestPinnedInstallerInitializersWithoutHostnameI(t *testing.T) {
-	path := os.Getenv("OLCRTC_PINNED_INSTALLER_PATH")
-	t.Setenv("PANEL_CERT_IP", "")
-	t.Setenv("PANEL_PUBLIC_HOST", "")
-	if path == "" {
-		t.Skip("set OLCRTC_PINNED_INSTALLER_PATH")
-	}
-	original, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	script, err := managedInstaller(original, "pacman")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("bash", "-n")
-	cmd.Stdin = bytes.NewReader(script)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("syntax: %v: %s", err, out)
-	}
-	// Drop only the final invocation; all production global initializers run.
-	end := bytes.LastIndex(script, []byte(`main "$@"`))
-	if end < 0 {
-		t.Fatal("main invocation missing")
-	}
-	prefix := "hostname() { return 64; }\nexport -f hostname\n"
-	script = append([]byte(prefix), script[:end]...)
-	script = append(script, []byte("printf 'initializers-ok\\n'\n")...)
-	for _, production := range []bool{false, true} {
-		cmd := exec.Command("bash")
-		cmd.Stdin = bytes.NewReader(script)
-		cmd.Env = append(os.Environ(), "PANEL_PORT=23456", "PANEL_ADMIN_PATH=/admin")
-		if production {
-			cmd.Env = append(cmd.Env, installerEnvironment(filepath.Join(t.TempDir(), "revisions"))...)
-		}
-		out, err := cmd.CombinedOutput()
-		if !production {
-			var exitErr *exec.ExitError
-			if err == nil {
-				t.Fatal("original initializer unexpectedly survived hostname exit 64")
-			}
-			_ = errors.As(err, &exitErr)
-			if exitErr == nil || exitErr.ExitCode() != 64 {
-				t.Fatalf("expected 64, got %v: %s", err, out)
-			}
-		} else if err != nil || !bytes.Contains(out, []byte("initializers-ok")) {
-			t.Fatalf("production initializer: %v: %s", err, out)
-		}
-	}
-}
-
 func TestAdapterBuildFailureDoesNotDeployAndCleansWorkspace(t *testing.T) {
 	root := t.TempDir()
 	// Host commands are replaced with shell functions: this exercises the real
 	// adapter's ordering and EXIT trap without installing anything on the host.
-	script := "set -euo pipefail\n" + strings.TrimSuffix(string(installerAdapter), "main \"$@\"\n") + `
+	script := "set -euo pipefail\n" + string(installerAdapter) + `
 need_root() { :; }
 install_packages() { :; }
 managed_toolchain() { :; }
 git() { :; }
 cp() { :; }
-ensure_build_memory() { :; }
 managed_sources() { mkdir -p "$3/cmd/olcrtc-manager/web/dist"; touch "$3/cmd/olcrtc-manager/web/dist/index.html"; }
 mktemp() { command mktemp -d "$TEST_ROOT/work.XXXXXX"; }
-go() { [ "$1" = mod ] && return 0; case "$PWD" in */panel) return 64;; esac; }
+go() {
+  [ "$1" = mod ] && return 0
+  case "$PWD" in */panel) return 64;; esac
+  build_mock_engine "$@"
+}
+build_mock_engine() {
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "-o" ]; then
+      printf '#!/bin/sh\nprintf "olcrtc %%s\\n" "$OLCRTC_VERSION"\n' > "$2"
+      chmod +x "$2"
+      return
+    fi
+    shift
+  done
+}
 install() { echo unexpected-deployment; return 99; }
 OLCRTC_REPO=server
-OLCRTC_REF=master
+OLCRTC_REF=00189effcb03
+export OLCRTC_VERSION=v0.17.0
 PANEL_REPO=manager
 PANEL_REF=main
 CONFIG_DIR="$TEST_ROOT/config"
@@ -175,7 +134,7 @@ func TestManagedInstallationSmoke(t *testing.T) {
 	if err := install(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !installed() || !validRevisions(readRevisions()) {
+	if !installed() || readRevisions() != supportedRevision() {
 		t.Fatal("installation or built revisions missing")
 	}
 }
@@ -192,7 +151,7 @@ func TestMaintenanceRejectsClientOperations(t *testing.T) {
 }
 
 func TestDeploymentRollbackAndRecovery(t *testing.T) {
-	for _, failure := range []string{"health", "deploy", "crash", "success"} {
+	for _, failure := range []string{"health", "first-install-health", "deploy", "crash", "success"} {
 		t.Run(failure, func(t *testing.T) {
 			root := t.TempDir()
 			config := filepath.Join(root, "config")
@@ -204,30 +163,46 @@ func TestDeploymentRollbackAndRecovery(t *testing.T) {
 				}
 			}
 			files := []string{bin + "/olcrtc", bin + "/olcrtc-manager", config + "/config.json", config + "/panel.env", config + "/.3x-ui-revisions", unit + "/manager.service"}
-			for i, p := range files {
-				if err := os.WriteFile(p, []byte(fmt.Sprintf("old-%d", i)), 0o600); err != nil {
-					t.Fatal(err)
+			if failure != "first-install-health" {
+				for i, p := range files {
+					if err := os.WriteFile(p, []byte(fmt.Sprintf("old-%d", i)), 0o600); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
-			definitions := strings.TrimSuffix(string(installerAdapter), "main \"$@\"\n")
+			definitions := string(installerAdapter)
 			mocks := `
 need_root() { :; }
 install_packages() { :; }
 managed_toolchain() { :; }
-ensure_build_memory() { :; }
 managed_sources() { mkdir -p "$3/cmd/olcrtc-manager/web/dist"; touch "$3/cmd/olcrtc-manager/web/dist/index.html"; }
 git() { :; }
-go() { while [ "$#" -gt 0 ]; do if [ "$1" = '-o' ]; then printf 'new-binary' > "$2"; return; fi; shift; done; }
-systemctl() { printf '%s\n' "$*" >> "$TEST_ROOT/systemctl.log"; }
-detect_manager_features() { :; }
+go() {
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "-o" ]; then
+      printf '#!/bin/sh\nprintf "olcrtc %%s\\n" "$OLCRTC_VERSION"\n' > "$2"
+      chmod +x "$2"
+      return
+    fi
+    shift
+  done
+}
+systemctl() {
+  printf '%s\n' "$*" >> "$TEST_ROOT/systemctl.log"
+  if [ "$FAILURE" = first-install-health ]; then
+    case "$1" in
+      is-active|is-enabled) return 1 ;;
+      disable) test -f "$MANAGED_SERVICE_PATH" || return 1 ;;
+    esac
+  fi
+}
 write_config_if_missing() { printf 'new-config' > "$CONFIG_PATH"; }
-apply_config_port() { :; }
 write_panel_env_if_missing() { printf 'new-env' > "$PANEL_ENV_PATH"; }
 install_service() { printf 'new-unit' > "$MANAGED_SERVICE_PATH"; }
 install() { if [ "$FAILURE" = deploy ] && [ "${@: -1}" = "$MANAGED_BIN_DIR/olcrtc-manager.new" ]; then return 64; fi; command install "$@"; }
-manager_ready() { case "$FAILURE" in health) return 1;; crash) kill -KILL $$;; *) return 0;; esac; }
+manager_ready() { case "$FAILURE" in health|first-install-health) return 1;; crash) kill -KILL $$;; *) return 0;; esac; }
 `
-			env := append(os.Environ(), "TEST_ROOT="+root, "FAILURE="+failure, "CONFIG_DIR="+config, "CONFIG_PATH="+config+"/config.json", "PANEL_ENV_PATH="+config+"/panel.env", "MANAGED_BIN_DIR="+bin, "MANAGED_SERVICE_PATH="+files[5], "BUILT_REVISIONS_PATH="+root+"/built", "MANAGER_PATCH_PATH="+root+"/patch", "MANAGER_SAFETY_PATH="+root+"/safety", "PANEL_REF="+managerRevision, "OLCRTC_REF="+serverRevision, "PANEL_REPO=manager", "OLCRTC_REPO=server", "MANAGER_PATCH_VERSION="+managerPatchVersion)
+			env := append(os.Environ(), "TEST_ROOT="+root, "FAILURE="+failure, "CONFIG_DIR="+config, "CONFIG_PATH="+config+"/config.json", "PANEL_ENV_PATH="+config+"/panel.env", "MANAGED_BIN_DIR="+bin, "MANAGED_SERVICE_PATH="+files[5], "OLCRTC_VERSION="+serverVersion, "MANAGER_PATCH_PATH="+root+"/patch", "MANAGER_SAFETY_PATH="+root+"/safety", "PANEL_REF="+managerRevision, "OLCRTC_REF="+serverRevision, "PANEL_REPO=manager", "OLCRTC_REPO=server", "MANAGER_PATCH_VERSION="+managerPatchVersion)
 			_ = os.WriteFile(root+"/safety", []byte("package main"), 0o600)
 			cmd := exec.Command("bash")
 			cmd.Env = env
@@ -250,7 +225,17 @@ manager_ready() { case "$FAILURE" in health) return 1;; crash) kill -KILL $$;; *
 					t.Fatalf("recovery: %v: %s", err, out)
 				}
 			}
-			if failure != "success" {
+			if failure == "first-install-health" {
+				for _, path := range files {
+					if _, err := os.Stat(path); !os.IsNotExist(err) {
+						t.Fatalf("failed first install left %s: %v", path, err)
+					}
+				}
+				log, err := os.ReadFile(filepath.Join(root, "systemctl.log"))
+				if err != nil || !strings.Contains(string(log), "disable olcrtc-manager") {
+					t.Fatalf("failed first install left the unit enabled: %s (%v)", log, err)
+				}
+			} else if failure != "success" {
 				for i, p := range files {
 					b, err := os.ReadFile(p)
 					if err != nil || string(b) != fmt.Sprintf("old-%d", i) {
@@ -276,7 +261,7 @@ func TestManagedBuildWithoutHomeOrGoCaches(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main() { println(\"home-independent\") }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	definitions := strings.TrimSuffix(string(installerAdapter), "main \"$@\"\n")
+	definitions := string(installerAdapter)
 	script := "set -euo pipefail\n" + definitions + `
 managed_build_environment "$(go env GOHOSTARCH)" "$TEST_ROOT/cache"
 cd "$TEST_ROOT"
@@ -323,7 +308,7 @@ func TestInstallerBuildDiagnosticsDoNotExposeRawOutput(t *testing.T) {
 func TestDependencyDownloadRetriesWithoutRetryingBuild(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		root := t.TempDir()
-		definitions := strings.TrimSuffix(string(installerAdapter), "main \"$@\"\n")
+		definitions := string(installerAdapter)
 		script := "set -euo pipefail\n" + definitions + `
 sleep() { :; }
 go() {
