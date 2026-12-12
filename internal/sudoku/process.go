@@ -14,8 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/SawaMEN/3x-ui/v3/internal/clientlimit"
-
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
 	"github.com/SawaMEN/3x-ui/v3/internal/util/tail"
 )
@@ -65,19 +63,9 @@ func (p *Process) Start(binary string) error {
 	if p.IsRunning() {
 		return errors.New("Sudoku is already running")
 	}
-	if clientlimit.Default.Requires("sudoku:") {
-		if err := clientlimit.CheckBrokerBinary(context.Background(), binary); err != nil {
-			return err
-		}
-	}
-	if err := validateConfig(binary, p.configPath); err != nil {
-		return err
-	}
-
 	cmd := exec.CommandContext(context.Background(), binary, "-c", p.configPath)
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = append(os.Environ(), "SUDOKU_LOG_NO_TIMESTAMP=true")
-	cmd.Env = clientlimit.Default.Environment(cmd.Env)
 	lw := &logWriter{label: p.label}
 	cmd.Stdout = lw
 	cmd.Stderr = lw
@@ -114,7 +102,6 @@ func validateConfig(binary, path string) error {
 
 	cmd := exec.CommandContext(ctx, binary, "-test", "-c", path)
 	cmd.Env = append(os.Environ(), "SUDOKU_LOG_NO_TIMESTAMP=true")
-	cmd.Env = clientlimit.Default.Environment(cmd.Env)
 	cmd.WaitDelay = 2 * time.Second
 	output := tail.NewRecentOutputBuffer(64 << 10)
 	cmd.Stdout, cmd.Stderr = output, output

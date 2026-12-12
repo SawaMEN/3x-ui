@@ -10,10 +10,8 @@ import (
 
 	"github.com/SawaMEN/3x-ui/v3/internal/clientlimit"
 	"github.com/SawaMEN/3x-ui/v3/internal/config"
-	"github.com/SawaMEN/3x-ui/v3/internal/mieru"
 	"github.com/SawaMEN/3x-ui/v3/internal/protocolserver"
 	"github.com/SawaMEN/3x-ui/v3/internal/singbox"
-	"github.com/SawaMEN/3x-ui/v3/internal/sudoku"
 	"github.com/SawaMEN/3x-ui/v3/internal/zapret2"
 )
 
@@ -128,10 +126,6 @@ func (s *SingBoxService) prepareGeneratedConfigCandidate(ctx context.Context, cf
 	for _, route := range cfg.SpeedLimitPlan.Routes {
 		for _, alias := range route.Aliases {
 			switch {
-			case strings.HasPrefix(alias, "mieru:"):
-				binaries[mieru.GetBinaryPath()] = true
-			case strings.HasPrefix(alias, "sudoku:"):
-				binaries[sudoku.GetBinaryPath(config.GetBinFolderPath())] = true
 			case strings.HasPrefix(alias, "masque:"):
 				binaries[singbox.GetBinaryPath()] = true
 			}
