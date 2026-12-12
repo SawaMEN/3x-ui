@@ -21,6 +21,7 @@ type APIController struct {
 	BaseController
 	backgroundOnce        sync.Once
 	backgroundWG          sync.WaitGroup
+	componentUpdates      *componentUpdateManager
 	firewallController    *FirewallController
 	adBlockController     *AdBlockController
 	inboundController     *InboundController
@@ -37,7 +38,7 @@ type APIController struct {
 
 // NewAPIController creates a new APIController instance and initializes its routes.
 func NewAPIController(g *gin.RouterGroup, settingService service.SettingService) *APIController {
-	a := &APIController{settingService: settingService}
+	a := &APIController{settingService: settingService, componentUpdates: newComponentUpdateManager()}
 	a.initRouter(g)
 	return a
 }
@@ -228,6 +229,8 @@ func (a *APIController) initRouter(g *gin.RouterGroup) {
 	api.Use(middleware.ConfigEnvelopeMiddleware())
 	api.Use(middleware.CSRFMiddleware(getRemoteIp))
 	api.Use(firewallAutoSyncMiddleware())
+	api.Use(componentLifecycleMiddleware())
+	a.componentUpdates.register(api.Group("/component-updates"))
 
 	api.GET("/openapi.json", ServeOpenAPISpec)
 	// XDRIVE Yandex Disk wizard; authenticated panel-only, fixed provider URL.
@@ -306,6 +309,9 @@ func (a *APIController) StartBackground(ctx context.Context) {
 			func() { a.adBlockController.runAdBlockScheduler(ctx) },
 			func() { service.RunTelemtConnectionMonitor(ctx) },
 			func() { (&service.ManagerService{}).Run(ctx) },
+		}
+		if a.componentUpdates != nil {
+			workers = append(workers, func() { a.componentUpdates.run(ctx) })
 		}
 		for _, worker := range workers {
 			a.backgroundWG.Add(1)

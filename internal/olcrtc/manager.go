@@ -258,6 +258,12 @@ func GetStatus(ctx context.Context) Status {
 
 // Start launches a single long-running installation operation; the HTTP request
 // returns immediately and the UI polls status. No user-controlled commands.
+func OperationBusy() bool {
+	state.Lock()
+	defer state.Unlock()
+	return state.busy
+}
+
 func Start(operation string) error {
 	if operation != "install" && operation != "update" && operation != "remove" && operation != "restart" {
 		return errors.New("unknown OlcRTC operation")

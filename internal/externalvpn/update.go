@@ -125,6 +125,14 @@ func GetUpdateStatus(ctx context.Context, localOnly ...bool) UpdateStatus {
 	return status
 }
 
+// ComponentUpdateStatus checks one component instead of querying every upstream.
+func ComponentUpdateStatus(ctx context.Context, protocol model.Protocol, localOnly bool) BinaryStatus {
+	if protocol == model.OpenFlux {
+		return OpenFluxBinaryStatus(ctx, localOnly)
+	}
+	return binaryStatus(ctx, protocol, localOnly)
+}
+
 func binaryStatus(ctx context.Context, protocol model.Protocol, localOnly ...bool) BinaryStatus {
 	spec, err := releaseSpecFor(protocol)
 	if err != nil {
