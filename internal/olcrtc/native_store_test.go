@@ -1,0 +1,89 @@
+package olcrtc
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func testNativeRoomDocument(t *testing.T) *roomDocument {
+	t.Helper()
+	raw := `{"version":4,"port":8080,"future":{"keep":true},"clients":[{"client-id":"alice","refresh":"24","quota":{"traffic_gb":4,"used_bytes":123,"expires_at":"2027-01-01"},"extra":"preserve","locations":[{"name":"Main","endpoint":{"room_id":"https://meet.example.org/room","key":"` + strings.Repeat("ab", 32) + `"},"carrier":"jitsi","transport":{"type":"vp8channel"},"dns":"1.1.1.1:53","options":{"udp":true,"sessionMinutes":5}}]}]}`
+	doc, err := parseRoomDocument([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func TestNativeRoomMigrationSnapshotPreservesAllFields(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	path := filepath.Join(t.TempDir(), "migration.json")
+	if err := doc.snapshotTo(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, doc.source) {
+		t.Fatalf("migration snapshot differs: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatal("migration file permissions are not private")
+	}
+	if err := doc.snapshotTo(path); err == nil {
+		t.Fatal("migration overwrote an existing snapshot")
+	}
+}
+
+func TestNativeRoomPlansPreserveRoomOptionsAndQuota(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	plans, err := planNativeRooms(doc, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plans) != 1 || plans[0].clientID != "alice" || plans[0].quota.UsedBytes != 123 || plans[0].quota.TrafficGB != 4 {
+		t.Fatal("native plan lost identity or quota accounting")
+	}
+	var cfg struct {
+		Mode string
+		Room struct{ ID string }
+		Crypto struct{ Key string }
+		UDP struct{ Enabled bool }
+		Lifecycle struct {
+			MaxSessionDuration string `json:"max_session_duration"`
+		}
+	}
+	if err := json.Unmarshal(plans[0].config, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Mode != "srv" || cfg.Room.ID != "https://meet.example.org/room" || cfg.Crypto.Key != strings.Repeat("ab", 32) || !cfg.UDP.Enabled || cfg.Lifecycle.MaxSessionDuration != "5m" {
+		t.Fatal("native plan lost engine configuration")
+	}
+}
+
+func TestNativeRoomPlanningRejectsUnsupportedAndDuplicateClients(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	doc.config.Clients[0].Locations[0].Transport.Payload = map[string]string{"custom": "setting"}
+	if _, err := planNativeRooms(doc, t.TempDir()); err == nil {
+		t.Fatal("advanced room silently accepted")
+	}
+	doc = testNativeRoomDocument(t)
+	doc.config.Clients = append(doc.config.Clients, doc.config.Clients[0])
+	if _, err := planNativeRooms(doc, t.TempDir()); err == nil {
+		t.Fatal("duplicate client silently accepted")
+	}
+}
+
+func TestRoomDocumentRejectsInvalidInput(t *testing.T) {
+	for _, raw := range []string{"null", "[]", "{", strings.Repeat(" ", maxRoomDocumentBytes+1)} {
+		if _, err := parseRoomDocument([]byte(raw)); err == nil {
+			t.Fatal("invalid migration configuration accepted")
+		}
+	}
+}

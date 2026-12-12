@@ -486,22 +486,11 @@ func remove(ctx context.Context) error {
 }
 
 func readConfig() (clientConfig, error) {
-	data, err := os.ReadFile(configPath)
+	doc, err := loadRoomDocument(configPath)
 	if err != nil {
 		return clientConfig{}, err
 	}
-	if len(data) > 2<<20 {
-		return clientConfig{}, errors.New("OlcRTC config is too large")
-	}
-	var cfg clientConfig
-	err = json.Unmarshal(data, &cfg)
-	if err != nil {
-		return cfg, err
-	}
-	if cfg.Clients == nil {
-		cfg.Clients = []Client{}
-	}
-	return cfg, nil
+	return doc.config, nil
 }
 
 func Clients() ([]Client, error) {

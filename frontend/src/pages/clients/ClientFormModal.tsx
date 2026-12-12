@@ -72,8 +72,6 @@ const SPEED_LIMIT_PROTOCOLS = new Set([
   'anytls',
   'snell',
   'shadowtls',
-  'mieru',
-  'sudoku',
   'masque',
   'mtproto',
 ]);

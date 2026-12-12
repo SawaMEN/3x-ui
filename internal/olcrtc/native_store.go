@@ -1,0 +1,92 @@
+package olcrtc
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+)
+
+const maxRoomDocumentBytes = 2 << 20
+
+// roomDocument is owned by the panel. Keep the original JSON fields, including
+// fields the current simple editor does not understand, for a lossless
+// migration from the old Manager. A migration must never drop room keys,
+// quota accounting, advanced locations or unrelated settings.
+type roomDocument struct {
+	config clientConfig
+	fields map[string]json.RawMessage
+	source []byte
+}
+
+func loadRoomDocument(path string) (*roomDocument, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxRoomDocumentBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	return parseRoomDocument(data)
+}
+
+func parseRoomDocument(data []byte) (*roomDocument, error) {
+	if len(data) > maxRoomDocumentBytes {
+		return nil, errors.New("OlcRTC config is too large")
+	}
+	doc := &roomDocument{source: bytes.Clone(data)}
+	if err := json.Unmarshal(data, &doc.fields); err != nil {
+		return nil, err
+	}
+	if doc.fields == nil {
+		return nil, errors.New("OlcRTC config must be an object")
+	}
+	if err := json.Unmarshal(data, &doc.config); err != nil {
+		return nil, err
+	}
+	if doc.config.Clients == nil {
+		doc.config.Clients = []Client{}
+	}
+	return doc, nil
+}
+
+// snapshotTo prepares a separate migration copy. It never writes to the
+// live legacy Manager configuration, nor stops or starts its service.
+// Only the future native lifecycle transaction may activate the copy.
+func (d *roomDocument) snapshotTo(path string) error {
+	if d == nil || len(d.source) == 0 {
+		return errors.New("missing OlcRTC migration source")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".olcrtc-migration-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if err := f.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := f.Write(d.source); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	// A hard link publishes a fully written file without replacing an
+	// earlier snapshot or an existing configuration.
+	if err := os.Link(f.Name(), path); err != nil {
+		return fmt.Errorf("publish OlcRTC migration snapshot: %w", err)
+	}
+	return nil
+}
