@@ -248,7 +248,7 @@ func (s TelemtService) enableWebProxyLocked(ctx context.Context, domain, cert, k
 	}
 	result, err := enableTelemtWebProxy(ctx, domain, cert, key, o)
 	if err == nil {
-		err = s.EnsureWebProxyBackend()
+		err = s.ensureWebProxyBackend(ctx)
 		if err == nil {
 			current, readErr := readTelemtWebState()
 			if readErr != nil {

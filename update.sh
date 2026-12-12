@@ -1616,6 +1616,10 @@ update_x-ui() {
         systemctl enable --now hiddify-core-update.timer 2>/dev/null ||             echo "Warning: Hiddify auto-update timer was not enabled" >&2
     fi
     if [[ -z "${cm_backup:-}" ]]; then config_after_update || _fail "Database migration failed; update did not complete"; fi
+    if [[ $release != alpine && "${telemt_was_installed}" == 1 &&
+          -f "${xui_service}/telemt-update.service" && -f "${xui_service}/telemt-update.timer" ]]; then
+        systemctl enable --now telemt-update.timer 2>/dev/null || echo "Warning: Telemt auto-update timer was not enabled" >&2
+    fi
 
     # Stale partial downloads / migration helpers can survive a hard reboot.
     # Only remove our own *files* older than 48 hours after a verified update.

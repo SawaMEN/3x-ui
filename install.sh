@@ -2098,12 +2098,6 @@ install_x-ui() {
             chmod 0755 "${xui_folder}/telemt-update.sh"
             install -m 0644 -o root -g root telemt-update.service "${xui_service}/telemt-update.service"
             install -m 0644 -o root -g root telemt-update.timer "${xui_service}/telemt-update.timer"
-            systemctl daemon-reload 2> /dev/null || true
-            if [[ -x "bin/telemt" ]]; then
-                systemctl enable --now telemt-update.timer 2> /dev/null || true
-            else
-                systemctl disable --now telemt-update.timer 2> /dev/null || true
-            fi
         fi
 
         # Latest compatible Hiddify core is updated separately from the panel.
@@ -2357,6 +2351,13 @@ install_x-ui() {
     fi
     if [[ "$release" != alpine && -f "${XUI_BIN_FOLDER:-$xui_folder/bin}/owner-core" ]]; then
         systemctl disable --now hiddify-core-update.timer 2>/dev/null || true
+    fi
+    if [[ "$release" != alpine && -f "${xui_service}/telemt-update.service" && -f "${xui_service}/telemt-update.timer" ]]; then
+        if [[ "$telemt_was_installed" == 1 ]]; then
+            systemctl enable --now telemt-update.timer 2>/dev/null || echo "Warning: Telemt auto-update timer was not enabled" >&2
+        else
+            systemctl disable --now telemt-update.timer 2>/dev/null || true
+        fi
     fi
 
     # IP Limit relies on fail2ban; install + configure it now so the feature

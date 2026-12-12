@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -118,6 +119,53 @@ func TestTelemtWebBackendProbeChecksEveryHost(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "alias.example.com") ||
 		strings.Join(hosts, ",") != "example.com,alias.example.com" {
 		t.Fatalf("backend alias failure was missed: %v (%v)", err, hosts)
+	}
+}
+
+func TestTelemtWebRuntimeReadiness(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      int
+		body        string
+		wantError   string
+		unsupported bool
+	}{
+		{name: "ready", status: 200, body: `{"ok":true,"data":{"available":true,"lifecycle":"running","listeners":["127.0.0.1:15080"],"ingress":{"accepting_connections":true},"operator_lifecycle":{"effective_new_work_admission":true},"runtime":{"manager":{"sessions":2,"issuance_enabled":true}}}}`},
+		{name: "wrong port", status: 200, body: `{"ok":true,"data":{"available":true,"lifecycle":"running","listeners":["127.0.0.1:15081"]}}`, wantError: "no listener"},
+		{name: "starting", status: 200, body: `{"ok":true,"data":{"available":false,"lifecycle":"starting"}}`, wantError: "starting"},
+		{name: "paused", status: 200, body: `{"ok":true,"data":{"available":true,"lifecycle":"running","listeners":["127.0.0.1:15080"],"operator_lifecycle":{"effective_new_work_admission":false,"state":"paused"}}}`, wantError: "paused"},
+		{name: "disabled", status: 200, body: `{"ok":true,"data":{"available":true,"lifecycle":"running","listeners":["127.0.0.1:15080"],"effective_config_enabled":false}}`, wantError: "web_disabled"},
+		{name: "unauthorized", status: 401, wantError: "401"},
+		{name: "unsupported", status: 404, unsupported: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: telemtWebTestTransport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
+			})}
+			request, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:9091/v1/runtime/web/status", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, err := readTelemtWebRuntimeDiagnostics(client, request)
+			if tc.unsupported {
+				if !errors.Is(err, errTelemtWebRuntimeUnsupported) {
+					t.Fatalf("missing API must permit the legacy HTTP probe, got %v", err)
+				}
+				return
+			}
+			if err == nil {
+				err = verifyTelemtWebRuntime(status, "127.0.0.1:15080")
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("expected %q, got %v", tc.wantError, err)
+				}
+				return
+			}
+			if err != nil || status.ActiveSessions == nil || *status.ActiveSessions != 2 {
+				t.Fatalf("unexpected runtime status: %+v, %v", status, err)
+			}
+		})
 	}
 }
 

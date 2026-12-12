@@ -115,8 +115,24 @@ fi
 
 
 class TelemtUpdaterTests(unittest.TestCase):
+    def test_scheduled_update_cannot_reinstall_removed_telemt(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            source = (ROOT / "internal/Telemt/telemt-update.sh").read_text().rsplit('main "$@"', 1)[0]
+            for key, value in (("BIN", root / "telemt"), ("VERSION_FILE", root / "version")):
+                source = re.sub("^" + key + "=.*$", key + "=" + shlex.quote(str(value)), source, flags=re.M)
+            source = unprivileged_updater(source)
+            source += '\nget_latest_tag() { return 1; }\nmain --update-only\n'
+            script = root / "update.sh"
+            script.write_text(source)
+            result = subprocess.run(["bash", str(script)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("skipping automatic update", result.stdout)
+            self.assertTrue((root / "telemt-update.lock").exists())
+            self.assertFalse((root / "telemt").exists())
+
     def test_bad_checksum_or_binary_version_preserves_running_proxy(self):
-        for failure in ("checksum", "version", "checksum_other_file"):
+        for failure in ("checksum", "version", "checksum_other_file", "symlink"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as path:
                 root = Path(path)
                 served = root / "served"
@@ -125,8 +141,13 @@ class TelemtUpdaterTests(unittest.TestCase):
                 with tarfile.open(asset, "w:gz") as tar:
                     payload = b"#!/bin/sh\necho telemt 3.5.14\n" if failure == "checksum_other_file" else b"#!/bin/sh\necho telemt 3.5.13\n"
                     info = tarfile.TarInfo("telemt")
-                    info.size = len(payload)
-                    tar.addfile(info, io.BytesIO(payload))
+                    if failure == "symlink":
+                        info.type = tarfile.SYMTYPE
+                        info.linkname = str(root / "telemt")
+                        tar.addfile(info)
+                    else:
+                        info.size = len(payload)
+                        tar.addfile(info, io.BytesIO(payload))
                 digest = hashlib.sha256(asset.read_bytes()).hexdigest()
                 checksum_name = asset.name
                 if failure == "checksum_other_file":
@@ -149,7 +170,6 @@ class TelemtUpdaterTests(unittest.TestCase):
                 for key, value in (("BIN", old_binary), ("VERSION_FILE", version), ("TMP_DIR", root / "download")):
                     source = re.sub("^" + key + "=.*$", key + "=" + shlex.quote(str(value)), source, flags=re.M)
                 source = unprivileged_updater(source)
-                source = source.replace("/run/lock/x-ui-telemt-update.lock", str(root / "lock"))
                 script = root / "update.sh"
                 script.write_text(source)
                 bin = root / "stubs"
@@ -164,10 +184,13 @@ class TelemtUpdaterTests(unittest.TestCase):
                     env=dict(os.environ, PATH=str(bin) + ":" + os.environ["PATH"],
                              SERVED=str(served), SERVICE_LOG=str(root / "service-log")))
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                if failure.startswith("checksum"):
-                    self.assertIn("FAILED", result.stdout + result.stderr)
-                else:
-                    self.assertIn("binary version mismatch", result.stderr)
+                expected_error = {
+                    "checksum": "FAILED",
+                    "version": "binary version mismatch",
+                    "checksum_other_file": "Invalid Telemt SHA256 sidecar",
+                    "symlink": "Telemt archive entry must be a regular file",
+                }
+                self.assertIn(expected_error[failure], result.stdout + result.stderr)
                 self.assertEqual(old_binary.read_text(), old)
                 self.assertFalse((root / "service-log").exists(), result.stdout + result.stderr)
 
@@ -209,7 +232,6 @@ class TelemtUpdaterTests(unittest.TestCase):
                 ):
                     script = re.sub("^" + key + "=.*$", key + "=" + shlex.quote(str(value)), script, flags=re.M)
                 script = unprivileged_updater(script)
-                script = script.replace("/run/lock/x-ui-telemt-update.lock", str(root / "lock"))
                 path_script = root / "update.sh"
                 path_script.write_text(script)
                 stubs = root / "stubs"
@@ -252,7 +274,6 @@ class ManagedTelemtUpdateTests(unittest.TestCase):
                 for key, value in (("BIN", binary), ("VERSION_FILE", version)):
                     source = re.sub("^" + key + "=.*$", key + "=" + shlex.quote(str(value)), source, flags=re.M)
                 source = unprivileged_updater(source)
-                source = source.replace("/run/lock/x-ui-telemt-update.lock", str(root / "lock"))
                 # Replace external downloads and process control, retaining the
                 # actual install, transaction, persistent backup and rollback.
                 source += r'''
@@ -303,7 +324,6 @@ main
                 for key, value in (("BIN", binary), ("VERSION_FILE", version)):
                     source = re.sub("^" + key + "=.*$", key + "=" + shlex.quote(str(value)), source, flags=re.M)
                 source = unprivileged_updater(source)
-                source = source.replace("/run/lock/x-ui-telemt-update.lock", str(root / "lock"))
                 source += r'''
 get_latest_tag() { echo 3.5.14; }
 arch_name() { echo x86_64; }
@@ -357,11 +377,10 @@ main
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = root / "telemt.toml"
-            config.write_text('[server.api]\nlisten = "127.0.0.1:9091"\nauth_header = "Bearer abc123"\n')
             source = (ROOT / "internal/Telemt/telemt-update.sh").read_text().rsplit('main "$@"', 1)[0]
             source += r'''
 curl() {
-  [[ "$*" == *'http://127.0.0.1:9091/v1/system/info'* ]] || return 1
+  [[ "$*" == *"http://$TEST_LISTEN/v1/system/info"* ]] || return 1
   [[ "$*" != *abc123* ]] || return 1
   input="$(cat)"
   [[ "$input" == 'header = "Authorization: Bearer abc123"' ]] || return 1
@@ -371,9 +390,15 @@ inbound_has_version "$TEST_CONFIG" "$TEST_VERSION"
 '''
             script = root / "probe.sh"
             script.write_text(source)
-            for expected, success in (("3.5.14", True), ("3.5.13", False)):
+            for listen, expected, success in (
+                ("127.0.0.1:9091", "3.5.14", True),
+                ("[::1]:9091", "3.5.14", True),
+                ("127.0.0.1:9091", "3.5.13", False),
+                ("192.0.2.1:9091", "3.5.14", False),
+            ):
+                config.write_text(f'[server.api]\nlisten = "{listen}"\nauth_header = "Bearer abc123"\n')
                 result = subprocess.run(["bash", str(script)], text=True, capture_output=True,
-                                        env=dict(os.environ, TEST_CONFIG=str(config), TEST_VERSION=expected))
+                                        env=dict(os.environ, TEST_CONFIG=str(config), TEST_VERSION=expected, TEST_LISTEN=listen))
                 self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
 
 if __name__ == "__main__":

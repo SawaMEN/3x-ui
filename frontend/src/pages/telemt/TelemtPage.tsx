@@ -86,6 +86,8 @@ type WebProxyStatus = {
 type WebDiagnostics = {
   available: boolean;
   lifecycle: string;
+  reason?: string;
+  acceptingSessions?: boolean;
   activeSessions?: number;
   listeners: string[];
   capacity?: Record<string, unknown>;
@@ -1323,6 +1325,14 @@ export default function TelemtPage() {
                 {webDiagnostics.available ? 'доступен' : 'недоступен'}
               </Descriptions.Item>
               <Descriptions.Item label="Состояние">{webDiagnostics.lifecycle}</Descriptions.Item>
+              <Descriptions.Item label="Приём новых WEB-сессий">
+                {webDiagnostics.acceptingSessions === undefined
+                  ? 'нет данных'
+                  : webDiagnostics.acceptingSessions
+                    ? 'открыт'
+                    : 'закрыт'}
+                {webDiagnostics.reason && ` (${webDiagnostics.reason})`}
+              </Descriptions.Item>
               <Descriptions.Item label="Активные WEB-сессии">
                 {webDiagnostics.activeSessions ?? 'нет данных'}
               </Descriptions.Item>

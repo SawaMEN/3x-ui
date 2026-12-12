@@ -4,12 +4,37 @@ import (
 	"bufio"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestTelemtRemovalUsesUpdaterFileLock(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Telemt updater runs on Linux")
+	}
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("flock is required by the Telemt updater")
+	}
+	path := filepath.Join(t.TempDir(), "telemt-update.lock")
+	lock, err := lockTelemtUpdate(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := exec.Command("flock", "-n", path, "true").Run(); err == nil {
+		t.Fatal("updater acquired the lock during removal")
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("flock", "-n", path, "true").Run(); err != nil {
+		t.Fatalf("updater could not take the released lock: %v", err)
+	}
+}
 
 func TestTelemtUpdaterRepairsNonExecutableInstallation(t *testing.T) {
 	if runtime.GOOS == "windows" {

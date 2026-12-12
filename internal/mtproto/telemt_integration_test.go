@@ -2,9 +2,11 @@ package mtproto
 
 import (
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -76,4 +78,9 @@ func TestOfficialTelemtConfigAndReload(t *testing.T) {
 	if _, ok := users[nativeUsername("bob@example.com")]; !ok {
 		t.Fatalf("new user missing after native reload: %+v", users)
 	}
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(inst.Listen, strconv.Itoa(port)), time.Second)
+	if err != nil {
+		t.Fatalf("native MTProto listener unavailable after reload: %v", err)
+	}
+	_ = conn.Close()
 }
