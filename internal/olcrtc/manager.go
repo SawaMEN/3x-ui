@@ -44,21 +44,22 @@ const (
 )
 
 type Status struct {
-	Installed         bool   `json:"installed"`
-	Managed           bool   `json:"managed"`
-	Running           bool   `json:"running"`
-	InstalledVersion  string `json:"installedVersion"`
-	AvailableVersion  string `json:"availableVersion"`
-	UpdateAvailable   bool   `json:"updateAvailable"`
-	Supported         bool   `json:"supported"`
-	UnsupportedReason string `json:"unsupportedReason,omitempty"`
-	Busy              bool   `json:"busy"`
-	Operation         string `json:"operation,omitempty"`
-	Stage             string `json:"stage,omitempty"`
-	Error             string `json:"error,omitempty"`
-	EngineVersion     string `json:"engineVersion"`
-	ClientVersion     string `json:"clientVersion"`
-	NeedsMigration    bool   `json:"needsMigration"`
+	Installed         bool            `json:"installed"`
+	Managed           bool            `json:"managed"`
+	Running           bool            `json:"running"`
+	InstalledVersion  string          `json:"installedVersion"`
+	AvailableVersion  string          `json:"availableVersion"`
+	UpdateAvailable   bool            `json:"updateAvailable"`
+	Supported         bool            `json:"supported"`
+	UnsupportedReason string          `json:"unsupportedReason,omitempty"`
+	Busy              bool            `json:"busy"`
+	Operation         string          `json:"operation,omitempty"`
+	Stage             string          `json:"stage,omitempty"`
+	Error             string          `json:"error,omitempty"`
+	EngineVersion     string          `json:"engineVersion"`
+	ClientVersion     string          `json:"clientVersion"`
+	NeedsMigration    bool            `json:"needsMigration"`
+	MigrationCheck    *MigrationCheck `json:"migrationCheck,omitempty"`
 }
 type SocksProxy struct {
 	Addr string `json:"addr,omitempty"`
@@ -252,6 +253,9 @@ func GetStatus(ctx context.Context) Status {
 				result.Stage = match[1]
 			}
 		}
+	}
+	if result.Installed && result.Managed && !result.Busy {
+		result.MigrationCheck = readMigrationCheck()
 	}
 	return result
 }
@@ -681,6 +685,7 @@ type LiveClient struct {
 	PeerCount     int    `json:"peerCount"`
 	LocationCount int    `json:"locationCount"`
 	FailedCount   int    `json:"failedCount"`
+	Quota         *Quota `json:"quota,omitempty"`
 }
 
 func Live(ctx context.Context) (LiveStatus, error) {
@@ -700,6 +705,7 @@ func decodeLive(body []byte) (LiveStatus, error) {
 	var upstream struct {
 		Clients []struct {
 			ClientID  string `json:"client_id"`
+			Quota     *Quota `json:"quota"`
 			Locations []struct {
 				Running bool `json:"running"`
 				Runtime struct {
@@ -714,6 +720,11 @@ func decodeLive(body []byte) (LiveStatus, error) {
 	result.Clients = make([]LiveClient, 0, len(upstream.Clients))
 	for _, client := range upstream.Clients {
 		row := LiveClient{ID: client.ClientID, LocationCount: len(client.Locations)}
+		if client.Quota != nil {
+			if _, err := evaluateNativeQuota(*client.Quota, time.Now()); err == nil {
+				row.Quota = client.Quota
+			}
+		}
 		for _, location := range client.Locations {
 			if !location.Running {
 				row.FailedCount++

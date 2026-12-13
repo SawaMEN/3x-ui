@@ -54,7 +54,13 @@ type Client = {
 type LiveSummary = {
   runningCount: number;
   peerCount: number;
-  clients: { id: string; running: boolean; peerCount: number; failedCount: number }[];
+  clients: {
+    id: string;
+    running: boolean;
+    peerCount: number;
+    failedCount: number;
+    quota?: Quota;
+  }[];
 };
 type Editor = { id: string; values: ClientInput };
 const bytesPerGB = 1024 ** 3;
@@ -197,10 +203,9 @@ export default function OlcRTCClients({
         <Empty description={filter ? 'Подключения не найдены' : 'Подключений пока нет'} />
       )}
       {shown.map((client) => {
-        const usage = client.quota?.used_bytes
-          ? client.quota.used_bytes / bytesPerGB
-          : client.quota?.used_gb;
         const state = live?.clients.find((item) => item.id === client.id);
+        const quota = state?.quota ?? client.quota;
+        const usage = quota?.used_bytes ? quota.used_bytes / bytesPerGB : quota?.used_gb;
         const rooms = client.locations;
         return (
           <Card key={client.id} size="small">
@@ -264,16 +269,16 @@ export default function OlcRTCClients({
                   </Popconfirm>
                 </Space>
               </Flex>
-              {(client.quota || usage) && (
+              {(quota || usage) && (
                 <Space wrap>
-                  {!!client.quota?.speed_mbps && <Tag>До {client.quota.speed_mbps} Мбит/с</Tag>}
-                  {(usage !== undefined || !!client.quota?.traffic_gb) && (
+                  {!!quota?.speed_mbps && <Tag>До {quota.speed_mbps} Мбит/с</Tag>}
+                  {(usage !== undefined || !!quota?.traffic_gb) && (
                     <Tag>
                       Трафик {(usage ?? 0).toFixed(2)}
-                      {client.quota?.traffic_gb ? ` / ${client.quota.traffic_gb}` : ''} ГБ
+                      {quota?.traffic_gb ? ` / ${quota.traffic_gb}` : ''} ГБ
                     </Tag>
                   )}
-                  {client.quota?.expires_at && <Tag>До {client.quota.expires_at}</Tag>}
+                  {quota?.expires_at && <Tag>До {quota.expires_at}</Tag>}
                 </Space>
               )}
               {rooms.map((room, index) => {

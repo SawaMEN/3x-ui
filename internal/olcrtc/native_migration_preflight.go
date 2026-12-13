@@ -57,3 +57,37 @@ func inspectNativeMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 	}
 	return report, nil
 }
+
+// MigrationCheck is a sanitized configuration-only assessment. It never
+// reports that an automatic cutover is available.
+type MigrationCheck struct {
+	Available        bool `json:"available"`
+	ConfigCompatible bool `json:"configCompatible"`
+	Clients          int  `json:"clients"`
+	Locations        int  `json:"locations"`
+	Advanced         int  `json:"advanced"`
+	Limited          int  `json:"limited"`
+	Inactive         int  `json:"inactive"`
+	Invalid          int  `json:"invalid"`
+}
+
+func readMigrationCheck() *MigrationCheck {
+	if err := beginClientOperation(); err != nil {
+		return nil
+	}
+	defer operationMu.RUnlock()
+	doc, err := loadRoomDocument(configPath)
+	if err != nil {
+		return &MigrationCheck{}
+	}
+	report, err := inspectNativeMigration(doc, time.Now())
+	if err != nil {
+		return &MigrationCheck{}
+	}
+	return &MigrationCheck{
+		Available: true, ConfigCompatible: report.ready(),
+		Clients: report.clients, Locations: report.locations,
+		Advanced: report.advanced, Limited: report.limited,
+		Inactive: report.inactive, Invalid: report.invalid,
+	}
+}

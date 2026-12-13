@@ -19,6 +19,16 @@ export type OlcRTCStatus = {
   engineVersion: string;
   clientVersion: string;
   needsMigration: boolean;
+  migrationCheck?: {
+    available: boolean;
+    configCompatible: boolean;
+    clients: number;
+    locations: number;
+    advanced: number;
+    limited: number;
+    inactive: number;
+    invalid: number;
+  };
 };
 
 export function useOlcRTCStatus(enabled: boolean) {

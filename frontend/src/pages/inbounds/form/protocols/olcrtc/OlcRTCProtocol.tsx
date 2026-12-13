@@ -99,6 +99,24 @@ export default function OlcRTCProtocol({
           action={<Button onClick={refreshStatus}>{t('refresh')}</Button>}
         />
       )}
+      {status.migrationCheck && (
+        <Alert
+          type={status.migrationCheck.configCompatible ? 'info' : 'warning'}
+          showIcon
+          title={t('pages.inbounds.olcrtc.migrationCheck')}
+          description={
+            status.migrationCheck.available
+              ? t('pages.inbounds.olcrtc.migrationSummary', {
+                  clients: status.migrationCheck.clients,
+                  rooms: status.migrationCheck.locations,
+                  advanced: status.migrationCheck.advanced,
+                  limited: status.migrationCheck.limited,
+                  invalid: status.migrationCheck.invalid,
+                })
+              : t('pages.inbounds.olcrtc.migrationUnavailable')
+          }
+        />
+      )}
       {status.clientVersion && (
         <Typography.Link
           href={`https://github.com/ghostlane-project/ghostlane/releases/tag/${status.clientVersion}`}

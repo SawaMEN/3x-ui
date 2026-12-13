@@ -209,3 +209,30 @@ test('keeps OlcRTC side effects out of the inbound template editor', () => {
     expect.anything(),
   );
 });
+
+test('shows live traffic usage instead of the initial client snapshot', async () => {
+  const original = vi.mocked(HttpUtil.get).getMockImplementation()!;
+  vi.mocked(HttpUtil.get).mockImplementation(async (url, ...args) => {
+    if (String(url) === '/panel/api/olcrtc/live') {
+      return {
+        success: true,
+        obj: {
+          runningCount: 1,
+          peerCount: 0,
+          clients: [
+            {
+              id: 'alice',
+              running: true,
+              peerCount: 0,
+              failedCount: 0,
+              quota: { used_bytes: 2 * 1024 ** 3, traffic_gb: 10 },
+            },
+          ],
+        },
+      } as never;
+    }
+    return original(url, ...args);
+  });
+  renderWithProviders(<OlcRTCClients settings={settings} />);
+  expect(await screen.findByText('Трафик 2.00 / 10 ГБ')).toBeTruthy();
+});

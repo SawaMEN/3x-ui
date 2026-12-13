@@ -132,6 +132,7 @@ func TestDecodeLiveRedactsSecrets(t *testing.T) {
 		"peer_count": 2,
 		"clients": [{
 			"client_id": "alice",
+			"quota": {"traffic_gb": 10, "used_bytes": 12345, "private": "quota-secret"},
 			"locations": [{
 				"name": "Main",
 				"key": "highly-sensitive-secret",
@@ -157,11 +158,14 @@ func TestDecodeLiveRedactsSecrets(t *testing.T) {
 	if !c.Running || c.FailedCount != 1 || c.LocationCount != 2 || c.PeerCount != 2 {
 		t.Fatalf("unexpected client summary: %+v", c)
 	}
+	if c.Quota == nil || c.Quota.UsedBytes != 12345 || c.Quota.TrafficGB != 10 {
+		t.Fatal("live quota was not retained")
+	}
 	response, err := json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"highly-sensitive-secret", "private-room", "private-password", "private-connection"} {
+	for _, secret := range []string{"highly-sensitive-secret", "private-room", "private-password", "private-connection", "quota-secret"} {
 		if strings.Contains(string(response), secret) {
 			t.Fatalf("sensitive data leaked in live status: %s", secret)
 		}

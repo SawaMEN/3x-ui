@@ -619,7 +619,10 @@
         "notInstalled": "OlcRTC не установлен",
         "serviceStopped": "Служба OlcRTC остановлена",
         "serviceBusy": "Выполняется операция со службой OlcRTC",
-        "settingsUnavailable": "Не удалось загрузить настройки OlcRTC."
+        "settingsUnavailable": "Не удалось загрузить настройки OlcRTC.",
+        "migrationCheck": "Предварительная проверка переноса Manager (только чтение)",
+        "migrationSummary": "Клиентов: {clients}; комнат: {rooms}; расширенных комнат: {advanced}; клиентов с квотами: {limited}; некорректных записей: {invalid}. Manager остаётся активным.",
+        "migrationUnavailable": "Не удалось проверить конфигурацию. Manager остаётся активным."
       },
       "form": {
         "autoFill": "Автозаполнение",
