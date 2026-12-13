@@ -133,10 +133,7 @@ func TestNativeExecDriverLocalLifecycle(t *testing.T) {
 		t.Skip("Linux process lifecycle")
 	}
 	root := t.TempDir()
-	engine := filepath.Join(root, "fixture")
-	if err := os.WriteFile(engine, []byte("#!/bin/sh\ntest -r \"$1\" || exit 1\nexec sleep 60\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	engine := nativeStatsHelperScript(t)
 	d := nativeExecDriver{engine: engine, root: filepath.Join(root, "runtime")}
 	process, err := d.Start(context.Background(), nativeTestPlan("alice", `{"crypto":{"key":"`+strings.Repeat("ab", 32)+`"}}`))
 	if err != nil {
