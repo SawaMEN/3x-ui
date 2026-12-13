@@ -31,7 +31,7 @@ func TestNativeExecStatsFixtureStarts(t *testing.T) {
 	script := nativeStatsHelperScript(t)
 	config := filepath.Join(t.TempDir(), "room.json")
 	key := strings.Repeat("ab", 32)
-	port, err := allocateNativeStatsPort()
+	port, err := allocateNativeStatsPort(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

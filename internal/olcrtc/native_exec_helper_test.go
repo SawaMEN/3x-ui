@@ -37,7 +37,7 @@ func init() {
 	if err != nil {
 		os.Exit(5)
 	}
-	listener, err := net.Listen("tcp4", config.Stats.Listen)
+	listener, err := (net.ListenConfig{}).Listen(context.Background(), "tcp4", config.Stats.Listen)
 	if err != nil {
 		os.Exit(6)
 	}

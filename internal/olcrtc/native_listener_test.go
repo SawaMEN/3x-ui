@@ -2,6 +2,7 @@ package olcrtc
 
 import (
 	"encoding/json"
+	"context"
 	"net"
 	"os"
 	"strconv"
@@ -40,7 +41,7 @@ func TestNativeStatsListenerConfigIsLoopbackOnly(t *testing.T) {
 }
 
 func TestNativeProcessOwnsLoopbackListener(t *testing.T) {
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := (net.ListenConfig{}).Listen(context.Background(), "tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
