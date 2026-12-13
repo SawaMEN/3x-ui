@@ -78,6 +78,21 @@ func withNativeStatsListen(config []byte, port int) ([]byte, error) {
 	return updated, nil
 }
 
+func nativeRoomKeyFromConfig(config []byte) (string, error) {
+	var room struct {
+		Crypto struct {
+			Key string `json:"key"`
+		} `json:"crypto"`
+	}
+	if err := json.Unmarshal(config, &room); err != nil {
+		return "", errors.New("invalid native OlcRTC room configuration")
+	}
+	if _, err := nativeStatsKeyID(room.Crypto.Key); err != nil {
+		return "", errors.New("native OlcRTC room configuration has no valid statistics key")
+	}
+	return room.Crypto.Key, nil
+}
+
 func (d nativeExecDriver) Start(ctx context.Context, plan nativeRoomPlan) (nativeRoomProcess, error) {
 	if runtime.GOOS != "linux" || !filepath.IsAbs(d.engine) || !filepath.IsAbs(d.root) {
 		return nil, errors.New("native OlcRTC driver requires Linux and absolute paths")
@@ -91,6 +106,10 @@ func (d nativeExecDriver) Start(ctx context.Context, plan nativeRoomPlan) (nativ
 	info, err := os.Lstat(d.root)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return nil, errors.New("native OlcRTC runtime directory must be private")
+	}
+	roomKey, err := nativeRoomKeyFromConfig(plan.config)
+	if err != nil {
+		return nil, err
 	}
 	port, err := allocateNativeStatsPort()
 	if err != nil {
@@ -130,15 +149,37 @@ func (d nativeExecDriver) Start(ctx context.Context, plan nativeRoomPlan) (nativ
 		_ = os.RemoveAll(dir)
 		close(process.done)
 	}()
-	timer := time.NewTimer(250 * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case <-process.done:
-		return nil, errors.New("native OlcRTC process exited during startup")
-	case <-ctx.Done():
-		return process, ctx.Err()
-	case <-timer.C:
-		return process, nil
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if !process.Running() {
+			return nil, errors.New("native OlcRTC process exited during startup")
+		}
+		if process.ownsStatsListener() {
+			probeCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+			_, probeErr := pollNativeEngineStats(probeCtx, port, roomKey)
+			cancel()
+			if probeErr == nil {
+				return process, nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return process, ctx.Err()
+		case <-process.done:
+			return nil, errors.New("native OlcRTC process exited during startup")
+		case <-deadline.C:
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+			stopErr := process.Stop(stopCtx)
+			cancel()
+			if stopErr != nil {
+				return process, errors.New("native OlcRTC statistics listener did not become ready; process cleanup is pending")
+			}
+			return nil, errors.New("native OlcRTC statistics listener did not become ready")
+		case <-ticker.C:
+		}
 	}
 }
 

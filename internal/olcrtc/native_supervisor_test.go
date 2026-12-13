@@ -138,7 +138,7 @@ func TestNativeExecDriverLocalLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := nativeExecDriver{engine: engine, root: filepath.Join(root, "runtime")}
-	process, err := d.Start(context.Background(), nativeTestPlan("alice", "{}"))
+	process, err := d.Start(context.Background(), nativeTestPlan("alice", `{"crypto":{"key":"`+strings.Repeat("ab", 32)+`"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestNativeExecDriverRejectsEarlyExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := nativeExecDriver{engine: engine, root: filepath.Join(root, "runtime")}
-	if process, err := d.Start(context.Background(), nativeTestPlan("alice", "{}")); err == nil || process != nil {
+	if process, err := d.Start(context.Background(), nativeTestPlan("alice", `{"crypto":{"key":"`+strings.Repeat("ab", 32)+`"}}`)); err == nil || process != nil {
 		t.Fatal("early exit was treated as successful startup")
 	}
 }
