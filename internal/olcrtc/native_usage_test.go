@@ -1,0 +1,83 @@
+package olcrtc
+
+import (
+	"bytes"
+	"testing"
+	"time"
+)
+
+func TestNativeUsageCheckpointReplayAndRestart(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	sample := nativeUsageSample{ClientID: "alice", Location: 0, Generation: "run-1", Bytes: 100}
+	updated, err := doc.accountNativeUsage([]nativeUsageSample{sample})
+	if err != nil || updated.config.Clients[0].Quota.UsedBytes != 223 {
+		t.Fatalf("first sample not counted: %v", err)
+	}
+	// Simulate restoring the document after a restart.
+	reloaded, err := parseRoomDocument(updated.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := reloaded.accountNativeUsage([]nativeUsageSample{sample})
+	if err != nil || replayed.config.Clients[0].Quota.UsedBytes != 223 {
+		t.Fatalf("replayed sample changed usage: %v", err)
+	}
+	sample.Bytes = 150
+	next, err := replayed.accountNativeUsage([]nativeUsageSample{sample})
+	if err != nil || next.config.Clients[0].Quota.UsedBytes != 273 {
+		t.Fatalf("counter delta lost: %v", err)
+	}
+	sample.Generation = "run-2"
+	sample.Bytes = 20
+	final, err := next.accountNativeUsage([]nativeUsageSample{sample})
+	if err != nil || final.config.Clients[0].Quota.UsedBytes != 293 {
+		t.Fatalf("new generation not counted: %v", err)
+	}
+	if !bytes.Contains(final.source, []byte(`"future"`)) || doc.config.Clients[0].Quota.UsedBytes != 123 {
+		t.Fatal("accounting lost original or unknown fields")
+	}
+}
+
+func TestNativeUsageRejectsInvalidBatchWithoutMutation(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	sample := nativeUsageSample{ClientID: "alice", Generation: "run-1", Bytes: 100}
+	first, err := doc.accountNativeUsage([]nativeUsageSample{sample})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample.Bytes = 99
+	for _, invalid := range []nativeUsageSample{
+		sample,
+		{ClientID: "alice", Location: 99, Generation: "run-2", Bytes: 10},
+		{ClientID: "missing", Generation: "run-2", Bytes: 10},
+		{ClientID: "alice", Generation: "", Bytes: 10},
+	} {
+		if _, err := first.accountNativeUsage([]nativeUsageSample{
+			{ClientID: "alice", Generation: "run-3", Bytes: 50}, invalid,
+		}); err == nil {
+			t.Fatal("invalid batch accepted")
+		}
+		if first.config.Clients[0].Quota.UsedBytes != 223 {
+			t.Fatal("failed batch changed original usage")
+		}
+	}
+}
+
+func TestNativeMigrationPreflightBlocksUnsupportedLimits(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	report, err := inspectNativeMigration(doc, time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC))
+	if err != nil || report.clients != 1 || report.locations != 1 || report.limited != 1 ||
+		report.inactive != 1 || report.ready() {
+		t.Fatalf("incorrect migration preflight: %+v, %v", report, err)
+	}
+	doc.config.Clients[0].Quota = Quota{}
+	report, err = inspectNativeMigration(doc, time.Now())
+	if err != nil || !report.ready() {
+		t.Fatalf("unlimited simple client rejected: %+v, %v", report, err)
+	}
+	doc.config.Clients[0].Locations[0].Transport.Payload = map[string]string{"custom": "setting"}
+	report, err = inspectNativeMigration(doc, time.Now())
+	if err != nil || report.advanced != 1 || report.ready() {
+		t.Fatalf("advanced location not blocked: %+v, %v", report, err)
+	}
+}

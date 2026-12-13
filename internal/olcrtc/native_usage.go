@@ -1,0 +1,112 @@
+package olcrtc
+
+import (
+	"encoding/json"
+	"errors"
+	"maps"
+)
+
+const nativeUsageField = "_3xui_usage_checkpoints"
+const maxNativeUsageCheckpoints = 4096
+
+// Each counter belongs to one explicitly identified measurement generation.
+// The caller must supply verified cumulative bytes from zero for that
+// generation, rather than a host-wide or unrelated interface counter.
+type nativeUsageSample struct {
+	ClientID   string
+	Location   int
+	Generation string
+	Bytes      uint64
+}
+
+type nativeUsageCheckpoint struct {
+	ClientID   string `json:"clientId"`
+	Location   int    `json:"location"`
+	Generation string `json:"generation"`
+	Bytes      uint64 `json:"bytes"`
+}
+
+// Account the usage and checkpoint in the same immutable document. Saving
+// only one of these values would double-charge or lose traffic after a crash.
+// This function performs no I/O and does not access the legacy Manager.
+func (d *roomDocument) accountNativeUsage(samples []nativeUsageSample) (*roomDocument, error) {
+	if d == nil {
+		return nil, errors.New("missing OlcRTC room document")
+	}
+	if len(samples) > maxNativeUsageCheckpoints {
+		return nil, errors.New("too many OlcRTC usage samples")
+	}
+	_, indices, err := d.clientRows()
+	if err != nil {
+		return nil, err
+	}
+	var checkpoints []nativeUsageCheckpoint
+	if raw := d.fields[nativeUsageField]; len(raw) != 0 {
+		if err := json.Unmarshal(raw, &checkpoints); err != nil {
+			return nil, errors.New("invalid OlcRTC usage checkpoints")
+		}
+	}
+	if len(checkpoints) > maxNativeUsageCheckpoints {
+		return nil, errors.New("OlcRTC usage checkpoint capacity exceeded")
+	}
+	type checkpointKey struct {
+		id         string
+		location   int
+		generation string
+	}
+	index := make(map[checkpointKey]int, len(checkpoints))
+	for i, cp := range checkpoints {
+		key := checkpointKey{cp.ClientID, cp.Location, cp.Generation}
+		if !idPattern.MatchString(cp.ClientID) || !idPattern.MatchString(cp.Generation) || cp.Location < 0 {
+			return nil, errors.New("invalid OlcRTC usage checkpoint identity")
+		}
+		if _, exists := index[key]; exists {
+			return nil, errors.New("duplicate OlcRTC usage checkpoint")
+		}
+		index[key] = i
+	}
+	candidate := d
+	for _, sample := range samples {
+		clientIndex, exists := indices[sample.ClientID]
+		if !exists || sample.Location < 0 || sample.Location >= len(d.config.Clients[clientIndex].Locations) ||
+			!idPattern.MatchString(sample.Generation) {
+			return nil, errors.New("unknown OlcRTC usage sample identity")
+		}
+		key := checkpointKey{sample.ClientID, sample.Location, sample.Generation}
+		i, exists := index[key]
+		var previous uint64
+		if exists {
+			previous = checkpoints[i].Bytes
+			if sample.Bytes < previous {
+				return nil, errors.New("OlcRTC usage counter regressed within a generation")
+			}
+		} else {
+			if len(checkpoints) >= maxNativeUsageCheckpoints {
+				return nil, errors.New("OlcRTC usage checkpoint capacity exceeded")
+			}
+			i = len(checkpoints)
+			index[key] = i
+			checkpoints = append(checkpoints, nativeUsageCheckpoint{
+				ClientID: sample.ClientID, Location: sample.Location, Generation: sample.Generation,
+			})
+		}
+		if delta := sample.Bytes - previous; delta != 0 {
+			candidate, err = candidate.addNativeUsage(sample.ClientID, delta)
+			if err != nil {
+				return nil, err
+			}
+		}
+		checkpoints[i].Bytes = sample.Bytes
+	}
+	raw, err := json.Marshal(checkpoints)
+	if err != nil {
+		return nil, err
+	}
+	fields := maps.Clone(candidate.fields)
+	fields[nativeUsageField] = raw
+	encoded, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return parseRoomDocument(encoded)
+}
