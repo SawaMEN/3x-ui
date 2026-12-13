@@ -68,9 +68,11 @@ const bytesPerGB = 1024 ** 3;
 export default function OlcRTCClients({
   settings,
   legacyEngine = false,
+  onChanged,
 }: {
   settings: Settings;
   legacyEngine?: boolean;
+  onChanged?: () => void;
 }) {
   const [clients, setClients] = useState<Client[]>([]);
   const [live, setLive] = useState<LiveSummary | null>(null);
@@ -156,6 +158,7 @@ export default function OlcRTCClients({
         action === 'delete' ? 'Подключение удалено.' : 'Ключ обновлён. Скопируйте новую ссылку.',
       );
       if (qr) setQr('');
+      onChanged?.();
       await load();
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause));
@@ -337,6 +340,7 @@ export default function OlcRTCClients({
             onSaved={() => {
               toast.success('Подключение обновлено.');
               setEditor(null);
+              onChanged?.();
               void load();
             }}
           />

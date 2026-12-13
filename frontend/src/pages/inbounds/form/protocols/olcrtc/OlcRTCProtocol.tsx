@@ -101,19 +101,30 @@ export default function OlcRTCProtocol({
       )}
       {status.migrationCheck && (
         <Alert
-          type={status.migrationCheck.configCompatible ? 'info' : 'warning'}
+          type="warning"
           showIcon
           title={t('pages.inbounds.olcrtc.migrationCheck')}
           description={
-            status.migrationCheck.available
-              ? t('pages.inbounds.olcrtc.migrationSummary', {
-                  clients: status.migrationCheck.clients,
-                  rooms: status.migrationCheck.locations,
-                  advanced: status.migrationCheck.advanced,
-                  limited: status.migrationCheck.limited,
-                  invalid: status.migrationCheck.invalid,
-                })
-              : t('pages.inbounds.olcrtc.migrationUnavailable')
+            <Flex vertical gap={4}>
+              <Typography.Text>
+                {status.migrationCheck.available
+                  ? t('pages.inbounds.olcrtc.migrationSummary', {
+                      clients: status.migrationCheck.clients,
+                      rooms: status.migrationCheck.locations,
+                      advanced: status.migrationCheck.advanced,
+                      limited: status.migrationCheck.limited,
+                      inactive: status.migrationCheck.inactive,
+                      invalid: status.migrationCheck.invalid,
+                    })
+                  : t('pages.inbounds.olcrtc.migrationUnavailable')}
+              </Typography.Text>
+              <Typography.Text>{t('pages.inbounds.olcrtc.migrationRuntimePending')}</Typography.Text>
+            </Flex>
+          }
+          action={
+            <Button size="small" onClick={refreshStatus}>
+              {t('refresh')}
+            </Button>
           }
         />
       )}
@@ -151,6 +162,7 @@ export default function OlcRTCProtocol({
                 onSaved={() => {
                   toast.success(t('pages.inbounds.olcrtc.connectionCreated'));
                   setTab('clients');
+                  refreshStatus();
                 }}
               />
             ) : (
@@ -161,7 +173,11 @@ export default function OlcRTCProtocol({
             key: 'clients',
             label: t('pages.inbounds.olcrtc.connections'),
             children: ready ? (
-              <OlcRTCClients settings={data} legacyEngine={legacyEngine} />
+              <OlcRTCClients
+                settings={data}
+                legacyEngine={legacyEngine}
+                onChanged={refreshStatus}
+              />
             ) : (
               serviceNotice
             ),

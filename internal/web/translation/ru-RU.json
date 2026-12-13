@@ -621,8 +621,9 @@
         "serviceBusy": "Выполняется операция со службой OlcRTC",
         "settingsUnavailable": "Не удалось загрузить настройки OlcRTC.",
         "migrationCheck": "Предварительная проверка переноса Manager (только чтение)",
-        "migrationSummary": "Клиентов: {clients}; комнат: {rooms}; расширенных комнат: {advanced}; клиентов с квотами: {limited}; некорректных записей: {invalid}. Manager остаётся активным.",
-        "migrationUnavailable": "Не удалось проверить конфигурацию. Manager остаётся активным."
+        "migrationSummary": "Клиентов: {clients}; комнат: {rooms}; расширенных комнат: {advanced}; клиентов с квотами: {limited}; неактивных клиентов: {inactive}; некорректных записей: {invalid}.",
+        "migrationUnavailable": "Не удалось проверить конфигурацию.",
+        "migrationRuntimePending": "Совместимость конфигурации не означает готовность к переключению. Изоляция комнат, применение квот и перенос сервисов не завершены. Manager всё ещё необходим."
       },
       "form": {
         "autoFill": "Автозаполнение",

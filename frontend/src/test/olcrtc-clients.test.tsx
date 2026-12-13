@@ -108,7 +108,8 @@ test('copies a connection through the shared HTTP-compatible clipboard helper', 
 
 test('edits an existing client through the connection settings form', async () => {
   const post = vi.spyOn(HttpUtil, 'post').mockResolvedValue({ success: true } as never);
-  renderWithProviders(<OlcRTCClients settings={settings} />);
+  const onChanged = vi.fn();
+  renderWithProviders(<OlcRTCClients settings={settings} onChanged={onChanged} />);
   await screen.findByText('alice');
   fireEvent.click(screen.getByRole('button', { name: 'Редактировать' }));
   const form = within(await screen.findByRole('dialog'));
@@ -127,6 +128,7 @@ test('edits an existing client through the connection settings form', async () =
       { silent: true },
     ),
   );
+  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
 });
 
 test('creates an OlcRTC connection from the inbound protocol picker and opens its links', async () => {
