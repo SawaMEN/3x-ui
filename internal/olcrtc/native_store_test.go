@@ -51,10 +51,10 @@ func TestNativeRoomPlansPreserveRoomOptionsAndQuota(t *testing.T) {
 		t.Fatal("native plan lost identity or quota accounting")
 	}
 	var cfg struct {
-		Mode string
-		Room struct{ ID string }
-		Crypto struct{ Key string }
-		UDP struct{ Enabled bool }
+		Mode      string
+		Room      struct{ ID string }
+		Crypto    struct{ Key string }
+		UDP       struct{ Enabled bool }
 		Lifecycle struct {
 			MaxSessionDuration string `json:"max_session_duration"`
 		}
