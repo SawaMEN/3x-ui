@@ -15,14 +15,14 @@ type nativeMeasuredRoomProcess interface {
 }
 
 type nativeRoomObservation struct {
-	ClientID        string    `json:"clientId"`
-	Location        int       `json:"location"`
-	Running         bool      `json:"running"`
-	StatsAvailable  bool      `json:"statsAvailable"`
-	Link            string    `json:"link"`
-	ObservedAt      time.Time `json:"observedAt"`
-	UploadBytes     uint64    `json:"uploadBytes"`
-	DownloadBytes   uint64    `json:"downloadBytes"`
+	ClientID       string    `json:"clientId"`
+	Location       int       `json:"location"`
+	Running        bool      `json:"running"`
+	StatsAvailable bool      `json:"statsAvailable"`
+	Link           string    `json:"link"`
+	ObservedAt     time.Time `json:"observedAt"`
+	UploadBytes    uint64    `json:"uploadBytes"`
+	DownloadBytes  uint64    `json:"downloadBytes"`
 }
 
 // observe collects a bounded snapshot from the current local process
