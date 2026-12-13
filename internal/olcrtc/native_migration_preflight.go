@@ -8,12 +8,12 @@ import (
 // The preflight is intentionally read-only. It distinguishes stored quota
 // eligibility from actual enforcement, which is not yet available natively.
 type nativeMigrationReport struct {
-	clients       int
-	locations     int
-	advanced      int
-	limited       int
-	inactive      int
-	invalid       int
+	clients   int
+	locations int
+	advanced  int
+	limited   int
+	inactive  int
+	invalid   int
 }
 
 func (r nativeMigrationReport) ready() bool {
