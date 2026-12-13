@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -53,6 +55,20 @@ func prepareNativeMigrationCopy(ctx context.Context, sourcePath, root string, ex
 	if err := checkSource(); err != nil {
 		return nil, report, err
 	}
+	// Reject an alias of the source before opening the destination. An
+	// apparently valid copy must never become a handle to the live file.
+	sourceInfo, err := os.Stat(sourcePath)
+	if err != nil {
+		return nil, report, err
+	}
+	destination := filepath.Join(root, "native-accounting.json")
+	if destinationInfo, err := os.Stat(destination); err == nil {
+		if os.SameFile(sourceInfo, destinationInfo) {
+			return nil, report, errors.New("OlcRTC migration destination aliases the source")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, report, err
+	}
 	// Never overwrite an existing destination, even when it contains an
 	// older valid copy. Quotas and unknown fields are preserved verbatim.
 	store, err := openNativeAccountingStore(root, doc)
@@ -64,6 +80,17 @@ func prepareNativeMigrationCopy(ctx context.Context, sourcePath, root string, ex
 		return nil, report, err
 	}
 	defer unlock()
+	destinationInfo, err := os.Stat(store.path)
+	if err != nil {
+		return nil, report, err
+	}
+	currentSourceInfo, err := os.Stat(sourcePath)
+	if err != nil {
+		return nil, report, err
+	}
+	if os.SameFile(currentSourceInfo, destinationInfo) {
+		return nil, report, errors.New("OlcRTC migration destination aliases the source")
+	}
 	if err := doc.verifySnapshot(store.path); err != nil {
 		return nil, report, errors.New("existing OlcRTC migration copy differs from inspected source")
 	}
