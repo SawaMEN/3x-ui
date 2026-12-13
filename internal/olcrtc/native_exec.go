@@ -48,7 +48,7 @@ func (d nativeExecDriver) Start(ctx context.Context, plan nativeRoomPlan) (nativ
 	}
 	// The operation context is intentionally not the lifetime of the child.
 	// Only the supervisor can stop a successfully launched room.
-	cmd := exec.Command(d.engine, configFile)
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), d.engine, configFile)
 	cmd.Dir = dir
 	if err := cmd.Start(); err != nil {
 		_ = os.RemoveAll(dir)

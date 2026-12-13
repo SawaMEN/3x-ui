@@ -6,8 +6,10 @@ import (
 	"maps"
 )
 
-const nativeUsageField = "_3xui_usage_checkpoints"
-const maxNativeUsageCheckpoints = 4096
+const (
+	nativeUsageField          = "_3xui_usage_checkpoints"
+	maxNativeUsageCheckpoints = 4096
+)
 
 // Each counter belongs to one explicitly identified measurement generation.
 // The caller must supply verified cumulative bytes from zero for that

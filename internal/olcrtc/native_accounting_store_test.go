@@ -3,6 +3,7 @@ package olcrtc
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 )
@@ -11,7 +12,7 @@ func TestNativeAccountingStorePersistsAtomicCheckpoint(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux directory durability")
 	}
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "private")
 	store, err := openNativeAccountingStore(root, testNativeRoomDocument(t))
 	if err != nil {
 		t.Fatal(err)
