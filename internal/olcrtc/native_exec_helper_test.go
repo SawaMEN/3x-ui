@@ -1,11 +1,14 @@
 package olcrtc
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 )
 
 func init() {
@@ -47,7 +50,14 @@ func init() {
 		_, _ = fmt.Fprintf(w,
 			`{"link":"connecting","keys":{"%s":{"up":0,"down":0}},"total":{"up":0,"down":0}}`, id)
 	})
-	if err := http.Serve(listener, handler); err != nil {
+	server := &http.Server{Handler: handler}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		_ = server.Close()
+	}()
+	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 		os.Exit(7)
 	}
 	os.Exit(0)

@@ -1,6 +1,7 @@
 package olcrtc
 
 import (
+	"context"
 	"net"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func nativeStatsHelperScript(t *testing.T) string {
@@ -44,7 +46,7 @@ func TestNativeExecStatsFixtureStarts(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() }()
+	defer func() { _ = cmd.Process.Kill(); <-process.done }()
 	process := &nativeExecProcess{process: cmd.Process, done: make(chan struct{}), port: port}
 	go func() { _ = cmd.Wait(); close(process.done) }()
 	deadline := time.Now().Add(2 * time.Second)
