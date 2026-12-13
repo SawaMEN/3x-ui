@@ -65,54 +65,57 @@ beforeEach(() => {
   vi.mocked(HttpUtil.get).mockImplementation(async (path) => ({
     success: true,
     msg: '',
-    obj: String(path) === '/panel/api/component-updates'
-      ? maintenanceSnapshot()
-      : String(path).includes('singbox')
-      ? { installed: true, version: '1.13.0' }
-      : String(path).includes('/oxidns/status')
-        ? {
-            installed: installedOxiDNS,
-            installedVersion: installedOxiDNS ? 'v1.6.1' : '',
-            latestVersion: 'v1.6.1',
-            supported: true,
-            updateAvailable: false,
-          }
-        : String(path).includes('externalvpn')
-          ? {
-              openflux: {
-                installed: installedOpenFlux,
-                version: installedOpenFlux ? openFluxInstalledVersion : '',
-                latestVersion: '0.17.1',
-                updateAvailable: installedOpenFlux && openFluxInstalledVersion !== '0.17.1',
-                supported: true,
-              },
-              vetroff: { installed: installedVetroff, latestVersion: '0.1.0' },
-              pingtunnel: { installed: false, latestVersion: '2.10' },
-              trusttunnel: { installed: false, latestVersion: '1.1.0' },
-              hysteria2: {
-                installed: installedHysteria,
-                source: !installedHysteria || hysteriaFallback ? 'sing-box' : 'standalone',
-                fallbackReason: hysteriaFallback,
-                latestVersion: '2.13.0',
-                updateAvailable: installedHysteria,
-              },
-            }
-          : String(path).includes('naiveproxy')
+    obj:
+      String(path) === '/panel/api/component-updates'
+        ? maintenanceSnapshot()
+        : String(path).includes('singbox')
+          ? { installed: true, version: '1.13.0' }
+          : String(path).includes('/oxidns/status')
             ? {
-                installed: installedNaive,
-                source: installedNaive ? 'standalone' : 'sing-box',
-                supported: naiveSupported,
-                unsupportedReason: naiveSupported
-                  ? undefined
-                  : 'Caddy-Naive is not published for linux/arm64',
-                latestVersion: naiveSupported ? '1.0.0' : '',
+                installed: installedOxiDNS,
+                installedVersion: installedOxiDNS ? 'v1.6.1' : '',
+                latestVersion: 'v1.6.1',
+                supported: true,
+                updateAvailable: false,
               }
-            : String(path).endsWith('/olcrtc/status')
-              ? olcRTC
-              : { installed: false, latestVersion: '1.0.0' },
+            : String(path).includes('externalvpn')
+              ? {
+                  openflux: {
+                    installed: installedOpenFlux,
+                    version: installedOpenFlux ? openFluxInstalledVersion : '',
+                    latestVersion: '0.17.1',
+                    updateAvailable: installedOpenFlux && openFluxInstalledVersion !== '0.17.1',
+                    supported: true,
+                  },
+                  vetroff: { installed: installedVetroff, latestVersion: '0.1.0' },
+                  pingtunnel: { installed: false, latestVersion: '2.10' },
+                  trusttunnel: { installed: false, latestVersion: '1.1.0' },
+                  hysteria2: {
+                    installed: installedHysteria,
+                    source: !installedHysteria || hysteriaFallback ? 'sing-box' : 'standalone',
+                    fallbackReason: hysteriaFallback,
+                    latestVersion: '2.13.0',
+                    updateAvailable: installedHysteria,
+                  },
+                }
+              : String(path).includes('naiveproxy')
+                ? {
+                    installed: installedNaive,
+                    source: installedNaive ? 'standalone' : 'sing-box',
+                    supported: naiveSupported,
+                    unsupportedReason: naiveSupported
+                      ? undefined
+                      : 'Caddy-Naive is not published for linux/arm64',
+                    latestVersion: naiveSupported ? '1.0.0' : '',
+                  }
+                : String(path).endsWith('/olcrtc/status')
+                  ? olcRTC
+                  : { installed: false, latestVersion: '1.0.0' },
   }));
   vi.mocked(HttpUtil.post).mockImplementation(async (path) => {
-    const run = String(path).match(/\/component-updates\/([^/]+)\/run\?operation=(install|update)$/);
+    const run = String(path).match(
+      /\/component-updates\/([^/]+)\/run\?operation=(install|update)$/,
+    );
     if (run) {
       const [, key, operation] = run;
       if (key === 'openflux') {
@@ -206,7 +209,9 @@ it('updates Linux packages without loading or updating optional components', asy
     undefined,
     expect.anything(),
   );
-  expect(HttpUtil.post).not.toHaveBeenCalledWith('/panel/api/component-updates/hysteria2/run?operation=update');
+  expect(HttpUtil.post).not.toHaveBeenCalledWith(
+    '/panel/api/component-updates/hysteria2/run?operation=update',
+  );
   expect(screen.queryByText('Pingtunnel')).toBeNull();
 });
 
@@ -215,7 +220,9 @@ it('installs OlcRTC and starts its service from the Components card', async () =
   const component = card('OlcRTC');
   fireEvent.click(component.getByRole('button', { name: 'Установить' }));
   expect(await component.findByText('Downloading source code')).toBeTruthy();
-  expect(HttpUtil.post).toHaveBeenCalledWith('/panel/api/component-updates/olcrtc/run?operation=install');
+  expect(HttpUtil.post).toHaveBeenCalledWith(
+    '/panel/api/component-updates/olcrtc/run?operation=install',
+  );
 
   olcRTC = {
     ...olcRTC,
@@ -255,7 +262,9 @@ it('installs Sudoku only through its own install button', async () => {
   await openComponents();
   fireEvent.click(card('Sudoku').getByRole('button', { name: /Установить/ }));
   await waitFor(() =>
-    expect(HttpUtil.post).toHaveBeenCalledWith('/panel/api/component-updates/sudoku/run?operation=install'),
+    expect(HttpUtil.post).toHaveBeenCalledWith(
+      '/panel/api/component-updates/sudoku/run?operation=install',
+    ),
   );
 });
 
@@ -284,7 +293,9 @@ it('updates installed components without updating Linux packages', async () => {
   expect(screen.queryByRole('button', { name: /Update components/ })).toBeNull();
   fireEvent.click(card('Hysteria2').getByRole('button', { name: 'Update' }));
   await waitFor(() =>
-    expect(HttpUtil.post).toHaveBeenCalledWith('/panel/api/component-updates/hysteria2/run?operation=update'),
+    expect(HttpUtil.post).toHaveBeenCalledWith(
+      '/panel/api/component-updates/hysteria2/run?operation=update',
+    ),
   );
   expect(
     vi.mocked(HttpUtil.post).mock.calls.some(([path]) => String(path).includes('/system/update/')),
@@ -332,7 +343,9 @@ it('updates an installed Hysteria server while incompatible inbounds use sing-bo
   await openComponents();
   fireEvent.click(card('Hysteria2').getByRole('button', { name: 'Update' }));
   await waitFor(() =>
-    expect(HttpUtil.post).toHaveBeenCalledWith('/panel/api/component-updates/hysteria2/run?operation=update'),
+    expect(HttpUtil.post).toHaveBeenCalledWith(
+      '/panel/api/component-updates/hysteria2/run?operation=update',
+    ),
   );
 });
 
@@ -361,7 +374,9 @@ it('does not treat restored connectivity as confirmation that system updates suc
         .classList.contains('ant-btn-loading'),
     ).toBe(false),
   );
-  expect(HttpUtil.post).not.toHaveBeenCalledWith('/panel/api/component-updates/hysteria2/run?operation=update');
+  expect(HttpUtil.post).not.toHaveBeenCalledWith(
+    '/panel/api/component-updates/hysteria2/run?operation=update',
+  );
   expect(screen.queryByText('System packages were updated successfully.')).toBeNull();
 });
 
@@ -371,7 +386,9 @@ it('manages OxiDNS only as a package; setup is in sing-box DNS', async () => {
   expect(card('OxiDNS').queryByRole('link')).toBeNull();
   fireEvent.click(card('OxiDNS').getByRole('button', { name: 'Установить OxiDNS' }));
   await waitFor(() =>
-    expect(HttpUtil.post).toHaveBeenCalledWith('/panel/api/component-updates/oxidns/run?operation=install'),
+    expect(HttpUtil.post).toHaveBeenCalledWith(
+      '/panel/api/component-updates/oxidns/run?operation=install',
+    ),
   );
   await waitFor(() =>
     expect(card('OxiDNS').getByText(/Create and configure it in sing-box/)).toBeTruthy(),
@@ -449,7 +466,9 @@ it('shows actual component stages, errors and completion independently of the re
   fireEvent.click(card('Sudoku').getByRole('button', { name: /Установить/ }));
   expect(await card('Sudoku').findByText(/Running installer/)).toBeTruthy();
   expect(card('Sudoku').getByRole('progressbar').getAttribute('aria-valuenow')).toBe('33');
-  expect((card('Pingtunnel').getByRole('button', { name: /Установить/ }) as HTMLButtonElement).disabled).toBe(true);
+  expect(
+    (card('Pingtunnel').getByRole('button', { name: /Установить/ }) as HTMLButtonElement).disabled,
+  ).toBe(true);
   componentJobs.sudoku = {
     ...componentJobs.sudoku,
     state: 'failed',
@@ -457,7 +476,9 @@ it('shows actual component stages, errors and completion independently of the re
     error: 'Test installer failure',
     finishedAt: new Date().toISOString(),
   };
-  expect(await card('Sudoku').findByText('Test installer failure', {}, { timeout: 5000 })).toBeTruthy();
+  expect(
+    await card('Sudoku').findByText('Test installer failure', {}, { timeout: 5000 }),
+  ).toBeTruthy();
 }, 10000);
 
 it('stores automatic updates only for installed independent components', async () => {
@@ -468,12 +489,16 @@ it('stores automatic updates only for installed independent components', async (
   await waitFor(() => expect((checkbox as HTMLInputElement).disabled).toBe(false));
   fireEvent.click(checkbox);
   await waitFor(() =>
-    expect(HttpUtil.post).toHaveBeenCalledWith('/panel/api/component-updates/hysteria2/auto?enabled=true'),
+    expect(HttpUtil.post).toHaveBeenCalledWith(
+      '/panel/api/component-updates/hysteria2/auto?enabled=true',
+    ),
   );
   await waitFor(() => expect((checkbox as HTMLInputElement).checked).toBe(true));
   fireEvent.click(checkbox);
   await waitFor(() =>
-    expect(HttpUtil.post).toHaveBeenCalledWith('/panel/api/component-updates/hysteria2/auto?enabled=false'),
+    expect(HttpUtil.post).toHaveBeenCalledWith(
+      '/panel/api/component-updates/hysteria2/auto?enabled=false',
+    ),
   );
   await waitFor(() => expect((checkbox as HTMLInputElement).checked).toBe(false));
 });
@@ -493,14 +518,22 @@ it('renders all twelve cards immediately even if an upstream status request is s
     expect(document.querySelectorAll('.system-component-card')).toHaveLength(12);
     expect(card('Pingtunnel').getByText('Checking status…')).toBeTruthy();
     await waitFor(() =>
-      expect((card('Sudoku').getByRole('button', { name: /Установить/ }) as HTMLButtonElement).disabled).toBe(false),
+      expect(
+        (card('Sudoku').getByRole('button', { name: /Установить/ }) as HTMLButtonElement).disabled,
+      ).toBe(false),
     );
-    expect((card('Pingtunnel').getByRole('button', { name: /Установить/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (card('Pingtunnel').getByRole('button', { name: /Установить/ }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
   } finally {
     resolveExternal();
   }
   await waitFor(() =>
-    expect((card('Pingtunnel').getByRole('button', { name: /Установить/ }) as HTMLButtonElement).disabled).toBe(false),
+    expect(
+      (card('Pingtunnel').getByRole('button', { name: /Установить/ }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false),
   );
 });
 

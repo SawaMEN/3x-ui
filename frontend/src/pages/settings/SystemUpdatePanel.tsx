@@ -151,7 +151,10 @@ const componentLabels: Record<DependencyKey, string> = {
 const bundledKeys = ['naiveproxy', 'hysteria2'] as const;
 const componentKeys = Object.keys(componentLabels) as DependencyKey[];
 
-function pendingComponent(key: DependencyKey, source?: DependencyStatus['source']): DependencyStatus {
+function pendingComponent(
+  key: DependencyKey,
+  source?: DependencyStatus['source'],
+): DependencyStatus {
   return {
     key,
     label: componentLabels[key],
@@ -442,17 +445,13 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
       apply(response?.success ? response.obj : undefined, response?.msg);
     };
 
-    const single = (
-      key: DependencyKey,
-      path: string,
-      timeout?: number,
-      standalone = false,
-    ) =>
+    const single = (key: DependencyKey, path: string, timeout?: number, standalone = false) =>
       request<ExternalVPNBinaryStatus>(
         () =>
-          HttpUtil.get(path, undefined, { silent: true, ...(timeout ? { timeout } : {}) }) as Promise<
-            ApiMsg<ExternalVPNBinaryStatus>
-          >,
+          HttpUtil.get(path, undefined, {
+            silent: true,
+            ...(timeout ? { timeout } : {}),
+          }) as Promise<ApiMsg<ExternalVPNBinaryStatus>>,
         (data, error) =>
           setRows(
             [
@@ -471,9 +470,10 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
 
     await Promise.all([
       request<{ installed?: boolean; version?: string }>(
-        () => HttpUtil.get('/panel/api/setting/singbox/status') as Promise<
-          ApiMsg<{ installed?: boolean; version?: string }>
-        >,
+        () =>
+          HttpUtil.get('/panel/api/setting/singbox/status') as Promise<
+            ApiMsg<{ installed?: boolean; version?: string }>
+          >,
         (core, error) =>
           setRows(
             bundledKeys.map((key) => ({
@@ -493,7 +493,10 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
       single('zapret2', '/panel/api/setting/zapret2/status'),
       single('telemt', '/panel/api/telemt/status'),
       request<ExternalVPNStatus>(
-        () => HttpUtil.get('/panel/api/server/externalvpn/status') as Promise<ApiMsg<ExternalVPNStatus>>,
+        () =>
+          HttpUtil.get('/panel/api/server/externalvpn/status') as Promise<
+            ApiMsg<ExternalVPNStatus>
+          >,
         (external, error) => {
           setRows(
             (['pingtunnel', 'trusttunnel', 'vetroff', 'openflux'] as const).map((key) =>
@@ -556,15 +559,17 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
       setMaintenance(next);
       setMaintenanceError('');
       if (next.active === 'olcrtc') void refetchOlcRTC();
-      const completed = Object.values(next.jobs).filter(
-        (job): job is ComponentJob =>
-          Boolean(job && job.state !== 'running' && finishedJobs.current[job.key] !== job.runId),
+      const completed = Object.values(next.jobs).filter((job): job is ComponentJob =>
+        Boolean(job && job.state !== 'running' && finishedJobs.current[job.key] !== job.runId),
       );
       for (const job of completed) finishedJobs.current[job.key] = job.runId;
       if (completed.length > 0) {
         await Promise.all([loadDependencyUpdates(), refetchOlcRTC()]);
         for (const job of completed) {
-          if (job.state === 'success' && ['oxidns', 'dnstt', 'telemt', 'zapret2'].includes(job.key)) {
+          if (
+            job.state === 'success' &&
+            ['oxidns', 'dnstt', 'telemt', 'zapret2'].includes(job.key)
+          ) {
             window.dispatchEvent(new Event(job.key + ':changed'));
           }
         }
@@ -1189,17 +1194,22 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                     <Typography.Text strong>{dependency.availableVersion || '—'}</Typography.Text>
                   </div>
                 </div>
-                {standalone && !standalone.installed && !standalone.statusPending && !standalone.statusFailed && (
-                  <Typography.Paragraph type="secondary" className="system-component-description">
-                    Отдельное ядро: {standalone.availableVersion || '—'}
-                  </Typography.Paragraph>
-                )}
+                {standalone &&
+                  !standalone.installed &&
+                  !standalone.statusPending &&
+                  !standalone.statusFailed && (
+                    <Typography.Paragraph type="secondary" className="system-component-description">
+                      Отдельное ядро: {standalone.availableVersion || '—'}
+                    </Typography.Paragraph>
+                  )}
                 {canAutoUpdate && (
                   <Tooltip title={t('pages.settings.swap.componentMaintenance.autoHint')}>
                     <Checkbox
                       checked={maintenance?.enabled[dependency.key] === true}
                       disabled={!maintenance || autoSaving !== null || componentBusy}
-                      onChange={(event) => void setComponentAuto(dependency.key, event.target.checked)}
+                      onChange={(event) =>
+                        void setComponentAuto(dependency.key, event.target.checked)
+                      }
                     >
                       {t('pages.settings.swap.componentMaintenance.autoUpdate')}
                     </Checkbox>
@@ -1265,39 +1275,40 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                       />
                     </Tooltip>
                   )}
-                  {action.installed && !statusFailed && !statusPending && olcRTCState?.managed !== false && (
-                    <Popconfirm
-                      title={`Удалить ${action.label}?`}
-                      description={
-                        dependency.key === 'olcrtc'
-                          ? t('pages.settings.olcrtc.removeConfirm')
-                          : dependency.key === 'telemt'
-                            ? 'Остановит и удалит Telemt. Сначала удалите MTProto входящие; настройки Telemt сохранятся.'
-                            : dependency.key === 'oxidns'
-                              ? 'Собственный DNS будет отключён. sing-box вернётся к прежнему DNS.'
-                              : dependency.key === 'dnstt'
-                                ? 'DNSTT будет остановлен, а ключи и настройки удалены без возможности восстановления.'
-                                : standalone
-                                  ? 'Входящие подключения переключатся на встроенный sing-box.'
-                                  : 'Активные подключения этого протокола необходимо сначала отключить.'
-                      }
-                      okText={t('delete')}
-                      cancelText={t('cancel')}
-                      onConfirm={() => removeDependency(action)}
-                    >
-                      <Tooltip title={`Удалить ${action.label}`}>
-                        <Button
-                          size="small"
-                          danger
-                          aria-label={`Удалить ${action.label}`}
-                          icon={<DeleteOutlined />}
-                          disabled={
-                            componentBusy || action.busy === true
-                          }
-                        />
-                      </Tooltip>
-                    </Popconfirm>
-                  )}
+                  {action.installed &&
+                    !statusFailed &&
+                    !statusPending &&
+                    olcRTCState?.managed !== false && (
+                      <Popconfirm
+                        title={`Удалить ${action.label}?`}
+                        description={
+                          dependency.key === 'olcrtc'
+                            ? t('pages.settings.olcrtc.removeConfirm')
+                            : dependency.key === 'telemt'
+                              ? 'Остановит и удалит Telemt. Сначала удалите MTProto входящие; настройки Telemt сохранятся.'
+                              : dependency.key === 'oxidns'
+                                ? 'Собственный DNS будет отключён. sing-box вернётся к прежнему DNS.'
+                                : dependency.key === 'dnstt'
+                                  ? 'DNSTT будет остановлен, а ключи и настройки удалены без возможности восстановления.'
+                                  : standalone
+                                    ? 'Входящие подключения переключатся на встроенный sing-box.'
+                                    : 'Активные подключения этого протокола необходимо сначала отключить.'
+                        }
+                        okText={t('delete')}
+                        cancelText={t('cancel')}
+                        onConfirm={() => removeDependency(action)}
+                      >
+                        <Tooltip title={`Удалить ${action.label}`}>
+                          <Button
+                            size="small"
+                            danger
+                            aria-label={`Удалить ${action.label}`}
+                            icon={<DeleteOutlined />}
+                            disabled={componentBusy || action.busy === true}
+                          />
+                        </Tooltip>
+                      </Popconfirm>
+                    )}
                 </Space>
               </Card>
             );

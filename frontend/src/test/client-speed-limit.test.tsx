@@ -66,22 +66,25 @@ it('rejects enabled zero rates and saves a real directional cap', async () => {
   });
 }, 15000);
 
-it.each(['masque'] as const)(
-  'saves a directional client speed limit for %s',
+it.each(['masque'] as const)('saves a directional client speed limit for %s', async (protocol) => {
+  const save = open({ enabled: true, uploadMbps: 0, downloadMbps: 10 }, protocol);
+  await screen.findByRole('spinbutton', { name: 'Download, Mbps' });
+  fireEvent.click(screen.getByRole('button', { name: /save/i }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(save.mock.calls[0][0].speedLimit).toEqual({
+    enabled: true,
+    uploadMbps: 0,
+    downloadMbps: 10,
+  });
+});
+
+it.each(['mieru', 'sudoku'] as const)(
+  'does not offer new speed limits for %s',
   async (protocol) => {
-    const save = open({ enabled: true, uploadMbps: 0, downloadMbps: 10 }, protocol);
-    await screen.findByRole('spinbutton', { name: 'Download, Mbps' });
-    fireEvent.click(screen.getByRole('button', { name: /save/i }));
-    await waitFor(() => expect(save).toHaveBeenCalled());
-    expect(save.mock.calls[0][0].speedLimit).toEqual({
-      enabled: true,
-      uploadMbps: 0,
-      downloadMbps: 10,
-    });
+    open(undefined, protocol);
+    expect(
+      (await screen.findByRole('switch', { name: 'Limit traffic speed' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
   },
 );
-
-it.each(['mieru', 'sudoku'] as const)('does not offer new speed limits for %s', async (protocol) => {
-  open(undefined, protocol);
-  expect(await screen.findByRole('switch', { name: 'Limit traffic speed' })).toBeDisabled();
-});
