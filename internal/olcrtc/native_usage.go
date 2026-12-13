@@ -8,7 +8,15 @@ import (
 
 const (
 	nativeUsageField          = "_3xui_usage_checkpoints"
+	nativeUsageSourceField    = "_3xui_usage_source"
 	maxNativeUsageCheckpoints = 4096
+)
+
+type nativeUsageSource string
+
+const (
+	nativeUsageEngine    nativeUsageSource = "engine-payload"
+	nativeUsageInterface nativeUsageSource = "interface-wire"
 )
 
 // Each counter belongs to one explicitly identified measurement generation.
@@ -32,6 +40,12 @@ type nativeUsageCheckpoint struct {
 // only one of these values would double-charge or lose traffic after a crash.
 // This function performs no I/O and does not access the legacy Manager.
 func (d *roomDocument) accountNativeUsage(samples []nativeUsageSample) (*roomDocument, error) {
+	return d.accountNativeUsageFrom(nativeUsageEngine, samples)
+}
+
+// Payload counters and interface counters measure different quantities. Do
+// not add both to one ledger or silently reinterpret historical checkpoints.
+func (d *roomDocument) accountNativeUsageFrom(source nativeUsageSource, samples []nativeUsageSample) (*roomDocument, error) {
 	if d == nil {
 		return nil, errors.New("missing OlcRTC room document")
 	}
@@ -50,6 +64,22 @@ func (d *roomDocument) accountNativeUsage(samples []nativeUsageSample) (*roomDoc
 	}
 	if len(checkpoints) > maxNativeUsageCheckpoints {
 		return nil, errors.New("OlcRTC usage checkpoint capacity exceeded")
+	}
+	if source != nativeUsageEngine && source != nativeUsageInterface {
+		return nil, errors.New("unknown OlcRTC accounting source")
+	}
+	var previousSource nativeUsageSource
+	if raw, exists := d.fields[nativeUsageSourceField]; exists {
+		if err := json.Unmarshal(raw, &previousSource); err != nil ||
+			(previousSource != nativeUsageEngine && previousSource != nativeUsageInterface) {
+			return nil, errors.New("invalid OlcRTC accounting source")
+		}
+	} else if len(checkpoints) != 0 {
+		// All previously implemented native collectors used engine payload.
+		previousSource = nativeUsageEngine
+	}
+	if previousSource != "" && previousSource != source {
+		return nil, errors.New("OlcRTC accounting source cannot change without a verified migration")
 	}
 	type checkpointKey struct {
 		id         string
@@ -106,6 +136,11 @@ func (d *roomDocument) accountNativeUsage(samples []nativeUsageSample) (*roomDoc
 	}
 	fields := maps.Clone(candidate.fields)
 	fields[nativeUsageField] = raw
+	sourceJSON, err := json.Marshal(source)
+	if err != nil {
+		return nil, err
+	}
+	fields[nativeUsageSourceField] = sourceJSON
 	encoded, err := json.MarshalIndent(fields, "", "  ")
 	if err != nil {
 		return nil, err
