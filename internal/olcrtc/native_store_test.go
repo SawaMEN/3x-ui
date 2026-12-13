@@ -61,6 +61,7 @@ func TestNativeRoomPlansPreserveRoomOptionsAndQuota(t *testing.T) {
 	}
 	var cfg struct {
 		Mode      string
+		Data      string
 		Room      struct{ ID string }
 		Crypto    struct{ Key string }
 		UDP       struct{ Enabled bool }
@@ -70,6 +71,9 @@ func TestNativeRoomPlansPreserveRoomOptionsAndQuota(t *testing.T) {
 	}
 	if err := json.Unmarshal(plans[0].config, &cfg); err != nil {
 		t.Fatal(err)
+	}
+	if cfg.Data != "" {
+		t.Fatal("native plan unexpectedly overrides embedded dictionaries")
 	}
 	if cfg.Mode != "srv" || cfg.Room.ID != "https://meet.example.org/room" || cfg.Crypto.Key != strings.Repeat("ab", 32) || !cfg.UDP.Enabled || cfg.Lifecycle.MaxSessionDuration != "5m" {
 		t.Fatal("native plan lost engine configuration")

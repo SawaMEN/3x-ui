@@ -7,8 +7,7 @@ import (
 )
 
 // Only a driver that owns an engine process and its local statistics
-// listener can provide a measurement identity. The basic exec driver
-// intentionally does not implement this capability yet.
+// listener can provide a measurement identity.
 type nativeMeasuredRoomProcess interface {
 	nativeRoomProcess
 	measurementIdentity() (generation string, port int)

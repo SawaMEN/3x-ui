@@ -50,13 +50,14 @@ func renderNativeRoom(loc Location, dataDir string) ([]byte, error) {
 	// JSON is a subset of YAML. Encoding structured values avoids accidental
 	// syntax injection and preserves room references and keys without shell
 	// interpolation. The upstream engine uses strict YAML decoding.
+	// Omit data: the pinned binary has embedded dictionaries, and this
+	// field is a dictionary override rather than a runtime directory.
 	cfg := map[string]any{
 		"mode":   "srv",
 		"auth":   map[string]any{"provider": loc.Carrier},
 		"room":   map[string]any{"id": room},
 		"crypto": map[string]any{"key": loc.Endpoint.Key},
 		"net":    map[string]any{"transport": transport, "dns": loc.DNS},
-		"data":   dataDir,
 		"debug":  false,
 	}
 	if loc.Options.UDP {

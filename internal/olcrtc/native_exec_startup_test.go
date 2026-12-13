@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +29,9 @@ func nativeStatsHelperScript(t *testing.T) string {
 }
 
 func TestNativeExecStatsFixtureStarts(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux process ownership")
+	}
 	script := nativeStatsHelperScript(t)
 	config := filepath.Join(t.TempDir(), "room.json")
 	key := strings.Repeat("ab", 32)
@@ -63,7 +67,7 @@ func TestNativeExecStatsFixtureStarts(t *testing.T) {
 }
 
 func TestNativeStatsPortUsesLoopbackAddress(t *testing.T) {
-	port, err := allocateNativeStatsPort()
+	port, err := allocateNativeStatsPort(context.Background())
 	if err != nil || port < 1 || port > 65535 {
 		t.Fatalf("invalid allocated port %d: %v", port, err)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"testing"
 )
@@ -41,7 +42,10 @@ func TestNativeStatsListenerConfigIsLoopbackOnly(t *testing.T) {
 }
 
 func TestNativeProcessOwnsLoopbackListener(t *testing.T) {
-	listener, err := (net.ListenConfig{}).Listen(context.Background(), "tcp4", "127.0.0.1:0")
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux process ownership")
+	}
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}

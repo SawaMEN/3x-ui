@@ -3,6 +3,7 @@ package olcrtc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestMain(m *testing.M) {
@@ -38,7 +40,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		os.Exit(5)
 	}
-	listener, err := (net.ListenConfig{}).Listen(context.Background(), "tcp4", config.Stats.Listen)
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp4", config.Stats.Listen)
 	if err != nil {
 		os.Exit(6)
 	}
@@ -51,14 +53,14 @@ func TestMain(m *testing.M) {
 		_, _ = fmt.Fprintf(w,
 			`{"link":"connecting","keys":{"%s":{"up":0,"down":0}},"total":{"up":0,"down":0}}`, id)
 	})
-	server := &http.Server{Handler: handler}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	go func() {
 		<-ctx.Done()
 		_ = server.Close()
 	}()
-	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		os.Exit(7)
 	}
 	os.Exit(0)

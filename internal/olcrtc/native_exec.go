@@ -37,7 +37,7 @@ func (p *nativeExecProcess) ownsStatsListener() bool {
 }
 
 func allocateNativeStatsPort(ctx context.Context) (int, error) {
-	listener, err := (net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
 	if err != nil {
 		return 0, errors.New("cannot allocate OlcRTC loopback statistics port")
 	}
@@ -161,7 +161,7 @@ func (d nativeExecDriver) Start(ctx context.Context, plan nativeRoomPlan) (nativ
 			probeCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 			_, probeErr := pollNativeEngineStats(probeCtx, port, roomKey)
 			cancel()
-			if probeErr == nil {
+			if probeErr == nil && process.ownsStatsListener() {
 				return process, nil
 			}
 		}
