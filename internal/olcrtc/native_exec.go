@@ -2,25 +2,80 @@ package olcrtc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
 
-// nativeExecDriver owns only the executables it starts. It neither stops the
-// existing Manager nor changes system services. Its root must be private.
 type nativeExecDriver struct {
 	engine string
 	root   string
 }
 
 type nativeExecProcess struct {
-	process *os.Process
-	done    chan struct{}
+	process    *os.Process
+	done       chan struct{}
+	generation string
+	port       int
+}
+
+func (p *nativeExecProcess) measurementIdentity() (string, int) {
+	return p.generation, p.port
+}
+
+func (p *nativeExecProcess) ownsStatsListener() bool {
+	return p != nil && p.process != nil && p.Running() &&
+		nativeProcessOwnsLoopbackListener(p.process.Pid, p.port)
+}
+
+func allocateNativeStatsPort() (int, error) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return 0, errors.New("cannot allocate OlcRTC loopback statistics port")
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		return 0, errors.New("cannot release OlcRTC statistics port")
+	}
+	return port, nil
+}
+
+func withNativeStatsListen(config []byte, port int) ([]byte, error) {
+	if port < 1 || port > 65535 {
+		return nil, errors.New("invalid OlcRTC statistics port")
+	}
+	if err := validateRoomDocumentKeys(config); err != nil {
+		return nil, errors.New("invalid native OlcRTC room configuration")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(config, &fields); err != nil || fields == nil {
+		return nil, errors.New("native OlcRTC room configuration must be an object")
+	}
+	for key := range fields {
+		if strings.EqualFold(key, "stats") {
+			return nil, errors.New("native OlcRTC statistics listener is already configured")
+		}
+	}
+	stats, err := json.Marshal(struct {
+		Listen string `json:"listen"`
+	}{Listen: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))})
+	if err != nil {
+		return nil, err
+	}
+	fields["stats"] = stats
+	updated, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return nil, errors.New("cannot encode native OlcRTC configuration")
+	}
+	return updated, nil
 }
 
 func (d nativeExecDriver) Start(ctx context.Context, plan nativeRoomPlan) (nativeRoomProcess, error) {
@@ -37,12 +92,24 @@ func (d nativeExecDriver) Start(ctx context.Context, plan nativeRoomPlan) (nativ
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return nil, errors.New("native OlcRTC runtime directory must be private")
 	}
+	port, err := allocateNativeStatsPort()
+	if err != nil {
+		return nil, err
+	}
+	generation, err := randomHex(16)
+	if err != nil {
+		return nil, errors.New("cannot create OlcRTC process generation")
+	}
+	config, err := withNativeStatsListen(plan.config, port)
+	if err != nil {
+		return nil, err
+	}
 	dir, err := os.MkdirTemp(d.root, "room-")
 	if err != nil {
 		return nil, err
 	}
 	configFile := filepath.Join(dir, "room.json")
-	if err := os.WriteFile(configFile, plan.config, 0o600); err != nil {
+	if err := os.WriteFile(configFile, config, 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
@@ -54,7 +121,10 @@ func (d nativeExecDriver) Start(ctx context.Context, plan nativeRoomPlan) (nativ
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	process := &nativeExecProcess{process: cmd.Process, done: make(chan struct{})}
+	process := &nativeExecProcess{
+		process: cmd.Process, done: make(chan struct{}),
+		generation: generation, port: port,
+	}
 	go func() {
 		_ = cmd.Wait()
 		_ = os.RemoveAll(dir)
@@ -66,7 +136,6 @@ func (d nativeExecDriver) Start(ctx context.Context, plan nativeRoomPlan) (nativ
 	case <-process.done:
 		return nil, errors.New("native OlcRTC process exited during startup")
 	case <-ctx.Done():
-		// The supervisor tracks this process and stops it during rollback.
 		return process, ctx.Err()
 	case <-timer.C:
 		return process, nil

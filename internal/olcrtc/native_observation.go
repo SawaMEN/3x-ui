@@ -12,6 +12,7 @@ import (
 type nativeMeasuredRoomProcess interface {
 	nativeRoomProcess
 	measurementIdentity() (generation string, port int)
+	ownsStatsListener() bool
 }
 
 type nativeRoomObservation struct {
@@ -63,7 +64,7 @@ func (s *nativeRoomSupervisor) observe(ctx context.Context, store *nativeAccount
 		}
 		owned := func() bool {
 			currentGeneration, currentPort := process.measurementIdentity()
-			return process.Running() && generation == currentGeneration && port == currentPort
+			return process.Running() && process.ownsStatsListener() && generation == currentGeneration && port == currentPort
 		}
 		stats, err := store.collectEngineUsageChecked(ctx, target, owned)
 		row.Running = process.Running()

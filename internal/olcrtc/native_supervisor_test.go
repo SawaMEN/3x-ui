@@ -2,6 +2,9 @@ package olcrtc
 
 import (
 	"context"
+	"encoding/json"
+	"net"
+	"strconv"
 	"errors"
 	"os"
 	"path/filepath"
@@ -144,9 +147,27 @@ func TestNativeExecDriverLocalLifecycle(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatal("private runtime directory not created")
 	}
-	info, err := os.Stat(filepath.Join(d.root, entries[0].Name(), "room.json"))
+	configPath := filepath.Join(d.root, entries[0].Name(), "room.json")
+	info, err := os.Stat(configPath)
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatal("configuration is not private")
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Stats struct {
+			Listen string `json:"listen"`
+		} `json:"stats"`
+	}
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	generation, port := process.(*nativeExecProcess).measurementIdentity()
+	if generation == "" || port < 1 || port > 65535 ||
+		config.Stats.Listen != net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) {
+		t.Fatal("native process has no private loopback statistics listener")
 	}
 	if err := process.Stop(context.Background()); err != nil || process.Running() {
 		t.Fatal("owned child did not stop")

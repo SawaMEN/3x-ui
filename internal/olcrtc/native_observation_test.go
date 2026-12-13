@@ -29,6 +29,8 @@ func (p *measuredNativeFixture) measurementIdentity() (string, int) {
 	return p.generation, p.port
 }
 
+func (p *measuredNativeFixture) ownsStatsListener() bool { return p.Running() }
+
 func TestNativeObservationAccountsOnlyCurrentProcess(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux directory durability")
