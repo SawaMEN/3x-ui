@@ -41,8 +41,11 @@ func (s *nativeAccountingStore) readEngineObservation(ctx context.Context, targe
 		target.location < 0 || target.port < 1 || target.port > 65535 {
 		return stats, errors.New("invalid OlcRTC measurement target")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return stats, err
+	}
+	defer unlock()
 	current, err := s.read()
 	if err != nil {
 		return stats, err

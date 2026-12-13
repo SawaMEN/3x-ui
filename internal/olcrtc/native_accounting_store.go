@@ -1,22 +1,42 @@
 package olcrtc
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"sync"
+	"strings"
 )
 
 // The native accounting store is deliberately separate from the legacy
-// Manager's configuration. A single owner serializes the whole read/modify/
-// publish transaction. The store is not opened by production startup yet.
+// Manager's configuration. A stable lock file serializes the whole read/
+// modify/publish transaction across separately opened handles and processes.
+// The store is not opened by production startup yet.
 type nativeAccountingStore struct {
-	mu   sync.Mutex
 	path string
 }
 
+func nativeAccountingInsideLegacy(root string) bool {
+	legacy := filepath.Dir(configPath)
+	roots := []string{legacy}
+	if resolved, err := filepath.EvalSymlinks(legacy); err == nil {
+		roots = append(roots, resolved)
+	}
+	for _, base := range roots {
+		rel, err := filepath.Rel(base, root)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *nativeAccountingStore) lock(ctx context.Context) (func(), error) {
+	return lockNativeAccounting(ctx, filepath.Dir(s.path))
+}
+
 func openNativeAccountingStore(root string, initial *roomDocument) (*nativeAccountingStore, error) {
-	if !filepath.IsAbs(root) || filepath.Clean(root) == filepath.Dir(configPath) {
+	if !filepath.IsAbs(root) || nativeAccountingInsideLegacy(filepath.Clean(root)) {
 		return nil, errors.New("native accounting requires a separate absolute directory")
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
@@ -26,7 +46,16 @@ func openNativeAccountingStore(root string, initial *roomDocument) (*nativeAccou
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return nil, errors.New("native accounting directory must be private")
 	}
-	store := &nativeAccountingStore{path: filepath.Join(root, "native-accounting.json")}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil || nativeAccountingInsideLegacy(resolved) {
+		return nil, errors.New("native accounting requires a separate private directory")
+	}
+	store := &nativeAccountingStore{path: filepath.Join(resolved, "native-accounting.json")}
+	unlock, err := store.lock(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if _, err := os.Lstat(store.path); errors.Is(err, os.ErrNotExist) {
 		if initial == nil {
 			return nil, errors.New("missing initial native accounting document")
@@ -58,8 +87,11 @@ func (s *nativeAccountingStore) read() (*roomDocument, error) {
 }
 
 func (s *nativeAccountingStore) account(samples []nativeUsageSample) (*roomDocument, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	current, err := s.read()
 	if err != nil {
 		return nil, err

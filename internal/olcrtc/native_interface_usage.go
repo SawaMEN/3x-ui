@@ -25,8 +25,11 @@ func (s *nativeAccountingStore) collectInterfaceUsage(ctx context.Context, root 
 	if len(assignments) == 0 || len(assignments) > maxNativeUsageCheckpoints {
 		return nil, errors.New("invalid OlcRTC interface accounting batch")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	current, err := s.read()
 	if err != nil {
 		return nil, err
