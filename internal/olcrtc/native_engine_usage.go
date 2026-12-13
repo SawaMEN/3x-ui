@@ -20,7 +20,17 @@ type nativeEngineTarget struct {
 // to the production runtime until process ownership and quota semantics are
 // verified. The legacy Manager configuration is never touched.
 func (s *nativeAccountingStore) collectEngineUsage(ctx context.Context, target nativeEngineTarget) (nativeEngineStats, error) {
+	return s.collectEngineUsageChecked(ctx, target, nil)
+}
+
+// The owner check runs on both sides of the network read. A process that
+// exited during collection must not have a later process's counters
+// attributed to its old generation.
+func (s *nativeAccountingStore) collectEngineUsageChecked(ctx context.Context, target nativeEngineTarget, owned func() bool) (nativeEngineStats, error) {
 	var stats nativeEngineStats
+	if owned != nil && !owned() {
+		return stats, errors.New("OlcRTC measurement process is no longer active")
+	}
 	if !idPattern.MatchString(target.clientID) || !idPattern.MatchString(target.generation) ||
 		target.location < 0 || target.port < 1 || target.port > 65535 {
 		return stats, errors.New("invalid OlcRTC measurement target")
@@ -46,6 +56,9 @@ func (s *nativeAccountingStore) collectEngineUsage(ctx context.Context, target n
 	}
 	if err := ctx.Err(); err != nil {
 		return nativeEngineStats{}, err
+	}
+	if owned != nil && !owned() {
+		return nativeEngineStats{}, errors.New("OlcRTC measurement process changed during collection")
 	}
 	next, err := current.accountNativeUsage([]nativeUsageSample{{
 		ClientID: target.clientID, Location: target.location,

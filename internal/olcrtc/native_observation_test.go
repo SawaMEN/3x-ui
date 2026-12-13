@@ -1,0 +1,107 @@
+package olcrtc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+type measuredNativeFixture struct {
+	fakeNativeRoomProcess
+	generation string
+	port       int
+	active     atomic.Bool
+}
+
+func (p *measuredNativeFixture) Running() bool { return p.active.Load() }
+
+func (p *measuredNativeFixture) measurementIdentity() (string, int) {
+	return p.generation, p.port
+}
+
+func TestNativeObservationAccountsOnlyCurrentProcess(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	doc := testNativeRoomDocument(t)
+	key := doc.config.Clients[0].Locations[0].Endpoint.Key
+	id, err := nativeStatsKeyID(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := openNativeAccountingStore(filepath.Join(t.TempDir(), "private"), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	process := &measuredNativeFixture{generation: "run-1"}
+	process.active.Store(true)
+	var stopDuringRead atomic.Bool
+	var counter atomic.Uint64
+	counter.Store(20)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := counter.Load()
+		if stopDuringRead.Load() {
+			process.active.Store(false)
+		}
+		_, _ = fmt.Fprintf(w, `{"link":"up","keys":{"%s":{"up":%d,"down":0}},"total":{"up":%d,"down":0}}`, id, n, n)
+	}))
+	defer server.Close()
+	process.port = server.Listener.Addr().(*net.TCPAddr).Port
+	s := newNativeRoomSupervisor(nil)
+	roomKey := nativeRoomKey{clientID: "alice"}
+	s.rooms[roomKey] = &nativeRoomEntry{process: process}
+	rows, err := s.observe(context.Background(), store)
+	if err != nil || len(rows) != 1 || !rows[0].StatsAvailable || rows[0].Link != "up" || rows[0].UploadBytes != 20 {
+		t.Fatalf("unexpected observation: %+v, %v", rows, err)
+	}
+	data, err := json.Marshal(rows)
+	if err != nil || strings.Contains(string(data), id) || strings.Contains(string(data), key) || strings.Contains(string(data), "run-1") {
+		t.Fatal("observation exposes internal measurement identity")
+	}
+	current, err := store.read()
+	if err != nil || current.config.Clients[0].Quota.UsedBytes != 143 {
+		t.Fatal("observation did not persist usage")
+	}
+	before, err := os.ReadFile(store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter.Store(40)
+	stopDuringRead.Store(true)
+	rows, err = s.observe(context.Background(), store)
+	if err != nil || len(rows) != 1 || rows[0].StatsAvailable || rows[0].Running || rows[0].Link != "stopped" {
+		t.Fatalf("exited process treated as current: %+v, %v", rows, err)
+	}
+	after, err := os.ReadFile(store.path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("exited process changed usage checkpoint")
+	}
+}
+
+func TestNativeObservationDistinguishesUnavailableAndStopped(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	store, err := openNativeAccountingStore(filepath.Join(t.TempDir(), "private"), testNativeRoomDocument(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newNativeRoomSupervisor(nil)
+	s.rooms[nativeRoomKey{clientID: "alice"}] = &nativeRoomEntry{process: &fakeNativeRoomProcess{running: true}}
+	s.rooms[nativeRoomKey{clientID: "bob"}] = &nativeRoomEntry{process: &fakeNativeRoomProcess{}}
+	rows, err := s.observe(context.Background(), store)
+	if err != nil || len(rows) != 2 || !rows[0].Running || rows[0].Link != "unknown" || rows[0].StatsAvailable ||
+		rows[1].Running || rows[1].Link != "stopped" || rows[1].StatsAvailable {
+		t.Fatalf("incorrect process health: %+v, %v", rows, err)
+	}
+}
