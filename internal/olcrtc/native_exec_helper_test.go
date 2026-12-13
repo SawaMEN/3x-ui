@@ -9,11 +9,12 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"testing"
 )
 
-func init() {
+func TestMain(m *testing.M) {
 	if os.Getenv("OLCRTC_NATIVE_EXEC_HELPER") != "1" {
-		return
+		os.Exit(m.Run())
 	}
 	if len(os.Args) < 2 {
 		os.Exit(2)
