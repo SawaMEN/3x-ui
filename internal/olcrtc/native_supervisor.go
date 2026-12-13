@@ -172,10 +172,13 @@ func (s *nativeRoomSupervisor) restore(ctx context.Context, previous map[nativeR
 	}
 	for _, key := range orderedNativeKeys(previous) {
 		if current, exists := s.rooms[key]; exists {
-			if current != previous[key] {
-				failures = append(failures, errors.New("native OlcRTC rollback blocked by a remaining process"))
+			if current.process.Running() {
+				if current != previous[key] {
+					failures = append(failures, errors.New("native OlcRTC rollback blocked by a remaining process"))
+				}
+				continue
 			}
-			continue
+			delete(s.rooms, key)
 		}
 		if err := s.start(ctx, key, previous[key].plan); err != nil {
 			failures = append(failures, err)
