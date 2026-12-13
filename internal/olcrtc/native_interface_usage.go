@@ -1,0 +1,86 @@
+package olcrtc
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// An assignment must come from the trusted owner of a dedicated interface,
+// never from a client-supplied interface name. The owner must serialize
+// removal/reassignment with collection and retain the final counter reading.
+type nativeInterfaceAssignment struct {
+	clientID   string
+	location   int
+	generation string
+	name       string
+	index      uint64
+	owns       func() bool
+}
+
+// This read-only collector does not create interfaces or apply network
+// settings. The isolation driver must provide the ownership guarantee
+// before this method is used outside tests.
+func (s *nativeAccountingStore) collectInterfaceUsage(ctx context.Context, root string, assignments []nativeInterfaceAssignment, now time.Time) (map[string]nativeQuotaState, error) {
+	if len(assignments) == 0 || len(assignments) > maxNativeUsageCheckpoints {
+		return nil, errors.New("invalid OlcRTC interface accounting batch")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	samples := make([]nativeUsageSample, 0, len(assignments))
+	interfaces := make(map[string]bool)
+	rooms := make(map[nativeRoomKey]bool)
+	for _, a := range assignments {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		key := nativeRoomKey{clientID: a.clientID, location: a.location}
+		if interfaces[a.name] || rooms[key] || a.owns == nil || !a.owns() {
+			return nil, errors.New("duplicate or unowned OlcRTC interface assignment")
+		}
+		interfaces[a.name] = true
+		rooms[key] = true
+		counts, err := readNativeInterfaceCounters(root, a.name, a.index)
+		if err != nil {
+			return nil, err
+		}
+		total, err := counts.total()
+		if err != nil {
+			return nil, err
+		}
+		samples = append(samples, nativeUsageSample{
+			ClientID: a.clientID, Location: a.location,
+			Generation: a.generation, Bytes: total,
+		})
+	}
+	next, err := current.accountNativeUsageFrom(nativeUsageInterface, samples)
+	if err != nil {
+		return nil, err
+	}
+	states := make(map[string]nativeQuotaState, len(next.config.Clients))
+	for _, client := range next.config.Clients {
+		state, err := evaluateNativeQuota(client.Quota, now)
+		if err != nil {
+			return nil, err
+		}
+		states[client.ID] = state
+	}
+	for _, a := range assignments {
+		if !a.owns() {
+			return nil, errors.New("OlcRTC interface assignment changed during collection")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.publish(next); err != nil {
+		return nil, err
+	}
+	// The returned states describe stored quota usage only. No process
+	// is stopped and no hard quota or bandwidth enforcement is implied.
+	return states, nil
+}
