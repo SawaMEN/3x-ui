@@ -27,6 +27,12 @@ func (s *nativeAccountingStore) collectEngineUsage(ctx context.Context, target n
 // exited during collection must not have a later process's counters
 // attributed to its old generation.
 func (s *nativeAccountingStore) collectEngineUsageChecked(ctx context.Context, target nativeEngineTarget, owned func() bool) (nativeEngineStats, error) {
+	return s.readEngineObservation(ctx, target, owned, false)
+}
+
+// Display observations remain available when interface counters are the
+// authoritative accounting source. They must not be added to that ledger.
+func (s *nativeAccountingStore) readEngineObservation(ctx context.Context, target nativeEngineTarget, owned func() bool, displayOnlyForInterface bool) (nativeEngineStats, error) {
 	var stats nativeEngineStats
 	if owned != nil && !owned() {
 		return stats, errors.New("OlcRTC measurement process is no longer active")
@@ -49,6 +55,13 @@ func (s *nativeAccountingStore) collectEngineUsageChecked(ctx context.Context, t
 	if !ok || target.location >= len(current.config.Clients[i].Locations) {
 		return stats, errors.New("unknown OlcRTC measurement target")
 	}
+	source, err := current.nativeAccountingSource()
+	if err != nil {
+		return stats, err
+	}
+	if source == nativeUsageInterface && !displayOnlyForInterface {
+		return stats, errors.New("OlcRTC interface accounting cannot consume engine payload counters")
+	}
 	loc := current.config.Clients[i].Locations[target.location]
 	stats, err = pollNativeEngineStats(ctx, target.port, loc.Endpoint.Key)
 	if err != nil {
@@ -59,6 +72,9 @@ func (s *nativeAccountingStore) collectEngineUsageChecked(ctx context.Context, t
 	}
 	if owned != nil && !owned() {
 		return nativeEngineStats{}, errors.New("OlcRTC measurement process changed during collection")
+	}
+	if source == nativeUsageInterface {
+		return stats, nil
 	}
 	next, err := current.accountNativeUsage([]nativeUsageSample{{
 		ClientID: target.clientID, Location: target.location,

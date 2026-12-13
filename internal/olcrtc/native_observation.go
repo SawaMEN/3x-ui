@@ -65,7 +65,7 @@ func (s *nativeRoomSupervisor) observe(ctx context.Context, store *nativeAccount
 			currentGeneration, currentPort := process.measurementIdentity()
 			return process.Running() && process.ownsStatsListener() && generation == currentGeneration && port == currentPort
 		}
-		stats, err := store.collectEngineUsageChecked(ctx, target, owned)
+		stats, err := store.readEngineObservation(ctx, target, owned, true)
 		row.Running = process.Running()
 		row.ObservedAt = time.Now().UTC()
 		if !row.Running {

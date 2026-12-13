@@ -68,15 +68,9 @@ func (d *roomDocument) accountNativeUsageFrom(source nativeUsageSource, samples 
 	if source != nativeUsageEngine && source != nativeUsageInterface {
 		return nil, errors.New("unknown OlcRTC accounting source")
 	}
-	var previousSource nativeUsageSource
-	if raw, exists := d.fields[nativeUsageSourceField]; exists {
-		if err := json.Unmarshal(raw, &previousSource); err != nil ||
-			(previousSource != nativeUsageEngine && previousSource != nativeUsageInterface) {
-			return nil, errors.New("invalid OlcRTC accounting source")
-		}
-	} else if len(checkpoints) != 0 {
-		// All previously implemented native collectors used engine payload.
-		previousSource = nativeUsageEngine
+	previousSource, err := d.nativeAccountingSource()
+	if err != nil {
+		return nil, err
 	}
 	if previousSource != "" && previousSource != source {
 		return nil, errors.New("OlcRTC accounting source cannot change without a verified migration")
@@ -146,4 +140,30 @@ func (d *roomDocument) accountNativeUsageFrom(source nativeUsageSource, samples 
 		return nil, err
 	}
 	return parseRoomDocument(encoded)
+}
+
+// nativeAccountingSource identifies the ledger's unit without modifying it.
+// Documents with older native checkpoints implicitly contain payload bytes.
+func (d *roomDocument) nativeAccountingSource() (nativeUsageSource, error) {
+	if d == nil {
+		return "", errors.New("missing OlcRTC accounting document")
+	}
+	if raw, exists := d.fields[nativeUsageSourceField]; exists {
+		var source nativeUsageSource
+		if err := json.Unmarshal(raw, &source); err != nil ||
+			(source != nativeUsageEngine && source != nativeUsageInterface) {
+			return "", errors.New("invalid OlcRTC accounting source")
+		}
+		return source, nil
+	}
+	if raw := d.fields[nativeUsageField]; len(raw) != 0 {
+		var checkpoints []nativeUsageCheckpoint
+		if err := json.Unmarshal(raw, &checkpoints); err != nil {
+			return "", errors.New("invalid OlcRTC usage checkpoints")
+		}
+		if len(checkpoints) != 0 {
+			return nativeUsageEngine, nil
+		}
+	}
+	return "", nil
 }
