@@ -1,6 +1,8 @@
 package olcrtc
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -24,6 +26,18 @@ func inspectNativeMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 	var report nativeMigrationReport
 	if d == nil {
 		return report, errors.New("missing OlcRTC room document")
+	}
+	// An absent or null client list is not proof of an empty installation.
+	// Older configurations may store rooms outside the client list.
+	raw, exists := d.fields["clients"]
+	if !exists || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return report, errors.New("OlcRTC configuration has no explicit client list")
+	}
+	if raw := d.fields["locations"]; len(raw) != 0 {
+		var legacy []json.RawMessage
+		if err := json.Unmarshal(raw, &legacy); err != nil || len(legacy) != 0 {
+			return report, errors.New("legacy OlcRTC location layout requires migration support")
+		}
 	}
 	if _, _, err := d.clientRows(); err != nil {
 		return report, err

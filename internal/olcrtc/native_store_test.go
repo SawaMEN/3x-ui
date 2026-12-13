@@ -39,6 +39,15 @@ func TestNativeRoomMigrationSnapshotPreservesAllFields(t *testing.T) {
 	if err := doc.snapshotTo(path); err == nil {
 		t.Fatal("migration overwrote an existing snapshot")
 	}
+	if err := doc.verifySnapshot(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"clients":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := doc.verifySnapshot(path); err == nil {
+		t.Fatal("modified migration snapshot accepted")
+	}
 }
 
 func TestNativeRoomPlansPreserveRoomOptionsAndQuota(t *testing.T) {

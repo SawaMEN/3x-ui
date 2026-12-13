@@ -39,6 +39,9 @@ func parseRoomDocument(data []byte) (*roomDocument, error) {
 	if len(data) > maxRoomDocumentBytes {
 		return nil, errors.New("OlcRTC config is too large")
 	}
+	if err := validateRoomDocumentKeys(data); err != nil {
+		return nil, err
+	}
 	doc := &roomDocument{source: bytes.Clone(data)}
 	if err := json.Unmarshal(data, &doc.fields); err != nil {
 		return nil, err
@@ -87,6 +90,32 @@ func (d *roomDocument) snapshotTo(path string) error {
 	// earlier snapshot or an existing configuration.
 	if err := os.Link(f.Name(), path); err != nil {
 		return fmt.Errorf("publish OlcRTC migration snapshot: %w", err)
+	}
+	if err := d.verifySnapshot(path); err != nil {
+		return err
+	}
+	return syncNativeAccountingDir(filepath.Dir(path))
+}
+
+// Verify the exact original bytes, not a decoded approximation that might
+// lose fields. A damaged snapshot is never accepted for migration.
+func (d *roomDocument) verifySnapshot(path string) error {
+	if d == nil {
+		return errors.New("missing OlcRTC migration source")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("OlcRTC migration snapshot is not private and regular")
+	}
+	snapshot, err := loadRoomDocument(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(snapshot.source, d.source) {
+		return errors.New("OlcRTC migration snapshot differs from the original")
 	}
 	return nil
 }
