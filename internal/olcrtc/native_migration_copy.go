@@ -27,20 +27,12 @@ func prepareNativeMigrationCopy(ctx context.Context, sourcePath, root string, ex
 	if err != nil {
 		return nil, report, err
 	}
-	report, err = inspectNativeMigration(doc, time.Now())
+	report, err = inspectLegacyMigration(doc, time.Now())
 	if err != nil {
 		return nil, report, err
 	}
 	if report.invalid != 0 {
 		return nil, report, errors.New("invalid OlcRTC migration configuration")
-	}
-	// A legacy source must not contain a native ledger; importing it as
-	// legacy data would make the counter baseline ambiguous.
-	if _, ok := doc.fields[nativeUsageField]; ok {
-		return nil, report, errors.New("migration source already contains native checkpoints")
-	}
-	if _, ok := doc.fields[nativeUsageSourceField]; ok {
-		return nil, report, errors.New("migration source already contains native accounting metadata")
 	}
 	checkSource := func() error {
 		current, err := loadRoomDocument(sourcePath)

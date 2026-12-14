@@ -72,6 +72,23 @@ func inspectNativeMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 	return report, nil
 }
 
+// inspectLegacyMigration applies the same source checks to both the panel
+// preview and migration staging. Native checkpoints cannot be imported as
+// legacy data because their counter baseline would be ambiguous.
+func inspectLegacyMigration(d *roomDocument, now time.Time) (nativeMigrationReport, error) {
+	report, err := inspectNativeMigration(d, now)
+	if err != nil {
+		return report, err
+	}
+	if _, ok := d.fields[nativeUsageField]; ok {
+		return report, errors.New("migration source already contains native checkpoints")
+	}
+	if _, ok := d.fields[nativeUsageSourceField]; ok {
+		return report, errors.New("migration source already contains native accounting metadata")
+	}
+	return report, nil
+}
+
 // MigrationCheck is a sanitized configuration-only assessment. It never
 // reports that an automatic cutover is available.
 type MigrationCheck struct {
@@ -94,7 +111,7 @@ func readMigrationCheck() *MigrationCheck {
 	if err != nil {
 		return &MigrationCheck{}
 	}
-	report, err := inspectNativeMigration(doc, time.Now())
+	report, err := inspectLegacyMigration(doc, time.Now())
 	if err != nil {
 		return &MigrationCheck{}
 	}

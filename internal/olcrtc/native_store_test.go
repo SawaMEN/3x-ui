@@ -126,3 +126,25 @@ func TestNativeMigrationRejectsDuplicateRoomAliases(t *testing.T) {
 		t.Fatal("distinct room references were not retained")
 	}
 }
+
+func TestLegacyMigrationAssessmentRejectsNativeAccountingMetadata(t *testing.T) {
+	now := time.Now()
+	plain, err := parseRoomDocument([]byte(`{"clients":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report, err := inspectLegacyMigration(plain, now); err != nil || !report.ready() {
+		t.Fatalf("valid empty legacy document rejected: %+v, %v", report, err)
+	}
+	for _, field := range []string{nativeUsageField, nativeUsageSourceField} {
+		t.Run(field, func(t *testing.T) {
+			doc, err := parseRoomDocument([]byte(`{"clients":[],"` + field + `":null}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := inspectLegacyMigration(doc, now); err == nil {
+				t.Fatal("native accounting metadata accepted as legacy configuration")
+			}
+		})
+	}
+}
