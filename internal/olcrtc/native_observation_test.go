@@ -61,7 +61,7 @@ func TestNativeObservationAccountsOnlyCurrentProcess(t *testing.T) {
 	process.port = server.Listener.Addr().(*net.TCPAddr).Port
 	s := newNativeRoomSupervisor(nil)
 	roomKey := nativeRoomKey{clientID: "alice"}
-	s.rooms[roomKey] = &nativeRoomEntry{process: process}
+	s.rooms[roomKey] = &nativeRoomEntry{process: process, ready: true}
 	rows, err := s.observe(context.Background(), store)
 	if err != nil || len(rows) != 1 || !rows[0].StatsAvailable || rows[0].Link != "up" || rows[0].UploadBytes != 20 {
 		t.Fatalf("unexpected observation: %+v, %v", rows, err)
@@ -105,5 +105,23 @@ func TestNativeObservationDistinguishesUnavailableAndStopped(t *testing.T) {
 	if err != nil || len(rows) != 2 || !rows[0].Running || rows[0].Link != "unknown" || rows[0].StatsAvailable ||
 		rows[1].Running || rows[1].Link != "stopped" || rows[1].StatsAvailable {
 		t.Fatalf("incorrect process health: %+v, %v", rows, err)
+	}
+}
+
+func TestNativeObservationDoesNotAccountIncompleteStart(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	store, err := openNativeAccountingStore(filepath.Join(t.TempDir(), "private"), testNativeRoomDocument(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	process := &measuredNativeFixture{generation: "run-1", port: 1}
+	process.active.Store(true)
+	s := newNativeRoomSupervisor(nil)
+	s.rooms[nativeRoomKey{clientID: "alice"}] = &nativeRoomEntry{process: process}
+	rows, err := s.observe(context.Background(), store)
+	if err != nil || len(rows) != 1 || !rows[0].Running || rows[0].StatsAvailable || rows[0].Link != "unknown" {
+		t.Fatalf("incomplete startup treated as ready: %+v, %v", rows, err)
 	}
 }

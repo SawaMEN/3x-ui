@@ -53,7 +53,7 @@ func (s *nativeRoomSupervisor) observe(ctx context.Context, store *nativeAccount
 			continue
 		}
 		process, ok := room.process.(nativeMeasuredRoomProcess)
-		if !ok {
+		if !room.ready || !ok {
 			rows = append(rows, row)
 			continue
 		}

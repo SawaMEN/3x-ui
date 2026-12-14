@@ -29,6 +29,7 @@ type nativeRoomKey struct {
 type nativeRoomEntry struct {
 	plan    nativeRoomPlan
 	process nativeRoomProcess
+	ready   bool
 }
 
 type nativeRoomSupervisor struct {
@@ -98,10 +99,10 @@ func (s *nativeRoomSupervisor) reconcile(ctx context.Context, plans []nativeRoom
 	}
 	previous := make(map[nativeRoomKey]*nativeRoomEntry)
 	for key, room := range s.rooms {
-		if room.process.Running() {
-			previous[key] = room
-		} else {
+		if !room.process.Running() {
 			delete(s.rooms, key)
+		} else if room.ready {
+			previous[key] = room
 		}
 	}
 	rollback := func(cause error) error {
@@ -112,7 +113,8 @@ func (s *nativeRoomSupervisor) reconcile(ctx context.Context, plans []nativeRoom
 	for _, key := range orderedNativeKeys(s.rooms) {
 		room := s.rooms[key]
 		plan, keep := desired[key]
-		if keep && bytes.Equal(room.plan.config, plan.config) && room.plan.quota == plan.quota {
+		if keep && room.ready && room.process.Running() &&
+			bytes.Equal(room.plan.config, plan.config) && room.plan.quota == plan.quota {
 			continue
 		}
 		if err := s.stop(ctx, key); err != nil {
@@ -138,11 +140,13 @@ func (s *nativeRoomSupervisor) start(ctx context.Context, key nativeRoomKey, pla
 		return err
 	}
 	process, err := s.driver.Start(ctx, plan)
+	ready := err == nil && process != nil && process.Running()
 	if process != nil {
-		// Track even a partially started process, so rollback can stop it.
-		s.rooms[key] = &nativeRoomEntry{plan: plan, process: process}
+		// Track partial starts for cleanup, but never treat them as a
+		// successful generation, including on a later reconciliation.
+		s.rooms[key] = &nativeRoomEntry{plan: plan, process: process, ready: ready}
 	}
-	if err != nil || process == nil || !process.Running() {
+	if !ready {
 		// Driver errors may contain process output or room secrets.
 		return fmt.Errorf("start native OlcRTC room %q/%d failed", key.clientID, key.location+1)
 	}

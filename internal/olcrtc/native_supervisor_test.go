@@ -227,3 +227,44 @@ func TestNativeSupervisorShutdownDoesNotRestartStoppedRooms(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type partialNativeRoomDriver struct {
+	starts  int
+	partial *fakeNativeRoomProcess
+}
+
+func (d *partialNativeRoomDriver) Start(context.Context, nativeRoomPlan) (nativeRoomProcess, error) {
+	d.starts++
+	if d.starts == 1 {
+		d.partial = &fakeNativeRoomProcess{running: true, stopFail: true}
+		return d.partial, errors.New("incomplete startup")
+	}
+	return &fakeNativeRoomProcess{running: true}, nil
+}
+
+func TestNativeSupervisorDoesNotReuseIncompleteStart(t *testing.T) {
+	driver := &partialNativeRoomDriver{}
+	s := newNativeRoomSupervisor(driver)
+	ctx := context.Background()
+	plans := []nativeRoomPlan{nativeTestPlan("alice", "same")}
+	key := nativeRoomKey{clientID: "alice"}
+	if err := s.reconcile(ctx, plans); err == nil {
+		t.Fatal("partial startup reported as successful")
+	}
+	if room := s.rooms[key]; room == nil || room.ready {
+		t.Fatal("partial process lost or marked ready")
+	}
+	if err := s.reconcile(ctx, plans); err == nil || driver.starts != 1 {
+		t.Fatal("partial process reused or duplicated before cleanup")
+	}
+	driver.partial.stopFail = false
+	if err := s.reconcile(ctx, plans); err != nil {
+		t.Fatal(err)
+	}
+	if room := s.rooms[key]; room == nil || !room.ready || driver.starts != 2 || driver.partial.Running() {
+		t.Fatal("partial startup was not replaced after cleanup")
+	}
+	if err := s.shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
