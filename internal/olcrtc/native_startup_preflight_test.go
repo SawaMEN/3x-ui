@@ -74,3 +74,48 @@ func TestNativeStartupPreflightDoesNotActivateOrModifyState(t *testing.T) {
 		t.Fatal("preflight created runtime files")
 	}
 }
+
+func TestNativeArtifactVerificationRejectsUnsafeRecords(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux artifact verification")
+	}
+	root := t.TempDir()
+	engine := filepath.Join(root, "engine")
+	record := filepath.Join(root, "record")
+	binary := []byte("fixture")
+	if err := os.WriteFile(engine, binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	valid := []byte(fmt.Sprintf("%s|%x\n", serverRevision, sha256.Sum256(binary)))
+	for _, data := range [][]byte{nil, bytes.Repeat([]byte("x"), maxNativeEngineRecordBytes+1), valid} {
+		if err := os.WriteFile(record, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := verifyNativeEngineArtifact(context.Background(), engine, record)
+		if bytes.Equal(data, valid) != (err == nil) {
+			t.Fatal("unexpected artifact verification result")
+		}
+	}
+	info, err := os.Lstat(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := os.Open(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if !nativeArtifactUnchanged(record, info, opened) {
+		t.Fatal("unchanged record rejected")
+	}
+	replacement := filepath.Join(root, "replacement")
+	if err := os.WriteFile(replacement, valid, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, record); err != nil {
+		t.Fatal(err)
+	}
+	if nativeArtifactUnchanged(record, info, opened) {
+		t.Fatal("replaced record accepted")
+	}
+}

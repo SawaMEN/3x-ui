@@ -12,7 +12,25 @@ import (
 	"time"
 )
 
-const maxNativeEngineArtifactBytes = 256 << 20
+const (
+	maxNativeEngineArtifactBytes = 256 << 20
+	maxNativeEngineRecordBytes   = 256
+)
+
+// Check the opened file and its current path after reading. This detects
+// replacements and ordinary concurrent edits during inspection; it is not
+// a guarantee against changes after the preflight has returned.
+func nativeArtifactUnchanged(path string, initial os.FileInfo, file *os.File) bool {
+	opened, err := file.Stat()
+	if err != nil {
+		return false
+	}
+	current, err := os.Lstat(path)
+	return err == nil && os.SameFile(initial, opened) && os.SameFile(initial, current) &&
+		initial.Mode() == opened.Mode() && initial.Mode() == current.Mode() &&
+		initial.Size() == opened.Size() && initial.Size() == current.Size() &&
+		initial.ModTime().Equal(opened.ModTime()) && initial.ModTime().Equal(current.ModTime())
+}
 
 // verifyNativeEngineArtifact checks the installer record against the reviewed
 // engine revision and the actual executable without launching it. An old
@@ -22,12 +40,23 @@ func verifyNativeEngineArtifact(ctx context.Context, engine, record string) erro
 		return errors.New("native OlcRTC artifact paths must be absolute")
 	}
 	info, err := os.Lstat(record)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > 256 {
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() <= 0 || info.Size() > maxNativeEngineRecordBytes {
 		return errors.New("native OlcRTC engine record is unavailable or invalid")
 	}
-	data, err := os.ReadFile(record)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	recordFile, err := os.Open(record)
 	if err != nil {
 		return errors.New("native OlcRTC engine record is unavailable")
+	}
+	defer recordFile.Close()
+	if !nativeArtifactUnchanged(record, info, recordFile) {
+		return errors.New("native OlcRTC engine record changed during verification")
+	}
+	data, err := io.ReadAll(io.LimitReader(recordFile, maxNativeEngineRecordBytes+1))
+	if err != nil || int64(len(data)) != info.Size() || !nativeArtifactUnchanged(record, info, recordFile) {
+		return errors.New("native OlcRTC engine record could not be verified")
 	}
 	revision, digest, ok := strings.Cut(strings.TrimSpace(string(data)), "|")
 	if !ok || revision != serverRevision || len(digest) != sha256.Size*2 {
@@ -50,13 +79,12 @@ func verifyNativeEngineArtifact(ctx context.Context, engine, record string) erro
 		return errors.New("native OlcRTC engine executable is unavailable")
 	}
 	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) {
+	if !nativeArtifactUnchanged(engine, info, file) {
 		return errors.New("native OlcRTC engine executable changed during verification")
 	}
 	hash := sha256.New()
 	n, err := io.Copy(hash, io.LimitReader(file, maxNativeEngineArtifactBytes+1))
-	if err != nil || n != info.Size() {
+	if err != nil || n != info.Size() || !nativeArtifactUnchanged(engine, info, file) {
 		return errors.New("native OlcRTC engine executable could not be verified")
 	}
 	if err := ctx.Err(); err != nil {
