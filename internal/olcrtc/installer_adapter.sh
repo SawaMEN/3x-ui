@@ -124,8 +124,22 @@ build_engine() {
 	"$output" --version | grep -F -e "olcrtc $OLCRTC_VERSION" -e "${OLCRTC_REF:0:12}"
 }
 
+# Record the reviewed engine revision and the checksum of the built artifact.
+# Verify the deployed copy before publishing the record. The existing
+# installation transaction owns rollback of this file and both binaries.
+write_engine_revision() {
+	local built="$1" digest deployed
+	digest="$(sha256sum "$built")"
+	digest="${digest%% *}"
+	deployed="$(sha256sum "$MANAGED_BIN_DIR/olcrtc")"
+	[ "$digest" = "${deployed%% *}" ] || return 1
+	printf '%s|%s\n' "$OLCRTC_REF" "$digest" > "$work/engine-revision"
+	install -m 0600 "$work/engine-revision" "$CONFIG_DIR/.3x-ui-engine-revision.new"
+	mv -f "$CONFIG_DIR/.3x-ui-engine-revision.new" "$CONFIG_DIR/.3x-ui-engine-revision"
+}
+
 managed_files() {
-	files=("$MANAGED_BIN_DIR/olcrtc" "$MANAGED_BIN_DIR/olcrtc-manager" "$CONFIG_PATH" "$PANEL_ENV_PATH" "$CONFIG_DIR/.3x-ui-revisions" "$MANAGED_SERVICE_PATH")
+	files=("$MANAGED_BIN_DIR/olcrtc" "$MANAGED_BIN_DIR/olcrtc-manager" "$CONFIG_PATH" "$PANEL_ENV_PATH" "$CONFIG_DIR/.3x-ui-revisions" "$MANAGED_SERVICE_PATH" "$CONFIG_DIR/.3x-ui-engine-revision")
 }
 
 cleanup_transaction() {
@@ -167,7 +181,7 @@ recover_install() {
 		systemctl start olcrtc-manager || failed=1
 	fi
 	[ "$failed" = 0 ] || { stage rollback; return 1; }
-	rm -f -- "$MANAGED_BIN_DIR/olcrtc.new" "$MANAGED_BIN_DIR/olcrtc-manager.new"
+	rm -f -- "$MANAGED_BIN_DIR/olcrtc.new" "$MANAGED_BIN_DIR/olcrtc-manager.new" "$CONFIG_DIR/.3x-ui-engine-revision.new"
 	cleanup_transaction
 }
 
@@ -260,6 +274,7 @@ main() {
 	stage config
 	write_config_if_missing
 	write_panel_env_if_missing
+	write_engine_revision "$work/olcrtc"
 	printf '%s|%s|%s\n' "$PANEL_REF" "$OLCRTC_REF" "$MANAGER_PATCH_VERSION" > "$CONFIG_DIR/.3x-ui-revisions"
 	stage service
 	install_service

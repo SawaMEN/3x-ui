@@ -27,12 +27,13 @@ import (
 )
 
 const (
-	configPath     = "/etc/olcrtc-manager/config.json"
-	envPath        = "/etc/olcrtc-manager/panel.env"
-	revisionPath   = "/etc/olcrtc-manager/.3x-ui-revisions"
-	servicePath    = "/etc/systemd/system/olcrtc-manager.service"
-	installLogPath = "/var/log/3x-ui/olcrtc/install.log"
-	binDir         = "/usr/local/bin"
+	configPath         = "/etc/olcrtc-manager/config.json"
+	envPath            = "/etc/olcrtc-manager/panel.env"
+	revisionPath       = "/etc/olcrtc-manager/.3x-ui-revisions"
+	engineRevisionPath = "/etc/olcrtc-manager/.3x-ui-engine-revision"
+	servicePath        = "/etc/systemd/system/olcrtc-manager.service"
+	installLogPath     = "/var/log/3x-ui/olcrtc/install.log"
+	binDir             = "/usr/local/bin"
 	// Ghostlane v1.0.521 used olcRTC v0.17.0 for its compatibility gate.
 	managerRepo         = "https://github.com/BigDaddy3334/olcrtc-manager-panel.git"
 	serverRepo          = "https://github.com/ghostlane-project/olcrtc.git"
@@ -516,7 +517,7 @@ func remove(ctx context.Context) error {
 	if _, err = run(ctx, "systemctl", "disable", "--now", "olcrtc-manager"); err != nil {
 		return fmt.Errorf("stopping olcrtc-manager: %w", err)
 	}
-	for _, name := range []string{servicePath, "/usr/local/bin/olcrtc-manager", "/usr/local/bin/olcrtc", revisionPath} {
+	for _, name := range []string{servicePath, "/usr/local/bin/olcrtc-manager", "/usr/local/bin/olcrtc", revisionPath, engineRevisionPath} {
 		if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
 			return err
 		}

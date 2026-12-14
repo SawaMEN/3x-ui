@@ -2,6 +2,7 @@ package olcrtc
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -140,6 +141,7 @@ func TestManagedInstallationSmoke(t *testing.T) {
 	if err := waitForManager(ctx); err != nil {
 		t.Fatal(err)
 	}
+	assertEngineArtifactRecord(t, engineRevisionPath, filepath.Join(binDir, "olcrtc"))
 }
 
 func TestMaintenanceRejectsClientOperations(t *testing.T) {
@@ -165,7 +167,7 @@ func TestDeploymentRollbackAndRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			files := []string{bin + "/olcrtc", bin + "/olcrtc-manager", config + "/config.json", config + "/panel.env", config + "/.3x-ui-revisions", unit + "/manager.service"}
+			files := []string{bin + "/olcrtc", bin + "/olcrtc-manager", config + "/config.json", config + "/panel.env", config + "/.3x-ui-revisions", unit + "/manager.service", config + "/.3x-ui-engine-revision"}
 			if failure != "first-install-health" {
 				for i, p := range files {
 					if err := os.WriteFile(p, []byte(fmt.Sprintf("old-%d", i)), 0o600); err != nil {
@@ -215,6 +217,7 @@ manager_ready() { case "$FAILURE" in health|first-install-health) return 1;; cra
 				if err != nil {
 					t.Fatalf("install: %v: %s", err, out)
 				}
+				assertEngineArtifactRecord(t, files[6], files[0])
 			} else if err == nil {
 				t.Fatal("failure ignored")
 			}
@@ -535,5 +538,25 @@ build_engine "$TEST_ROOT/server" "$TEST_ROOT/olcrtc"
 				t.Fatal("engine build created Manager sources")
 			}
 		})
+	}
+}
+
+func assertEngineArtifactRecord(t *testing.T, recordPath, binaryPath string) {
+	t.Helper()
+	record, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(binaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%s|%x\n", serverRevision, sha256.Sum256(binary))
+	if string(record) != want {
+		t.Fatal("engine revision record does not match deployed artifact")
+	}
+	info, err := os.Stat(recordPath)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatal("engine revision record is not private")
 	}
 }
