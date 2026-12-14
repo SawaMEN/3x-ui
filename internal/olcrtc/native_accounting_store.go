@@ -87,7 +87,23 @@ func (s *nativeAccountingStore) read() (*roomDocument, error) {
 }
 
 func (s *nativeAccountingStore) account(samples []nativeUsageSample) (*roomDocument, error) {
-	unlock, err := s.lock(context.Background())
+	return s.mutate(context.Background(), func(current *roomDocument) (*roomDocument, error) {
+		return current.accountNativeUsage(samples)
+	})
+}
+
+// updateClient persists an already validated editor candidate without replacing
+// counters recorded by another store handle. It does not activate room changes;
+// production lifecycle integration must coordinate persistence and reconciliation.
+func (s *nativeAccountingStore) updateClient(ctx context.Context, id string, loc Location, quota *Quota) (*roomDocument, error) {
+	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
+		return current.updateNativeClient(id, loc, quota)
+	})
+}
+
+// Every native document mutation reads the latest state under the same lock.
+func (s *nativeAccountingStore) mutate(ctx context.Context, edit func(*roomDocument) (*roomDocument, error)) (*roomDocument, error) {
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -96,8 +112,11 @@ func (s *nativeAccountingStore) account(samples []nativeUsageSample) (*roomDocum
 	if err != nil {
 		return nil, err
 	}
-	next, err := current.accountNativeUsage(samples)
+	next, err := edit(current)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := s.publish(next); err != nil {
