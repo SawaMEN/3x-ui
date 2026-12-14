@@ -110,3 +110,76 @@ func TestNativeAccountingStoreClientEditPreservesLatestUsage(t *testing.T) {
 		t.Fatal("failed edit changed stored data")
 	}
 }
+
+func TestNativeAccountingStoreClientLifecycle(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "private")
+	initial := testNativeRoomDocument(t)
+	store, err := openNativeAccountingStore(root, initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := openNativeAccountingStore(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob := initial.config.Clients[0]
+	bob.ID = "bob"
+	bob.Quota = Quota{}
+	if _, err := store.createClient(ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.createClient(ctx, bob); err == nil {
+		t.Fatal("duplicate client accepted")
+	}
+	sample := nativeUsageSample{ClientID: "alice", Generation: "run-1", Bytes: 100}
+	if _, err := second.account([]nativeUsageSample{sample}); err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := store.rotateClientKey(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice := rotated.config.Clients[0]
+	if alice.Quota.UsedBytes != 223 || alice.Locations[0].Endpoint.Key == initial.config.Clients[0].Locations[0].Endpoint.Key {
+		t.Fatal("rotation lost usage or retained old key")
+	}
+	if _, err := second.account([]nativeUsageSample{sample}); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := store.deleteClient(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deleted.config.Clients) != 1 || deleted.config.Clients[0].ID != "bob" {
+		t.Fatal("deletion changed an unrelated client")
+	}
+	before, err := os.ReadFile(store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.createClient(ctx, alice); err == nil {
+		t.Fatal("client identity with retained usage history reused")
+	}
+	if _, err := second.account([]nativeUsageSample{sample}); err == nil {
+		t.Fatal("deleted client usage accepted")
+	}
+	if _, err := second.deleteClient(ctx, "alice"); err == nil {
+		t.Fatal("missing client deleted")
+	}
+	after, err := os.ReadFile(store.path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("failed lifecycle operation modified stored state")
+	}
+	reopened, err := openNativeAccountingStore(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := reopened.read()
+	if err != nil || !bytes.Equal(saved.fields[nativeUsageField], deleted.fields[nativeUsageField]) {
+		t.Fatal("reopening lost retained accounting checkpoints")
+	}
+}

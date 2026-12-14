@@ -2,6 +2,7 @@ package olcrtc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -98,6 +99,43 @@ func (s *nativeAccountingStore) account(samples []nativeUsageSample) (*roomDocum
 func (s *nativeAccountingStore) updateClient(ctx context.Context, id string, loc Location, quota *Quota) (*roomDocument, error) {
 	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
 		return current.updateNativeClient(id, loc, quota)
+	})
+}
+
+// createClient persists an already validated client in the native store only.
+func (s *nativeAccountingStore) createClient(ctx context.Context, client Client) (*roomDocument, error) {
+	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
+		// A deleted identity with retained counters must not be assigned to
+		// another client until an explicit ledger retirement policy exists.
+		if raw := current.fields[nativeUsageField]; len(raw) != 0 {
+			var checkpoints []nativeUsageCheckpoint
+			if err := json.Unmarshal(raw, &checkpoints); err != nil {
+				return nil, errors.New("invalid OlcRTC usage checkpoints")
+			}
+			for _, checkpoint := range checkpoints {
+				if checkpoint.ClientID == client.ID {
+					return nil, errors.New("OlcRTC client ID has retained usage history")
+				}
+			}
+		}
+		return current.createNativeClient(client)
+	})
+}
+
+// deleteClient removes stored configuration only. The caller must stop the
+// client's processes and flush final usage before invoking this operation.
+// Historical checkpoints remain in the document.
+func (s *nativeAccountingStore) deleteClient(ctx context.Context, id string) (*roomDocument, error) {
+	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
+		return current.deleteNativeClient(id)
+	})
+}
+
+// rotateClientKey stores the replacement without changing accounting history.
+// The caller is responsible for coordinating the running service.
+func (s *nativeAccountingStore) rotateClientKey(ctx context.Context, id string) (*roomDocument, error) {
+	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
+		return current.rotateNativeClientKey(id)
 	})
 }
 
