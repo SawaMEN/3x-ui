@@ -71,3 +71,29 @@ func mergeClientEdit(clients []Client, id string, input ClientInput) (ClientInpu
 	}
 	return input, nil
 }
+
+func ensureClientID(input *ClientInput) error {
+	input.ClientID = strings.TrimSpace(input.ClientID)
+	if input.ClientID == "" {
+		suffix, err := randomHex(8)
+		if err != nil {
+			return err
+		}
+		input.ClientID = "user-" + suffix
+	}
+	return nil
+}
+
+// normalizeClientInput applies shared validation and defaults without making
+// assumptions about which backend owns the room.
+func normalizeClientInput(input *ClientInput, defaults Defaults) error {
+	if err := normalize(input, defaults); err != nil {
+		return err
+	}
+	if input.Options == nil {
+		options := defaults.Options
+		options.UDP = options.UDP && supportsUDP(input.Carrier, input.Transport)
+		input.Options = &options
+	}
+	return nil
+}

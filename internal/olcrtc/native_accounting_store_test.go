@@ -183,3 +183,61 @@ func TestNativeAccountingStoreClientLifecycle(t *testing.T) {
 		t.Fatal("reopening lost retained accounting checkpoints")
 	}
 }
+
+func TestNativeAccountingStorePanelInput(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "private")
+	initial := testNativeRoomDocument(t)
+	store, err := openNativeAccountingStore(root, initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults := defaultSettings()
+	created, err := store.createClientInput(ctx, ClientInput{
+		ClientID: "bob",
+		RoomID:   "https://meet.example.org/other",
+		Quota:    &Quota{TrafficGB: 2, UsedBytes: 999, UsedGB: 999},
+	}, defaults)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob := created.config.Clients[1]
+	if bob.ID != "bob" || bob.Quota.TrafficGB != 2 || bob.Quota.UsedBytes != 0 ||
+		bob.Quota.UsedGB != 0 || len(bob.Locations[0].Endpoint.Key) != 64 ||
+		bob.Locations[0].Transport.Type != defaults.Transport {
+		t.Fatal("new client did not receive validated defaults or clean accounting")
+	}
+	if _, err := store.account([]nativeUsageSample{{ClientID: "alice", Generation: "run-1", Bytes: 100}}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.updateClientInput(ctx, "alice", ClientInput{
+		Name:  "Edited",
+		Quota: &Quota{UsedBytes: 999},
+	}, defaults)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice := updated.config.Clients[0]
+	if alice.Quota.UsedBytes != 223 || alice.Quota.TrafficGB != 0 ||
+		alice.Locations[0].Name != "Edited" ||
+		alice.Locations[0].Endpoint != initial.config.Clients[0].Locations[0].Endpoint {
+		t.Fatal("partial edit lost saved identity, room or usage")
+	}
+	before, err := os.ReadFile(store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.updateClientInput(ctx, "alice", ClientInput{DNS: "invalid"}, defaults); err == nil {
+		t.Fatal("invalid editor input accepted")
+	}
+	if _, err := store.createClientInput(ctx, ClientInput{ClientID: "unresolved", Carrier: "salutejazz"}, defaults); err == nil {
+		t.Fatal("unresolved external room accepted")
+	}
+	after, err := os.ReadFile(store.path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("invalid request changed stored state")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // The native accounting store is deliberately separate from the legacy
@@ -136,6 +137,68 @@ func (s *nativeAccountingStore) deleteClient(ctx context.Context, id string) (*r
 func (s *nativeAccountingStore) rotateClientKey(ctx context.Context, id string) (*roomDocument, error) {
 	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
 		return current.rotateNativeClientKey(id)
+	})
+}
+
+// nativeLocationFromInput converts validated editor fields to the stored
+// representation. An external room must be resolved before persistence.
+func nativeLocationFromInput(input ClientInput) (Location, error) {
+	if input.RoomID == "" || input.Options == nil {
+		return Location{}, errors.New("OlcRTC room settings are incomplete")
+	}
+	loc := Location{Name: input.Name, Carrier: input.Carrier, DNS: input.DNS, Options: *input.Options}
+	loc.Endpoint.RoomID = input.RoomID
+	loc.Endpoint.Key = input.Key
+	loc.Transport.Type = input.Transport
+	if _, err := renderNativeRoom(loc, "/native-validation"); err != nil {
+		return Location{}, err
+	}
+	return loc, nil
+}
+
+// createClientInput and updateClientInput adapt panel requests to the native
+// store without contacting the legacy API. They are storage-only operations;
+// the production controller must not use them before runtime integration.
+func (s *nativeAccountingStore) createClientInput(ctx context.Context, input ClientInput, defaults Defaults) (*roomDocument, error) {
+	if err := ensureClientID(&input); err != nil {
+		return nil, err
+	}
+	if err := normalizeClientInput(&input, defaults); err != nil {
+		return nil, err
+	}
+	loc, err := nativeLocationFromInput(input)
+	if err != nil {
+		return nil, err
+	}
+	client := Client{ID: input.ClientID, Refresh: input.Refresh, Locations: []Location{loc}}
+	if input.Quota != nil {
+		client.Quota = *input.Quota
+		client.Quota.UsedBytes = 0
+		client.Quota.UsedGB = 0
+	}
+	if _, err := evaluateNativeQuota(client.Quota, time.Time{}); err != nil {
+		return nil, err
+	}
+	return s.createClient(ctx, client)
+}
+
+func (s *nativeAccountingStore) updateClientInput(ctx context.Context, id string, input ClientInput, defaults Defaults) (*roomDocument, error) {
+	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
+		merged, err := mergeClientEdit(current.config.Clients, id, input)
+		if err != nil {
+			return nil, err
+		}
+		if err := normalizeClientInput(&merged, defaults); err != nil {
+			return nil, err
+		}
+		loc, err := nativeLocationFromInput(merged)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := evaluateNativeQuota(*merged.Quota, time.Time{}); err != nil {
+			return nil, err
+		}
+		return current.updateNativeClient(id, loc, merged.Quota)
 	})
 }
 

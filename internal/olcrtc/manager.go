@@ -763,13 +763,8 @@ func CreateClient(ctx context.Context, input ClientInput) (ClientInput, error) {
 		return input, err
 	}
 	defer operationMu.RUnlock()
-	input.ClientID = strings.TrimSpace(input.ClientID)
-	if input.ClientID == "" {
-		suffix, err := randomHex(8)
-		if err != nil {
-			return input, err
-		}
-		input.ClientID = "user-" + suffix
+	if err := ensureClientID(&input); err != nil {
+		return input, err
 	}
 	defaults, err := readDefaults(defaultsPath())
 	if err != nil {
@@ -817,13 +812,8 @@ func prepareRoom(ctx context.Context, input *ClientInput, defaults Defaults) err
 	if !installed() {
 		return errors.New("OlcRTC is not installed")
 	}
-	if err := normalize(input, defaults); err != nil {
+	if err := normalizeClientInput(input, defaults); err != nil {
 		return err
-	}
-	if input.Options == nil {
-		options := defaults.Options
-		options.UDP = options.UDP && supportsUDP(input.Carrier, input.Transport)
-		input.Options = &options
 	}
 	provider, _ := findProvider(input.Carrier)
 	hasRoomOptions := input.Options != nil && *input.Options != (RoomOptions{})
