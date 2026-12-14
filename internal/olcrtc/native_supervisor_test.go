@@ -383,3 +383,40 @@ func TestNativeSupervisorDoesNotCommitFailedProcessChange(t *testing.T) {
 		t.Fatal("failed process change did not restore previous room")
 	}
 }
+
+func TestNativeSupervisorUncertainPublicationBlocksFurtherChanges(t *testing.T) {
+	ctx := context.Background()
+	driver := &fakeNativeRoomDriver{}
+	s := newNativeRoomSupervisor(driver)
+	alice, bob := nativeTestPlan("alice", "old"), nativeTestPlan("bob", "unchanged")
+	if err := s.reconcile(ctx, []nativeRoomPlan{alice, bob}); err != nil {
+		t.Fatal(err)
+	}
+	bobKey := nativeRoomKey{clientID: "bob"}
+	previousBob := s.rooms[bobKey]
+	alice.config = []byte("new")
+	bob.quota.UsedBytes = 20
+	err := s.reconcileWithCommit(ctx, []nativeRoomPlan{alice, bob}, func() error {
+		return errors.Join(errNativePublicationUncertain, errors.New("private storage path"))
+	})
+	if !errors.Is(err, errNativePublicationUncertain) || strings.Contains(err.Error(), "private storage path") {
+		t.Fatal("uncertain publication was not safely reported")
+	}
+	key := nativeRoomKey{clientID: "alice"}
+	room := s.rooms[key]
+	if room == nil || !room.process.Running() || string(room.plan.config) != "new" ||
+		s.rooms[bobKey] != previousBob || previousBob.plan.quota.UsedBytes != 20 {
+		t.Fatal("visible configuration was rolled back or metadata lost")
+	}
+	called := false
+	err = s.reconcileWithCommit(ctx, nil, func() error {
+		called = true
+		return nil
+	})
+	if !errors.Is(err, errNativePublicationUncertain) || called || s.rooms[key] != room || len(driver.starts) != 3 {
+		t.Fatal("uncertain supervisor allowed another change")
+	}
+	if err := s.shutdown(ctx); err != nil || len(s.rooms) != 0 {
+		t.Fatal("uncertain publication prevented shutdown")
+	}
+}

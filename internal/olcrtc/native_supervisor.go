@@ -37,6 +37,9 @@ type nativeRoomSupervisor struct {
 	driver nativeRoomDriver
 	rooms  map[nativeRoomKey]*nativeRoomEntry
 	closed bool
+	// A visible but not durably confirmed publication blocks further
+	// reconciliation until a lifecycle owner recovers the saved state.
+	publicationUncertain bool
 }
 
 func newNativeRoomSupervisor(driver nativeRoomDriver) *nativeRoomSupervisor {
@@ -107,8 +110,10 @@ func (s *nativeRoomSupervisor) reconcile(ctx context.Context, plans []nativeRoom
 // reconcileWithCommit allows the lifecycle owner to commit a prepared
 // document only after its process changes succeed. The callback runs under
 // the supervisor lock and must not call the supervisor. It must either
-// commit durably or return an error with the old document still authoritative.
-// An ambiguous storage failure must be resolved by the caller before use.
+// commit durably, return a failure with the old document still authoritative,
+// or return errNativePublicationUncertain if the new document is visible
+// but durability is unconfirmed. In the last case, retain the new processes
+// and block further reconciliation until recovery. Shutdown remains allowed.
 // This primitive does not flush accounting or enable production cutover.
 func (s *nativeRoomSupervisor) reconcileWithCommit(ctx context.Context, plans []nativeRoomPlan, commit func() error) error {
 	desired, err := nativeDesiredRooms(plans)
@@ -119,6 +124,9 @@ func (s *nativeRoomSupervisor) reconcileWithCommit(ctx context.Context, plans []
 	defer s.mu.Unlock()
 	if s.closed {
 		return errors.New("native OlcRTC supervisor is shutting down")
+	}
+	if s.publicationUncertain {
+		return errNativePublicationUncertain
 	}
 	if s.driver == nil {
 		return errors.New("native OlcRTC driver is unavailable")
@@ -166,12 +174,20 @@ func (s *nativeRoomSupervisor) reconcileWithCommit(ctx context.Context, plans []
 	}
 	if commit != nil {
 		if err := commit(); err != nil {
-			// Storage errors may include private paths or details.
-			return rollback(errors.New("commit native OlcRTC configuration failed"))
+			if !errors.Is(err, errNativePublicationUncertain) {
+				// Storage errors may include private paths or details.
+				return rollback(errors.New("commit native OlcRTC configuration failed"))
+			}
+			// The new document is already visible. Restoring the old
+			// generation would make runtime disagree with storage.
+			s.publicationUncertain = true
 		}
 	}
 	for key, plan := range desired {
 		s.rooms[key].plan.quota = plan.quota
+	}
+	if s.publicationUncertain {
+		return errNativePublicationUncertain
 	}
 	return nil
 }
