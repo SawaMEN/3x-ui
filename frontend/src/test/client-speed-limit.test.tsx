@@ -83,7 +83,7 @@ it.each(['mieru', 'sudoku'] as const)(
   async (protocol) => {
     open(undefined, protocol);
     expect(
-      (await screen.findByRole('switch', { name: 'Limit traffic speed' }) as HTMLButtonElement)
+      ((await screen.findByRole('switch', { name: 'Limit traffic speed' })) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
   },

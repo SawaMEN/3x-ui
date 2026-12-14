@@ -118,7 +118,9 @@ export default function OlcRTCProtocol({
                     })
                   : t('pages.inbounds.olcrtc.migrationUnavailable')}
               </Typography.Text>
-              <Typography.Text>{t('pages.inbounds.olcrtc.migrationRuntimePending')}</Typography.Text>
+              <Typography.Text>
+                {t('pages.inbounds.olcrtc.migrationRuntimePending')}
+              </Typography.Text>
             </Flex>
           }
           action={
