@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"time"
 )
 
 // nativeConfigurationService coordinates configuration storage and local
@@ -70,4 +71,28 @@ func (s *nativeConfigurationService) applyMetadataEdit(ctx context.Context, expe
 		supervisor.rooms[key].plan.quota = plan.quota
 	}
 	return saved, nil
+}
+
+// shutdownWithCheckpoint attempts to save the last available counters before
+// closing admission and stopping owned processes. It is not a final drain:
+// the engine may report additional bytes only when a flow ends. Failed
+// accounting never prevents shutdown. The caller supplies a fresh bounded
+// shutdown context, independent of the cancelled accounting loop.
+func (s *nativeConfigurationService) shutdownWithCheckpoint(ctx context.Context, checkpointTimeout time.Duration) error {
+	if s == nil || s.supervisor == nil || s.store == nil || checkpointTimeout <= 0 {
+		return errors.New("invalid native OlcRTC shutdown configuration")
+	}
+	supervisor := s.supervisor
+	supervisor.mu.Lock()
+	defer supervisor.mu.Unlock()
+	var checkpointErr error
+	if !supervisor.closed && len(supervisor.rooms) != 0 {
+		checkpointCtx, cancel := context.WithTimeout(ctx, checkpointTimeout)
+		_, checkpointErr = supervisor.checkpointRunningRoomsLocked(checkpointCtx, s.store)
+		cancel()
+		if checkpointErr != nil && !errors.Is(checkpointErr, errNativePublicationUncertain) {
+			checkpointErr = errors.New("last available OlcRTC accounting checkpoint failed")
+		}
+	}
+	return errors.Join(checkpointErr, supervisor.shutdownLocked(ctx))
 }

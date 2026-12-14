@@ -37,6 +37,12 @@ func (s *nativeRoomSupervisor) observe(ctx context.Context, store *nativeAccount
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return nil, errors.New("native OlcRTC supervisor is shutting down")
+	}
+	if s.publicationUncertain {
+		return nil, errNativePublicationUncertain
+	}
 	rows := make([]nativeRoomObservation, 0, len(s.rooms))
 	for _, key := range orderedNativeKeys(s.rooms) {
 		if err := ctx.Err(); err != nil {
@@ -66,6 +72,10 @@ func (s *nativeRoomSupervisor) observe(ctx context.Context, store *nativeAccount
 			return process.Running() && process.ownsStatsListener() && generation == currentGeneration && port == currentPort
 		}
 		stats, err := store.readEngineObservation(ctx, target, owned, true)
+		if errors.Is(err, errNativePublicationUncertain) {
+			s.publicationUncertain = true
+			return rows, errNativePublicationUncertain
+		}
 		row.Running = process.Running()
 		row.ObservedAt = time.Now().UTC()
 		if !row.Running {
@@ -93,6 +103,11 @@ func (s *nativeRoomSupervisor) checkpointRunningRooms(ctx context.Context, store
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.checkpointRunningRoomsLocked(ctx, store)
+}
+
+// Caller holds the supervisor lock for collection and subsequent shutdown.
+func (s *nativeRoomSupervisor) checkpointRunningRoomsLocked(ctx context.Context, store *nativeAccountingStore) (*roomDocument, error) {
 	if s.closed {
 		return nil, errors.New("native OlcRTC supervisor is shutting down")
 	}

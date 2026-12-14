@@ -315,6 +315,10 @@ func (s *nativeRoomSupervisor) restore(ctx context.Context, previous map[nativeR
 func (s *nativeRoomSupervisor) shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.shutdownLocked(ctx)
+}
+
+func (s *nativeRoomSupervisor) shutdownLocked(ctx context.Context) error {
 	s.closed = true
 	var failures []error
 	for _, key := range orderedNativeKeys(s.rooms) {

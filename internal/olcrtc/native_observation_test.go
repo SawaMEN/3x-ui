@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type measuredNativeFixture struct {
@@ -173,5 +175,69 @@ func TestNativeSupervisorCheckpointsOwnedRooms(t *testing.T) {
 	after, err := store.read()
 	if err != nil || !bytes.Equal(before.source, after.source) || calls.Load() != 2 {
 		t.Fatal("rejected checkpoint contacted engine or changed stored data")
+	}
+}
+
+func TestNativeObservationAndShutdownRespectDurabilityFault(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	ctx := context.Background()
+	doc := testNativeRoomDocument(t)
+	store, err := openNativeAccountingStore(filepath.Join(t.TempDir(), "private"), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		calls.Add(1)
+	}))
+	defer server.Close()
+	s := newNativeRoomSupervisor(nil)
+	process := &measuredNativeFixture{generation: "run-1", port: server.Listener.Addr().(*net.TCPAddr).Port}
+	process.active.Store(true)
+	s.rooms[nativeRoomKey{clientID: "alice"}] = &nativeRoomEntry{process: process, ready: true}
+	s.publicationUncertain = true
+	if _, err := s.observe(ctx, store); !errors.Is(err, errNativePublicationUncertain) {
+		t.Fatal("observation allowed after uncertain publication")
+	}
+	// A non-measuring fixture is sufficient to check that shutdown still
+	// stops owned processes when accounting cannot safely proceed.
+	owned := &fakeNativeRoomProcess{running: true}
+	s.rooms[nativeRoomKey{clientID: "alice"}] = &nativeRoomEntry{process: owned, ready: true}
+	service := &nativeConfigurationService{store: store, supervisor: s}
+	if err := service.shutdownWithCheckpoint(ctx, time.Second); !errors.Is(err, errNativePublicationUncertain) {
+		t.Fatal("shutdown hid the accounting durability fault")
+	}
+	if owned.Running() || !s.closed || calls.Load() != 0 {
+		t.Fatal("shutdown failed to stop owned processes or polled after fault")
+	}
+	after, err := store.read()
+	if err != nil || !bytes.Equal(after.source, doc.source) {
+		t.Fatal("faulted observation changed accounting")
+	}
+	if err := service.shutdownWithCheckpoint(ctx, time.Second); err != nil {
+		t.Fatal("shutdown retry failed")
+	}
+}
+
+func TestNativeShutdownStopsRoomsWhenCheckpointUnavailable(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	ctx := context.Background()
+	store, err := openNativeAccountingStore(filepath.Join(t.TempDir(), "private"), testNativeRoomDocument(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newNativeRoomSupervisor(nil)
+	process := &fakeNativeRoomProcess{running: true}
+	s.rooms[nativeRoomKey{clientID: "alice"}] = &nativeRoomEntry{process: process, ready: true}
+	service := &nativeConfigurationService{store: store, supervisor: s}
+	if err := service.shutdownWithCheckpoint(ctx, time.Second); err == nil {
+		t.Fatal("shutdown hid unavailable accounting")
+	}
+	if process.Running() || !s.closed || len(s.rooms) != 0 {
+		t.Fatal("accounting failure prevented shutdown")
 	}
 }
