@@ -31,10 +31,14 @@ export default function OlcRTCProtocol({
         throw new Error(response.msg || t('pages.settings.olcrtc.restartFailed'));
       }
     },
-    onSettled: async () => { await refreshStatus(); },
+    onSettled: async () => {
+      await refreshStatus();
+    },
   });
   const busy = Boolean(status?.busy || startService.isPending);
-  const canStart = Boolean(status?.installed && status.managed && status.supported && !status.running && !statusError);
+  const canStart = Boolean(
+    status?.installed && status.managed && status.supported && !status.running && !statusError,
+  );
   const componentsLink = (
     <Link to="/settings#advanced/components">{t('pages.settings.advanced.components')}</Link>
   );
@@ -42,13 +46,16 @@ export default function OlcRTCProtocol({
     <Alert
       type={statusError ? 'error' : 'info'}
       showIcon
-      title={statusError?.message || t(
-        busy
-          ? 'pages.inbounds.olcrtc.serviceBusy'
-          : status?.installed
-            ? 'pages.inbounds.olcrtc.serviceStopped'
-            : 'pages.inbounds.olcrtc.notInstalled',
-      )}
+      title={
+        statusError?.message ||
+        t(
+          busy
+            ? 'pages.inbounds.olcrtc.serviceBusy'
+            : status?.installed
+              ? 'pages.inbounds.olcrtc.serviceStopped'
+              : 'pages.inbounds.olcrtc.notInstalled',
+        )
+      }
       action={
         busy ? undefined : (
           <Flex gap={8} wrap align="center">
@@ -91,11 +98,7 @@ export default function OlcRTCProtocol({
   return (
     <Flex vertical gap={12}>
       {(startService.error || status.error) && (
-        <Alert
-          type="error"
-          showIcon
-          title={startService.error?.message || status.error}
-        />
+        <Alert type="error" showIcon title={startService.error?.message || status.error} />
       )}
       {status.migrationCheck && (
         <Alert

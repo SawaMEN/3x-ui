@@ -44,7 +44,10 @@ beforeEach(() => {
   vi.spyOn(HttpUtil, 'get').mockImplementation(async (url) => {
     const path = String(url);
     if (path === '/panel/api/olcrtc/status') {
-      return { success: true, obj: { installed, running, managed: true, supported: true, busy: false } } as never;
+      return {
+        success: true,
+        obj: { installed, running, managed: true, supported: true, busy: false },
+      } as never;
     }
     if (path === '/panel/api/hosts/list' || path === '/panel/api/nodes/list')
       return { success: true, obj: [] } as never;
