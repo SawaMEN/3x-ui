@@ -323,3 +323,63 @@ func TestNativeSupervisorReconcileDocumentPreservesRoomsOnInvalidSnapshot(t *tes
 		t.Fatal("explicit empty client list was not applied")
 	}
 }
+
+func TestNativeSupervisorCommitFailureRestoresPreviousGeneration(t *testing.T) {
+	ctx := context.Background()
+	driver := &fakeNativeRoomDriver{}
+	s := newNativeRoomSupervisor(driver)
+	alice, bob := nativeTestPlan("alice", "old"), nativeTestPlan("bob", "unchanged")
+	bob.quota.UsedBytes = 10
+	if err := s.reconcile(ctx, []nativeRoomPlan{alice, bob}); err != nil {
+		t.Fatal(err)
+	}
+	bobKey := nativeRoomKey{clientID: "bob"}
+	previousBob := s.rooms[bobKey]
+	alice.config = []byte("new")
+	bob.quota.UsedBytes = 20
+	commits := 0
+	err := s.reconcileWithCommit(ctx, []nativeRoomPlan{alice, bob}, func() error {
+		commits++
+		return errors.New("private storage path")
+	})
+	if err == nil || strings.Contains(err.Error(), "private storage path") || commits != 1 {
+		t.Fatal("commit failure was not safely reported")
+	}
+	room := s.rooms[nativeRoomKey{clientID: "alice"}]
+	if room == nil || !room.process.Running() || string(room.plan.config) != "old" ||
+		s.rooms[bobKey] != previousBob || previousBob.plan.quota.UsedBytes != 10 {
+		t.Fatal("failed commit did not restore previous generation and metadata")
+	}
+	if err := s.reconcileWithCommit(ctx, []nativeRoomPlan{alice, bob}, func() error {
+		commits++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if commits != 2 || s.rooms[bobKey] != previousBob || previousBob.plan.quota.UsedBytes != 20 ||
+		string(s.rooms[nativeRoomKey{clientID: "alice"}].plan.config) != "new" {
+		t.Fatal("successful commit did not retain the new generation")
+	}
+}
+
+func TestNativeSupervisorDoesNotCommitFailedProcessChange(t *testing.T) {
+	ctx := context.Background()
+	driver := &fakeNativeRoomDriver{failFor: "bad"}
+	s := newNativeRoomSupervisor(driver)
+	old := nativeTestPlan("alice", "old")
+	if err := s.reconcile(ctx, []nativeRoomPlan{old}); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	err := s.reconcileWithCommit(ctx, []nativeRoomPlan{nativeTestPlan("alice", "bad")}, func() error {
+		called = true
+		return nil
+	})
+	if err == nil || called {
+		t.Fatal("failed process change reached storage commit")
+	}
+	room := s.rooms[nativeRoomKey{clientID: "alice"}]
+	if room == nil || !room.process.Running() || string(room.plan.config) != "old" {
+		t.Fatal("failed process change did not restore previous room")
+	}
+}
