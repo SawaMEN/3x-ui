@@ -3,9 +3,13 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import InboundFormModal from '@/pages/inbounds/form/InboundFormModal';
-import OlcRTCClients from '@/pages/inbounds/form/protocols/olcrtc/OlcRTCClients';
+import InboundsPage from '@/pages/inbounds/InboundsPage';
+import { keys } from '@/api/queryKeys';
 import { ClipboardManager, HttpUtil } from '@/utils';
-import { renderWithProviders } from './test-utils';
+import { makeTestQueryClient, renderWithProviders } from './test-utils';
+
+vi.mock('@/layouts/AppSidebar', () => ({ default: () => null }));
+vi.mock('@/hooks/useWebSocket', () => ({ useWebSocket: () => undefined }));
 
 let installed: boolean;
 let running: boolean;
@@ -42,6 +46,8 @@ beforeEach(() => {
     if (path === '/panel/api/olcrtc/status') {
       return { success: true, obj: { installed, running, managed: true, busy: false } } as never;
     }
+    if (path === '/panel/api/hosts/list' || path === '/panel/api/nodes/list')
+      return { success: true, obj: [] } as never;
     if (path === '/panel/api/olcrtc/settings') return { success: true, obj: settings } as never;
     if (path === '/panel/api/olcrtc/live') throw new Error('metrics unavailable');
     if (path !== '/panel/api/olcrtc/clients') return { success: false, obj: null } as never;
@@ -69,7 +75,23 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-function renderInboundEditor(onDraft?: () => void) {
+function renderInboundsPage() {
+  const queryClient = makeTestQueryClient();
+  queryClient.setQueryData(keys.inbounds.slim(), []);
+  queryClient.setQueryData(keys.settings.defaults(), {});
+  queryClient.setQueryData(keys.clients.onlines(), []);
+  queryClient.setQueryData(keys.clients.onlinesByGuid(), {});
+  queryClient.setQueryData(keys.clients.activeInbounds(), {});
+  queryClient.setQueryData(keys.clients.lastOnline(), {});
+  return renderWithProviders(
+    <MemoryRouter>
+      <InboundsPage />
+    </MemoryRouter>,
+    { queryClient },
+  );
+}
+
+function renderInboundEditor(onDraft?: () => void, onSaved = vi.fn(), onClose = vi.fn()) {
   renderWithProviders(
     <MemoryRouter>
       <InboundFormModal
@@ -77,8 +99,8 @@ function renderInboundEditor(onDraft?: () => void) {
         mode="add"
         dbInbound={null}
         dbInbounds={[]}
-        onClose={() => {}}
-        onSaved={() => {}}
+        onClose={onClose}
+        onSaved={onSaved}
         onDraft={onDraft}
       />
     </MemoryRouter>,
@@ -93,27 +115,27 @@ function searchProtocols() {
 }
 
 test('keeps clients available when live metrics cannot be fetched', async () => {
-  renderWithProviders(<OlcRTCClients settings={settings} />);
+  renderInboundsPage();
   expect(await screen.findByText('alice')).toBeTruthy();
   expect(screen.queryByText('metrics unavailable')).toBeNull();
 });
 
 test('copies a connection through the shared HTTP-compatible clipboard helper', async () => {
   const copy = vi.spyOn(ClipboardManager, 'copyText').mockResolvedValue(true);
-  renderWithProviders(<OlcRTCClients settings={settings} />);
-  await screen.findByText('alice');
-  fireEvent.click(screen.getByRole('button', { name: /Ссылка/ }));
+  renderInboundsPage();
+  const row = within((await screen.findByText('alice')).closest('tr')!);
+  fireEvent.click(row.getByRole('button', { name: 'more' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Export Inbound' }));
   await waitFor(() => expect(copy).toHaveBeenCalledWith('olcrtc://test-link'));
 });
 
 test('edits an existing client through the connection settings form', async () => {
   const post = vi.spyOn(HttpUtil, 'post').mockResolvedValue({ success: true } as never);
-  const onChanged = vi.fn();
-  renderWithProviders(<OlcRTCClients settings={settings} onChanged={onChanged} />);
-  await screen.findByText('alice');
-  fireEvent.click(screen.getByRole('button', { name: 'Редактировать' }));
+  renderInboundsPage();
+  const row = within((await screen.findByText('alice')).closest('tr')!);
+  fireEvent.click(row.getByRole('button', { name: 'Edit' }));
   const form = within(await screen.findByRole('dialog'));
-  const client = form.getByLabelText<HTMLInputElement>('Имя клиента');
+  const client = await form.findByLabelText<HTMLInputElement>('Имя клиента');
   expect(client.disabled).toBe(true);
   expect(client.value).toBe('alice');
   fireEvent.change(form.getByLabelText('Комната'), {
@@ -128,12 +150,14 @@ test('edits an existing client through the connection settings form', async () =
       { silent: true },
     ),
   );
-  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
-test('creates an OlcRTC connection from the inbound protocol picker and opens its links', async () => {
+test('saves an OlcRTC connection from the inbound protocol picker and closes the form', async () => {
   const post = vi.spyOn(HttpUtil, 'post').mockResolvedValue({ success: true } as never);
-  renderInboundEditor();
+  const onSaved = vi.fn();
+  const onClose = vi.fn();
+  renderInboundEditor(undefined, onSaved, onClose);
   searchProtocols();
   fireEvent.click(await screen.findByTitle('OlcRTC'));
   const room = await screen.findByPlaceholderText('https://team.ktalk.ru/room');
@@ -156,10 +180,10 @@ test('creates an OlcRTC connection from the inbound protocol picker and opens it
     ),
   );
   expect(post).not.toHaveBeenCalledWith('/panel/api/inbounds/add', expect.anything());
-  expect(await screen.findByText('alice')).toBeTruthy();
-  expect(screen.getByRole('tab', { name: 'Connections' }).getAttribute('aria-selected')).toBe(
-    'true',
-  );
+  await waitFor(() => {
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
 
 test('keeps OlcRTC defaults available when the installed service is stopped', async () => {
@@ -176,7 +200,7 @@ test('keeps OlcRTC defaults available when the installed service is stopped', as
     screen.getByRole('link', { name: 'Component installation and updates' }).getAttribute('href'),
   ).toBe('/settings#advanced/components');
 
-  fireEvent.click(screen.getByRole('tab', { name: 'Defaults' }));
+  fireEvent.click(screen.getByText('Defaults'));
   fireEvent.click(await screen.findByRole('button', { name: 'Сохранить настройки' }));
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
@@ -235,6 +259,20 @@ test('shows live traffic usage instead of the initial client snapshot', async ()
     }
     return original(url, ...args);
   });
-  renderWithProviders(<OlcRTCClients settings={settings} />);
-  expect(await screen.findByText('Трафик 2.00 / 10 ГБ')).toBeTruthy();
+  renderInboundsPage();
+  expect(await screen.findByText(/2\.00 GB \/ 10\.00 GB/)).toBeTruthy();
+});
+
+test('lists saved OlcRTC connections while the service is stopped', async () => {
+  running = false;
+  renderInboundsPage();
+  const row = within((await screen.findByText('alice')).closest('tr')!);
+  expect(row.getByText('OlcRTC')).toBeTruthy();
+  expect(row.getByText('Stopped')).toBeTruthy();
+  expect(row.getByRole<HTMLButtonElement>('button', { name: 'Edit' }).disabled).toBe(true);
+  expect(HttpUtil.get).not.toHaveBeenCalledWith(
+    '/panel/api/olcrtc/live',
+    undefined,
+    expect.anything(),
+  );
 });

@@ -1,46 +1,28 @@
-import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Flex, Spin, Tabs, Typography, message } from 'antd';
+import { useQueryClient } from '@tanstack/react-query';
+import { Alert, Button, Flex, Spin, Collapse, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
-import { OLCRTC_API, type OlcRTCStatus } from '@/api/olcrtc';
-import { HttpUtil } from '@/utils';
+import { olcRTCSettingsKey, useOlcRTCSettings, type OlcRTCStatus } from '@/api/olcrtc';
 import OlcRTCClientForm from './OlcRTCClientForm';
-import OlcRTCClients from './OlcRTCClients';
 import OlcRTCDefaults from './OlcRTCDefaults';
-import type { Settings } from './olcrtc';
-
-const settingsKey = ['olcrtc', 'settings'] as const;
 
 export default function OlcRTCProtocol({
   status,
   statusError,
   refreshStatus,
+  onSaved,
+  onCancel,
 }: {
   status?: OlcRTCStatus;
   statusError?: Error | null;
   refreshStatus: () => void;
+  onSaved: () => void;
+  onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState('create');
-  const [toast, holder] = message.useMessage();
   const queryClient = useQueryClient();
-  const settings = useQuery({
-    queryKey: settingsKey,
-    enabled: status?.installed === true,
-    retry: false,
-    queryFn: async ({ signal }) => {
-      const response = await HttpUtil.get<Settings>(`${OLCRTC_API}/settings`, undefined, {
-        silent: true,
-        signal,
-      });
-      if (!response.success || !response.obj) {
-        throw new Error(response.msg || t('pages.inbounds.olcrtc.settingsUnavailable'));
-      }
-      return response.obj;
-    },
-  });
+  const settings = useOlcRTCSettings(status?.installed === true);
   const componentsLink = (
     <Link to="/settings#advanced/components">{t('pages.settings.advanced.components')}</Link>
   );
@@ -90,7 +72,6 @@ export default function OlcRTCProtocol({
 
   return (
     <Flex vertical gap={12}>
-      {holder}
       {statusError && (
         <Alert
           type="warning"
@@ -139,58 +120,35 @@ export default function OlcRTCProtocol({
           {t('pages.inbounds.olcrtc.downloadClient', { version: status.clientVersion })}
         </Typography.Link>
       )}
-      <Tabs
-        activeKey={tab}
-        onChange={setTab}
-        destroyOnHidden
+      {ready ? (
+        <OlcRTCClientForm
+          initialValues={{
+            client_id: '',
+            carrier: useSavedProvider ? data.defaults.carrier : 'jitsi',
+            transport: useSavedProvider ? data.defaults.transport : 'datachannel',
+            room_id: '',
+            key: '',
+            name: '',
+            dns: data.defaults.dns,
+            options: legacyEngine ? {} : data.defaults.options,
+          }}
+          settings={data}
+          legacyEngine={legacyEngine}
+          onCancel={onCancel}
+          onSaved={onSaved}
+        />
+      ) : (
+        serviceNotice
+      )}
+      <Collapse
         items={[
-          {
-            key: 'create',
-            label: t('pages.inbounds.olcrtc.newConnection'),
-            children: ready ? (
-              <OlcRTCClientForm
-                initialValues={{
-                  client_id: '',
-                  carrier: useSavedProvider ? data.defaults.carrier : 'jitsi',
-                  transport: useSavedProvider ? data.defaults.transport : 'datachannel',
-                  room_id: '',
-                  key: '',
-                  name: '',
-                  dns: data.defaults.dns,
-                  options: legacyEngine ? {} : data.defaults.options,
-                }}
-                settings={data}
-                legacyEngine={legacyEngine}
-                onSaved={() => {
-                  toast.success(t('pages.inbounds.olcrtc.connectionCreated'));
-                  setTab('clients');
-                  refreshStatus();
-                }}
-              />
-            ) : (
-              serviceNotice
-            ),
-          },
-          {
-            key: 'clients',
-            label: t('pages.inbounds.olcrtc.connections'),
-            children: ready ? (
-              <OlcRTCClients
-                settings={data}
-                legacyEngine={legacyEngine}
-                onChanged={refreshStatus}
-              />
-            ) : (
-              serviceNotice
-            ),
-          },
           {
             key: 'defaults',
             label: t('pages.inbounds.olcrtc.defaults'),
             children: (
               <OlcRTCDefaults
                 settings={data}
-                onSaved={(next) => queryClient.setQueryData(settingsKey, next)}
+                onSaved={(next) => queryClient.setQueryData(olcRTCSettingsKey, next)}
               />
             ),
           },

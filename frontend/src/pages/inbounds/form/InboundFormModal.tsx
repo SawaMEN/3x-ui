@@ -1447,7 +1447,7 @@ export default function InboundFormModal({
         mask={{ closable: false }}
         width={780}
         onOk={olcRTCSelected ? undefined : submit}
-        footer={olcRTCSelected ? (_, { CancelBtn }) => <CancelBtn /> : undefined}
+        footer={olcRTCSelected ? null : undefined}
         onCancel={onClose}
         destroyOnHidden
       >
@@ -1557,6 +1557,12 @@ export default function InboundFormModal({
                 status={olcRTC.data}
                 statusError={olcRTC.error}
                 refreshStatus={() => void olcRTC.refetch()}
+                onCancel={onClose}
+                onSaved={() => {
+                  messageApi.success(t('pages.inbounds.olcrtc.connectionCreated'));
+                  onClose();
+                  void onSaved?.();
+                }}
               />
             </Suspense>
           )}

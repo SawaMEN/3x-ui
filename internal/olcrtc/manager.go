@@ -40,7 +40,7 @@ const (
 	serverRevision      = "00189effcb03c7a3ca1f5a8d0dc46b8f64283b7e"
 	serverVersion       = "v0.17.0"
 	ghostlaneVersion    = "v1.0.521"
-	managerPatchVersion = "panel-v4"
+	managerPatchVersion = "panel-v5"
 )
 
 type Status struct {

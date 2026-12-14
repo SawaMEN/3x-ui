@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -317,5 +318,43 @@ func TestPanelFailedReloadRestoresActiveQuotaRules(t *testing.T) {
 		if rule.Iface != "old-interface" || rule.Last != 123 {
 			t.Fatalf("failed reload stole active accounting: %+v", rule)
 		}
+	}
+}
+
+func TestPanelReadsNamespaceCountersWithoutSysfsEntry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "net-dev")
+	data := "Inter-| Receive | Transmit\n" +
+		" olh0010e55fc2b7: 100 1 0 0 0 0 0 0 250 1 0 0 0 0 0 0\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	total, err := readInterfaceTrafficBytes(dir, path, "olh0010e55fc2b7")
+	if err != nil || total != 350 {
+		t.Fatalf("traffic = %d, error = %v; want 350 bytes", total, err)
+	}
+	if _, err := readInterfaceTrafficBytes(dir, path, "missing"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing interface: %v", err)
+	}
+}
+
+func TestPanelQuotaRegistersUsingPrelaunchBaseline(t *testing.T) {
+	loc := testLocation("room", "Room")
+	p := &process{
+		cmd:    &exec.Cmd{Process: &os.Process{Pid: 1 << 29}},
+		netns:  &netnsRuntime{HostIf: "olh-not-present", initialBytes: 123},
+		waited: make(chan struct{}),
+	}
+	q := &QuotaEnforcer{rules: map[string]quotaRule{}}
+	if err := q.Register(loc, Quota{}, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := q.rules[locationKey(loc)].Last; got != 123 {
+		t.Fatalf("registered baseline = %d; want 123", got)
+	}
+	p.markExited(errors.New("exit status 1"))
+	close(p.waited)
+	if err := p.checkStartup(context.Background()); err == nil || !strings.Contains(err.Error(), "engine exited during startup: exit status 1") {
+		t.Fatalf("startup error = %v", err)
 	}
 }

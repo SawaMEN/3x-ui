@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -250,4 +251,88 @@ func (q *QuotaEnforcer) restoreRules(rules map[string]quotaRule) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.rules = rules
+}
+
+// interfaceTrafficBytes accounts both directions of the room's host-side veth.
+func interfaceTrafficBytes(iface string) (uint64, error) {
+	return readInterfaceTrafficBytes("/sys/class/net", "/proc/net/dev", iface)
+}
+
+func readInterfaceTrafficBytes(sysfs, procNetDev, iface string) (uint64, error) {
+	var counters [2]string
+	for i, counter := range []string{"rx_bytes", "tx_bytes"} {
+		raw, err := os.ReadFile(filepath.Join(sysfs, iface, "statistics", counter))
+		if errors.Is(err, os.ErrNotExist) {
+			// A sysfs mount can belong to another network namespace. The
+			// proc file lists interfaces visible to this process.
+			return procInterfaceTrafficBytes(procNetDev, iface)
+		}
+		if err != nil {
+			return 0, err
+		}
+		counters[i] = strings.TrimSpace(string(raw))
+	}
+	return sumInterfaceBytes(counters[0], counters[1])
+}
+
+func procInterfaceTrafficBytes(path, iface string) (uint64, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		name, fields, found := strings.Cut(line, ":")
+		if !found || strings.TrimSpace(name) != iface {
+			continue
+		}
+		stats := strings.Fields(fields)
+		if len(stats) != 16 {
+			return 0, fmt.Errorf("invalid traffic counters for interface %s", iface)
+		}
+		return sumInterfaceBytes(stats[0], stats[8])
+	}
+	return 0, fmt.Errorf("network interface %s: %w", iface, os.ErrNotExist)
+}
+
+func sumInterfaceBytes(rx, tx string) (uint64, error) {
+	received, err := strconv.ParseUint(rx, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	sent, err := strconv.ParseUint(tx, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	if sent > ^uint64(0)-received {
+		return 0, errors.New("network traffic counter overflow")
+	}
+	return received + sent, nil
+}
+
+func (p *process) checkStartup(ctx context.Context) error {
+	// Catch local launch failures without waiting for a provider to join a room.
+	timer := time.NewTimer(150 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-p.waited:
+		return p.startupExitError()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return p.startupExitError()
+	}
+}
+
+func (p *process) startupExitError() error {
+	select {
+	case <-p.waited:
+		p.mu.RLock()
+		defer p.mu.RUnlock()
+		if p.exitErr != "" {
+			return fmt.Errorf("OlcRTC engine exited during startup: %s", p.exitErr)
+		}
+		return errors.New("OlcRTC engine exited during startup")
+	default:
+		return nil
+	}
 }

@@ -10,6 +10,7 @@ import type { NodeRecord } from '@/api/queries/useNodesQuery';
 import { coerceInboundJsonField } from '@/models/dbinbound';
 
 import { RowActionsCell } from './RowActions';
+import { OlcRTCActionsCell, OlcRTCProtocolTags, OlcRTCStatusTag } from './OlcRTCCells';
 import {
   SPEED_COLUMN_WIDTH,
   SPEED_TAG_CLASS_NAME,
@@ -22,7 +23,15 @@ import {
   inboundNetworkLabels,
   hasShadowTLSTransport,
 } from './helpers';
-import type { ClientCountEntry, DBInboundRecord, InboundSpeedEntry, RowAction } from './types';
+import type {
+  ClientCountEntry,
+  DBInboundRecord,
+  InboundRecord,
+  InboundSpeedEntry,
+  OlcRTCAction,
+  OlcRTCInboundRecord,
+  RowAction,
+} from './types';
 
 interface UseInboundColumnsParams {
   hasAnyRemark: boolean;
@@ -37,6 +46,7 @@ interface UseInboundColumnsParams {
   trafficDiff: number;
   onRowAction: (action: { key: RowAction; dbInbound: DBInboundRecord }) => void;
   onSwitchEnable: (dbInbound: DBInboundRecord, next: boolean) => void;
+  onOlcRTCAction?: (action: OlcRTCAction, record: OlcRTCInboundRecord) => void;
   reorderEnabled: boolean;
 }
 
@@ -53,8 +63,9 @@ export function useInboundColumns({
   trafficDiff,
   onRowAction,
   onSwitchEnable,
+  onOlcRTCAction,
   reorderEnabled,
-}: UseInboundColumnsParams): TableColumnType<DBInboundRecord>[] {
+}: UseInboundColumnsParams): TableColumnType<InboundRecord>[] {
   const { t } = useTranslation();
   const { datepicker } = useDatepicker();
 
@@ -62,20 +73,23 @@ export function useInboundColumns({
     const compareText = (a: string | undefined | null, b: string | undefined | null) =>
       (a || '').localeCompare(b || '', undefined, { numeric: true, sensitivity: 'base' });
 
-    const nodeName = (record: DBInboundRecord) => {
+    const nodeName = (record: InboundRecord) => {
       if (record.nodeId == null) return t('pages.inbounds.localPanel');
       return nodesById.get(record.nodeId)?.name || `node #${record.nodeId}`;
     };
 
-    const clientTotal = (record: DBInboundRecord) =>
-      (clientCount[record.id] || fallbackClientCount(record))?.clients ?? 0;
+    const clientTotal = (record: InboundRecord) =>
+      'olcRTC' in record
+        ? 1
+        : ((clientCount[record.id] || fallbackClientCount(record))?.clients ?? 0);
 
-    const speedTotal = (record: DBInboundRecord) => {
+    const speedTotal = (record: InboundRecord) => {
+      if ('olcRTC' in record) return 0;
       const speed = inboundSpeed[record.id];
       return speed ? speed.up + speed.down : 0;
     };
 
-    const expirySortValue = (record: DBInboundRecord) =>
+    const expirySortValue = (record: InboundRecord) =>
       record.expiryTime > 0 ? record.expiryTime : Number.MAX_SAFE_INTEGER;
 
     const fallbackClientCount = (record: DBInboundRecord): ClientCountEntry | null => {
@@ -100,16 +114,18 @@ export function useInboundColumns({
       };
     };
 
-    const cols: TableColumnType<DBInboundRecord>[] = [
+    const cols: TableColumnType<InboundRecord>[] = [
       {
         title: 'ID',
         dataIndex: 'id',
         key: 'id',
         align: 'right',
         width: 60,
-        sorter: (a, b) => a.id - b.id,
+        sorter: (a, b) => compareText(String(a.id), String(b.id)),
         render: (_value, record) =>
-          reorderEnabled ? (
+          'olcRTC' in record ? (
+            '—'
+          ) : reorderEnabled ? (
             <Space size={4}>
               <HolderOutlined
                 className="inbound-drag-handle"
@@ -127,27 +143,33 @@ export function useInboundColumns({
         key: 'action',
         align: 'center',
         width: 70,
-        render: (_, record) => (
-          <RowActionsCell
-            record={record}
-            subEnable={subEnable}
-            hasClients={(clientCount[record.id]?.clients || 0) > 0}
-            onClick={(key) => onRowAction({ key, dbInbound: record })}
-          />
-        ),
+        render: (_, record) =>
+          'olcRTC' in record ? (
+            <OlcRTCActionsCell record={record} onAction={onOlcRTCAction} />
+          ) : (
+            <RowActionsCell
+              record={record}
+              subEnable={subEnable}
+              hasClients={(clientCount[record.id]?.clients || 0) > 0}
+              onClick={(key) => onRowAction({ key, dbInbound: record })}
+            />
+          ),
       },
       {
         title: t('pages.inbounds.enable'),
         key: 'enable',
         align: 'center',
         width: 80,
-        render: (_, record) => (
-          <Switch
-            aria-label={t('pages.inbounds.enable')}
-            checked={record.enable}
-            onChange={(next) => onSwitchEnable(record, next)}
-          />
-        ),
+        render: (_, record) =>
+          'olcRTC' in record ? (
+            <OlcRTCStatusTag record={record} />
+          ) : (
+            <Switch
+              aria-label={t('pages.inbounds.enable')}
+              checked={record.enable}
+              onChange={(next) => onSwitchEnable(record, next)}
+            />
+          ),
       },
     ];
 
@@ -160,6 +182,7 @@ export function useInboundColumns({
         width: 140,
         sorter: (a, b) => compareText(a.remark, b.remark),
         render: (_, record) => {
+          if ('olcRTC' in record) return record.remark;
           const hostRemarks = hostRemarksByInboundId.get(record.id) ?? [];
           if (hostRemarks.length === 0) {
             return record.remark || null;
@@ -220,6 +243,7 @@ export function useInboundColumns({
         align: 'center',
         width: 80,
         sorter: (a, b) => a.port - b.port,
+        render: (_, record) => ('olcRTC' in record ? '—' : record.port),
       },
       {
         title: t('pages.inbounds.protocol'),
@@ -228,6 +252,7 @@ export function useInboundColumns({
         width: 190,
         sorter: (a, b) => compareText(a.protocol, b.protocol),
         render: (_, record) => {
+          if ('olcRTC' in record) return <OlcRTCProtocolTags record={record} />;
           const tags: ReactElement[] = [
             <Tag key="p" color="purple">
               {record.protocol === 'shadowtls' ? 'shadowsocks' : record.protocol}
@@ -272,6 +297,7 @@ export function useInboundColumns({
         width: 200,
         sorter: (a, b) => clientTotal(a) - clientTotal(b),
         render: (_, record) => {
+          if ('olcRTC' in record) return record.olcRTC.id;
           const cc = clientCount[record.id] || fallbackClientCount(record);
           if (!cc) return null;
           return (
@@ -382,20 +408,22 @@ export function useInboundColumns({
         render: (_, record) => (
           <Popover
             content={
-              <table cellPadding={2}>
-                <tbody>
-                  <tr>
-                    <td>↑ {SizeFormatter.sizeFormat(record.up)}</td>
-                    <td>↓ {SizeFormatter.sizeFormat(record.down)}</td>
-                  </tr>
-                  {record.total > 0 && record.up + record.down < record.total && (
+              'olcRTC' in record ? undefined : (
+                <table cellPadding={2}>
+                  <tbody>
                     <tr>
-                      <td>{t('remained')}</td>
-                      <td>{SizeFormatter.sizeFormat(record.total - record.up - record.down)}</td>
+                      <td>↑ {SizeFormatter.sizeFormat(record.up)}</td>
+                      <td>↓ {SizeFormatter.sizeFormat(record.down)}</td>
                     </tr>
-                  )}
-                </tbody>
-              </table>
+                    {record.total > 0 && record.up + record.down < record.total && (
+                      <tr>
+                        <td>{t('remained')}</td>
+                        <td>{SizeFormatter.sizeFormat(record.total - record.up - record.down)}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              )
             }
           >
             <Tag color={ColorUtils.usageColor(record.up + record.down, trafficDiff, record.total)}>
@@ -412,7 +440,7 @@ export function useInboundColumns({
         width: SPEED_COLUMN_WIDTH,
         sorter: (a, b) => speedTotal(a) - speedTotal(b),
         render: (_, record) => {
-          const speed = inboundSpeed[record.id];
+          const speed = 'olcRTC' in record ? undefined : inboundSpeed[record.id];
           if (!isActiveSpeed(speed)) {
             return (
               <Tag color="default" className={SPEED_TAG_CLASS_NAME} style={SPEED_TAG_STYLE}>
@@ -467,6 +495,7 @@ export function useInboundColumns({
     datepicker,
     onRowAction,
     onSwitchEnable,
+    onOlcRTCAction,
     reorderEnabled,
   ]);
 }

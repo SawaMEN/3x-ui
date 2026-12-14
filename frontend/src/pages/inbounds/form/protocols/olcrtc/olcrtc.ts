@@ -59,3 +59,35 @@ export type ClientInput = {
   quota?: Quota;
   options?: RoomOptions;
 };
+
+export type Room = {
+  name: string;
+  carrier: string;
+  endpoint: { room_id: string };
+  transport: { type: string };
+  dns: string;
+  options?: RoomOptions;
+  link?: string;
+};
+
+export type Client = {
+  id: string;
+  locations: Room[];
+  quota?: Quota;
+  link: string;
+  simpleEditable: boolean;
+};
+
+export type LiveClient = {
+  id: string;
+  running: boolean;
+  peerCount: number;
+  failedCount: number;
+  quota?: Quota;
+};
+
+export type LiveSummary = {
+  clients: LiveClient[];
+};
+
+export const bytesPerGB = 1024 ** 3;

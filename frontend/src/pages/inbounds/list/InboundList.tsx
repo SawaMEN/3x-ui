@@ -32,10 +32,18 @@ import { HttpUtil } from '@/utils';
 import { activateOnKey } from '@/utils/a11y';
 
 import { buildRowActionsMenu } from './RowActions';
+import { OlcRTCActionsCell, OlcRTCProtocolTags, OlcRTCStatusTag } from './OlcRTCCells';
+import { providerLabel, transportLabel } from '../form/protocols/olcrtc/olcrtc';
 import { useInboundColumns } from './useInboundColumns';
 import { buildHostRemarksByInboundId, formatHostRemarksLabel } from './helpers';
 import InboundStatsModal from './InboundStatsModal';
-import type { DBInboundRecord, GeneralAction, InboundListProps, RowAction } from './types';
+import type {
+  DBInboundRecord,
+  GeneralAction,
+  InboundListProps,
+  InboundRecord,
+  RowAction,
+} from './types';
 import './InboundList.css';
 
 function HostRemarksSuffix({ remarks }: { remarks: string[] }) {
@@ -48,8 +56,12 @@ function HostRemarksSuffix({ remarks }: { remarks: string[] }) {
   );
 }
 
+const emptyOlcRTCInbounds: NonNullable<InboundListProps['olcRTCInbounds']> = [];
+
 function InboundList({
   dbInbounds,
+  olcRTCInbounds = emptyOlcRTCInbounds,
+  onOlcRTCAction,
   clientCount,
   lastOnlineMap: _lastOnlineMap,
   inboundSpeed,
@@ -118,10 +130,35 @@ function InboundList({
     });
   }, [dbInbounds, nodeFilter, searchKey, hostRemarksByInboundId]);
 
+  const visibleOlcRTCInbounds = useMemo(() => {
+    if (nodeFilter !== 'all' && nodeFilter !== 0) return [];
+    const q = searchKey.trim().toLowerCase();
+    if (!q) return olcRTCInbounds;
+    return olcRTCInbounds.filter((record) =>
+      [
+        record.protocol,
+        record.remark,
+        record.olcRTC.id,
+        ...record.olcRTC.locations.flatMap((room) => [
+          room.name,
+          room.carrier,
+          providerLabel(room.carrier),
+          room.transport.type,
+          transportLabel(room.transport.type),
+        ]),
+      ].some((value) => value.toLowerCase().includes(q)),
+    );
+  }, [nodeFilter, olcRTCInbounds, searchKey]);
+
+  const visibleRows = useMemo(
+    () => [...visibleInbounds, ...visibleOlcRTCInbounds],
+    [visibleInbounds, visibleOlcRTCInbounds],
+  );
+
   const reorderEnabled =
     nodeFilter === 'all' &&
     searchKey.trim() === '' &&
-    (pageSize <= 0 || visibleInbounds.length <= pageSize);
+    (pageSize <= 0 || visibleRows.length <= pageSize);
 
   const reorderInbound = useCallback(
     async (targetId: number) => {
@@ -159,9 +196,10 @@ function InboundList({
 
   const hasAnyRemark = useMemo(
     () =>
+      olcRTCInbounds.length > 0 ||
       dbInbounds.some((i) => typeof i.remark === 'string' && i.remark.trim() !== '') ||
       dbInbounds.some((i) => (hostRemarksByInboundId.get(i.id)?.length ?? 0) > 0),
-    [dbInbounds, hostRemarksByInboundId],
+    [dbInbounds, olcRTCInbounds, hostRemarksByInboundId],
   );
 
   const hasAnySubSortIndex = useMemo(
@@ -208,6 +246,7 @@ function InboundList({
     trafficDiff,
     onRowAction,
     onSwitchEnable,
+    onOlcRTCAction,
     reorderEnabled,
   });
 
@@ -216,7 +255,7 @@ function InboundList({
     [columns],
   );
 
-  const paginationFor = (rows: DBInboundRecord[]) => {
+  const paginationFor = (rows: InboundRecord[]) => {
     const size = pageSize > 0 ? pageSize : rows.length || 1;
     return { pageSize: size, showSizeChanger: false, hideOnSinglePage: true };
   };
@@ -315,25 +354,27 @@ function InboundList({
       <Space orientation="vertical" style={{ width: '100%' }}>
         {isMobile ? (
           <div className="inbound-cards">
-            {visibleInbounds.length === 0 ? (
+            {visibleRows.length === 0 ? (
               <div className="card-empty">
                 <ImportOutlined aria-hidden style={{ fontSize: 28, opacity: 0.5 }} />
                 <div>{t('noData')}</div>
               </div>
             ) : (
               <>
-                <div className="card-bulk-bar">
-                  <Checkbox
-                    checked={allSelected}
-                    indeterminate={someSelected}
-                    onChange={(e) => selectAll(e.target.checked)}
-                  >
-                    {t('pages.inbounds.selectAll')}
-                  </Checkbox>
-                  {selectedRowKeys.length > 0 && (
-                    <span className="bulk-count">{selectedRowKeys.length}</span>
-                  )}
-                </div>
+                {visibleInbounds.length > 0 && (
+                  <div className="card-bulk-bar">
+                    <Checkbox
+                      checked={allSelected}
+                      indeterminate={someSelected}
+                      onChange={(e) => selectAll(e.target.checked)}
+                    >
+                      {t('pages.inbounds.selectAll')}
+                    </Checkbox>
+                    {selectedRowKeys.length > 0 && (
+                      <span className="bulk-count">{selectedRowKeys.length}</span>
+                    )}
+                  </div>
+                )}
                 {visibleInbounds.map((record) => (
                   <div
                     key={record.id}
@@ -417,21 +458,37 @@ function InboundList({
                     </div>
                   </div>
                 ))}
+                {visibleOlcRTCInbounds.map((record) => (
+                  <div className="inbound-card" key={record.id}>
+                    <div className="card-head">
+                      <span className="tag-name">
+                        <span className="inbound-remark">{record.remark}</span>
+                      </span>
+                      <div className="card-actions">
+                        <OlcRTCStatusTag record={record} />
+                        <OlcRTCActionsCell record={record} onAction={onOlcRTCAction} />
+                      </div>
+                    </div>
+                    <OlcRTCProtocolTags record={record} />
+                  </div>
+                ))}
               </>
             )}
           </div>
         ) : (
           <Table
             columns={columns}
-            dataSource={visibleInbounds}
+            dataSource={visibleRows}
             rowKey={(r) => r.id}
             rowSelection={{
               selectedRowKeys,
-              onChange: (keys: Key[]) => setSelectedRowKeys(keys as number[]),
+              onChange: (keys: Key[]) =>
+                setSelectedRowKeys(keys.filter((key): key is number => typeof key === 'number')),
+              getCheckboxProps: (record) => ({ disabled: 'olcRTC' in record }),
             }}
-            pagination={paginationFor(visibleInbounds)}
+            pagination={paginationFor(visibleRows)}
             onRow={(record) =>
-              reorderEnabled
+              reorderEnabled && !('olcRTC' in record)
                 ? {
                     draggable: true,
                     className: draggedInboundId === record.id ? 'is-dragged' : undefined,

@@ -1,6 +1,7 @@
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  Alert,
   Button,
   Card,
   Col,
@@ -22,7 +23,8 @@ import {
   BarsOutlined,
 } from '@ant-design/icons';
 
-import { HttpUtil, SizeFormatter, RandomUtil } from '@/utils';
+import { ClipboardManager, HttpUtil, SizeFormatter, RandomUtil } from '@/utils';
+import { OLCRTC_API, useOlcRTCClients, useOlcRTCLive, useOlcRTCStatus } from '@/api/olcrtc';
 import { buildClonePayload } from '@/lib/xray/inbound-clone';
 import { clientSubscriptionLink } from '@/lib/subscription-link';
 import { NODE_ELIGIBLE_PROTOCOLS } from '@/lib/xray/node-protocols';
@@ -50,6 +52,9 @@ const PromptModal = lazy(() => import('@/components/feedback/PromptModal'));
 import { useInbounds } from './useInbounds';
 import { InboundList } from './list';
 import { LazyMount } from '@/components/utility';
+import { bytesPerGB } from './form/protocols/olcrtc/olcrtc';
+import type { OlcRTCAction, OlcRTCInboundRecord } from './list/types';
+const OlcRTCConnectionModal = lazy(() => import('./form/protocols/olcrtc/OlcRTCConnectionModal'));
 const InboundFormModal = lazy(() => import('./form/InboundFormModal'));
 const CloneInboundModal = lazy(() => import('./CloneInboundModal'));
 const InboundInfoModal = lazy(() => import('./info/InboundInfoModal'));
@@ -114,6 +119,123 @@ export default function InboundsPage() {
   useEffect(() => {
     setMessageInstance(messageApi);
   }, [messageApi]);
+
+  const olcRTCStatus = useOlcRTCStatus(true);
+  const installed = olcRTCStatus.data?.installed === true;
+  const olcRTCBusy = olcRTCStatus.data?.busy === true;
+  const olcRTCRunning = installed && olcRTCStatus.data?.running === true;
+  const olcRTCClients = useOlcRTCClients(installed && !olcRTCBusy);
+  const olcRTCLive = useOlcRTCLive(olcRTCRunning && !olcRTCBusy);
+  const refetchOlcRTCClients = olcRTCClients.refetch;
+  const refetchOlcRTCLive = olcRTCLive.refetch;
+  const refetchOlcRTCStatus = olcRTCStatus.refetch;
+  const [olcRTCDialog, setOlcRTCDialog] = useState<{
+    id: string;
+    action: 'edit' | 'info' | 'qrcode';
+  } | null>(null);
+
+  const olcRTCInbounds = useMemo<OlcRTCInboundRecord[]>(() => {
+    if (!installed) return [];
+    const liveById = new Map(
+      olcRTCRunning ? olcRTCLive.data?.clients.map((client) => [client.id, client]) : [],
+    );
+    return (olcRTCClients.data ?? []).map((client) => {
+      const live = liveById.get(client.id);
+      const quota = live?.quota ?? client.quota;
+      const expiresAt = quota?.expires_at ? Date.parse(quota.expires_at) : NaN;
+      const expiryTime = Number.isFinite(expiresAt) ? expiresAt : 0;
+      return {
+        id: `olcrtc:${client.id}`,
+        protocol: 'olcrtc',
+        remark: client.locations[0]?.name || client.id,
+        port: 0,
+        enable: live?.running === true,
+        subSortIndex: 1,
+        up: quota?.used_bytes ?? (quota?.used_gb ?? 0) * bytesPerGB,
+        down: 0,
+        total: (quota?.traffic_gb ?? 0) * bytesPerGB,
+        expiryTime,
+        _expiryTime: expiryTime > 0 ? new Date(expiryTime) : null,
+        settings: null,
+        streamSettings: null,
+        busy: olcRTCBusy,
+        canEdit: olcRTCRunning && !olcRTCBusy,
+        olcRTC: client,
+        live,
+      };
+    });
+  }, [installed, olcRTCClients.data, olcRTCLive.data, olcRTCRunning, olcRTCBusy]);
+  const selectedOlcRTC = olcRTCInbounds.find((record) => record.id === olcRTCDialog?.id);
+  const olcRTCUsage = olcRTCInbounds.reduce((sum, record) => sum + record.up, 0);
+
+  const refreshOlcRTC = useCallback(async () => {
+    await Promise.all([refetchOlcRTCClients(), refetchOlcRTCLive(), refetchOlcRTCStatus()]);
+  }, [refetchOlcRTCClients, refetchOlcRTCLive, refetchOlcRTCStatus]);
+
+  const copyOlcRTCLink = useCallback(
+    async (value: string) => {
+      if (await ClipboardManager.copyText(value)) messageApi.success(t('copied'));
+      else messageApi.error(t('somethingWentWrong'));
+    },
+    [messageApi, t],
+  );
+
+  const onOlcRTCAction = useCallback(
+    (action: OlcRTCAction, record: OlcRTCInboundRecord) => {
+      const client = record.olcRTC;
+      switch (action) {
+        case 'edit':
+        case 'info':
+        case 'qrcode':
+          setOlcRTCDialog({ id: record.id, action });
+          break;
+        case 'copy': {
+          const links = [
+            ...new Set(
+              client.locations
+                .map((room, index) => room.link || (index === 0 ? client.link : ''))
+                .filter(Boolean),
+            ),
+          ];
+          if (!links.length && client.link) links.push(client.link);
+          if (links.length) void copyOlcRTCLink(links.join('\n'));
+          break;
+        }
+        case 'delete':
+        case 'rotate-key':
+          modal.confirm({
+            title: t(
+              action === 'delete'
+                ? 'pages.inbounds.olcrtc.deleteConfirm'
+                : 'pages.inbounds.olcrtc.rotateConfirm',
+              { id: client.id },
+            ),
+            content: action === 'rotate-key' ? t('pages.inbounds.olcrtc.rotateHelp') : undefined,
+            okButtonProps: { danger: action === 'delete' },
+            okText: t(action === 'delete' ? 'delete' : 'pages.inbounds.olcrtc.rotateKey'),
+            cancelText: t('cancel'),
+            onOk: async () => {
+              try {
+                const response = await HttpUtil.post(
+                  `${OLCRTC_API}/clients/${encodeURIComponent(client.id)}/${action}`,
+                  undefined,
+                  { silent: true },
+                );
+                if (!response.success) throw new Error(response.msg || t('somethingWentWrong'));
+                await refreshOlcRTC();
+                if (action === 'rotate-key')
+                  messageApi.success(t('pages.inbounds.olcrtc.keyRotated'));
+              } catch (error) {
+                messageApi.error(error instanceof Error ? error.message : t('somethingWentWrong'));
+                throw error;
+              }
+            },
+          });
+          break;
+      }
+    },
+    [copyOlcRTCLink, messageApi, modal, refreshOlcRTC, t],
+  );
 
   const { nodes: nodesList, fetched: nodesFetched } = useNodesQuery();
   // MTProto share links are generated from this list, so an empty one must mean
@@ -813,14 +935,14 @@ export default function InboundsPage() {
                         <Col xs={12} sm={12} md={8}>
                           <Statistic
                             title={t('pages.inbounds.totalUsage')}
-                            value={SizeFormatter.sizeFormat(totals.up + totals.down)}
+                            value={SizeFormatter.sizeFormat(totals.up + totals.down + olcRTCUsage)}
                             prefix={<PieChartOutlined aria-hidden />}
                           />
                         </Col>
                         <Col xs={24} sm={24} md={8}>
                           <Statistic
                             title={t('pages.inbounds.inboundCount')}
-                            value={String(dbInbounds.length)}
+                            value={String(dbInbounds.length + olcRTCInbounds.length)}
                             prefix={<BarsOutlined aria-hidden />}
                           />
                         </Col>
@@ -829,8 +951,23 @@ export default function InboundsPage() {
                   </Col>
 
                   <Col span={24}>
+                    {installed && olcRTCClients.error && (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        title={olcRTCClients.error.message}
+                        action={
+                          <Button onClick={() => void refetchOlcRTCClients()}>
+                            {t('refresh')}
+                          </Button>
+                        }
+                        style={{ marginBottom: 12 }}
+                      />
+                    )}
                     <InboundList
                       dbInbounds={dbInbounds}
+                      olcRTCInbounds={olcRTCInbounds}
+                      onOlcRTCAction={onOlcRTCAction}
                       clientCount={clientCount}
                       onlineClients={onlineClients}
                       lastOnlineMap={lastOnlineMap}
@@ -862,7 +999,10 @@ export default function InboundsPage() {
           <InboundFormModal
             open={formOpen}
             onClose={() => setFormOpen(false)}
-            onSaved={refresh}
+            onSaved={() => {
+              void refresh();
+              if (installed && !olcRTCBusy) void refreshOlcRTC();
+            }}
             mode={formMode}
             dbInbound={formDbInbound}
             dbInbounds={dbInbounds}
@@ -870,6 +1010,25 @@ export default function InboundsPage() {
             availableNodesFetched={nodesFetched}
           />
         </LazyMount>
+        {olcRTCDialog && selectedOlcRTC && (
+          <LazyMount when>
+            <OlcRTCConnectionModal
+              key={`${selectedOlcRTC.id}:${olcRTCDialog.action}`}
+              record={selectedOlcRTC}
+              action={olcRTCDialog.action}
+              legacyEngine={
+                olcRTCStatus.data?.updateAvailable === true || !olcRTCStatus.data?.managed
+              }
+              onClose={() => setOlcRTCDialog(null)}
+              onSaved={() => {
+                setOlcRTCDialog(null);
+                messageApi.success(t('pages.inbounds.olcrtc.connectionUpdated'));
+                void refreshOlcRTC();
+              }}
+              onCopy={(value) => void copyOlcRTCLink(value)}
+            />
+          </LazyMount>
+        )}
         <LazyMount when={infoOpen}>
           <InboundInfoModal
             open={infoOpen}
