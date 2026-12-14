@@ -1,6 +1,8 @@
 package olcrtc
 
 import (
+	"context"
+	"errors"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -250,5 +252,38 @@ func TestDecodeLiveRejectsIncompleteSnapshots(t *testing.T) {
 	empty, err := decodeLive([]byte(`{"clients":[]}`))
 	if err != nil || empty.Clients == nil || len(empty.Clients) != 0 {
 		t.Fatal("explicit empty client list must remain valid")
+	}
+}
+
+func TestManagerReadinessRequiresValidStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		body      string
+		failPath  string
+		wantError bool
+	}{
+		{name: "settings unavailable", failPath: "/api/settings", wantError: true},
+		{name: "monitoring unavailable", failPath: "/api/state", wantError: true},
+		{name: "incomplete status", body: "{}", wantError: true},
+		{name: "empty installation", body: `{"clients":[]}`},
+		{name: "stopped room", body: `{"clients":[{"client_id":"alice","locations":[{"running":false}]}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkManagerReadiness(context.Background(), func(_ context.Context, path string) ([]byte, error) {
+				if path == tc.failPath {
+					return nil, errors.New("private upstream error")
+				}
+				if path == "/api/settings" {
+					return []byte("{}"), nil
+				}
+				return []byte(tc.body), nil
+			})
+			if (err != nil) != tc.wantError {
+				t.Fatalf("unexpected readiness result: %v", err)
+			}
+			if err != nil && strings.Contains(err.Error(), "private upstream error") {
+				t.Fatal("readiness leaked upstream diagnostics")
+			}
+		})
 	}
 }

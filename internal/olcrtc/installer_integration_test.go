@@ -137,6 +137,9 @@ func TestManagedInstallationSmoke(t *testing.T) {
 	if !installed() || readRevisions() != supportedRevision() {
 		t.Fatal("installation or built revisions missing")
 	}
+	if err := waitForManager(ctx); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestMaintenanceRejectsClientOperations(t *testing.T) {

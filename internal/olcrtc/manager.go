@@ -970,12 +970,29 @@ func managerHTTPClient() *http.Client {
 	}
 }
 
+// Require both the management endpoint and a complete status snapshot.
+// A reachable settings page alone does not establish monitoring readiness.
+func checkManagerReadiness(ctx context.Context, read func(context.Context, string) ([]byte, error)) error {
+	if _, err := read(ctx, "/api/settings"); err != nil {
+		return errors.New("OlcRTC settings are unavailable")
+	}
+	body, err := read(ctx, "/api/state")
+	if err != nil {
+		return errors.New("OlcRTC monitoring is unavailable")
+	}
+	_, err = decodeLive(body)
+	return err
+}
+
 func waitForManager(ctx context.Context) error {
 	check, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var last error
 	for {
-		if _, last = apiResponse(check, http.MethodGet, "/api/settings", nil); last == nil {
+		last = checkManagerReadiness(check, func(ctx context.Context, path string) ([]byte, error) {
+			return apiResponse(ctx, http.MethodGet, path, nil)
+		})
+		if last == nil {
 			return nil
 		}
 		select {
