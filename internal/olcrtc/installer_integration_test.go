@@ -492,3 +492,48 @@ func TestManagedMigrationLimitedClientSmoke(t *testing.T) {
 		t.Fatal("migration rehearsal activated an expired room")
 	}
 }
+
+func TestEngineBuildDoesNotRequireManagerSources(t *testing.T) {
+	for _, version := range []string{serverVersion, "unexpected-version"} {
+		t.Run(version, func(t *testing.T) {
+			root := t.TempDir()
+			script := string(installerAdapter) + `
+mkdir -p "$TEST_ROOT/server"
+managed_dependencies() {
+  [ "$1" = "$TEST_ROOT/server" ]
+}
+go() {
+  [ "$PWD" = "$TEST_ROOT/server" ] || return 99
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "-o" ]; then
+      printf '#!/bin/sh\nprintf "olcrtc %%s\\n" "$TEST_VERSION"\n' > "$2"
+      chmod +x "$2"
+      return
+    fi
+    shift
+  done
+  return 99
+}
+systemctl() { return 99; }
+build_engine "$TEST_ROOT/server" "$TEST_ROOT/olcrtc"
+`
+			cmd := exec.Command("bash")
+			cmd.Env = append(os.Environ(), "TEST_ROOT="+root, "TEST_VERSION="+version,
+				"OLCRTC_VERSION="+serverVersion, "OLCRTC_REF="+serverRevision)
+			cmd.Stdin = strings.NewReader(script)
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != (version == serverVersion) {
+				t.Fatalf("unexpected engine build result: %v: %s", err, out)
+			}
+			if !strings.Contains(string(out), "3XUI_OLCRTC_STAGE=build-server") {
+				t.Fatal("engine build stage was not reported")
+			}
+			if _, err := os.Stat(filepath.Join(root, "olcrtc")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "panel")); !os.IsNotExist(err) {
+				t.Fatal("engine build created Manager sources")
+			}
+		})
+	}
+}

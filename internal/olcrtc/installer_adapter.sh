@@ -112,6 +112,18 @@ managed_sources() {
 	[ "$(git -C "$dest" rev-parse HEAD)" = "$revision" ]
 }
 
+# Build and verify the engine in a private workspace. This function has no
+# Manager source, service, configuration or deployment dependencies.
+# The caller owns the workspace and must not deploy after a failed check.
+build_engine() {
+	local source="$1" output="$2"
+	stage dependencies-server
+	managed_dependencies "$source"
+	stage build-server
+	(cd "$source" && go build -buildvcs=true -trimpath -ldflags '-s -w' -p "${GO_BUILD_P:-2}" -o "$output" ./cmd/olcrtc)
+	"$output" --version | grep -F -e "olcrtc $OLCRTC_VERSION" -e "${OLCRTC_REF:0:12}"
+}
+
 managed_files() {
 	files=("$MANAGED_BIN_DIR/olcrtc" "$MANAGED_BIN_DIR/olcrtc-manager" "$CONFIG_PATH" "$PANEL_ENV_PATH" "$CONFIG_DIR/.3x-ui-revisions" "$MANAGED_SERVICE_PATH")
 }
@@ -233,11 +245,7 @@ main() {
 	git -C "$panel_src" apply --check "$MANAGER_PATCH_PATH"
 	git -C "$panel_src" apply "$MANAGER_PATCH_PATH"
 	cp "$MANAGER_SAFETY_PATH" "$panel_src/cmd/olcrtc-manager/panel_safety.go"
-	stage dependencies-server
-	managed_dependencies "$olcrtc_src"
-	stage build-server
-	(cd "$olcrtc_src" && go build -buildvcs=true -trimpath -ldflags '-s -w' -p "${GO_BUILD_P:-2}" -o "$work/olcrtc" ./cmd/olcrtc)
-	"$work/olcrtc" --version | grep -F -e "olcrtc $OLCRTC_VERSION" -e "${OLCRTC_REF:0:12}"
+	build_engine "$olcrtc_src" "$work/olcrtc"
 	test -f "$panel_src/cmd/olcrtc-manager/web/dist/index.html"
 	stage dependencies-manager
 	managed_dependencies "$panel_src"
