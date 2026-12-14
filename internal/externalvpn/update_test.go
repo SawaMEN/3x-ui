@@ -58,6 +58,47 @@ func TestPickReleaseAsset(t *testing.T) {
 	}
 }
 
+func TestVetroffV014ReleaseAssets(t *testing.T) {
+	spec, err := releaseSpecFor(model.VetroffProxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.api != "https://api.github.com/repos/SawaMEN/VetroffProxy/releases/latest" {
+		t.Fatalf("unexpected VetroffProxy release source: %s", spec.api)
+	}
+	release := githubRelease{TagName: "v0.1.4"}
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, suffix := range []string{"_go", ""} {
+			name := fmt.Sprintf("vetroff_0.1.4_linux_%s%s.tar.gz", arch, suffix)
+			release.Assets = append(release.Assets, releaseAsset{
+				Name: name,
+				URL:  "https://github.com/SawaMEN/VetroffProxy/releases/download/v0.1.4/" + name,
+			})
+		}
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			want := fmt.Sprintf("vetroff_0.1.4_linux_%s.tar.gz", arch)
+			asset, err := pickReleaseAsset(spec, release, arch)
+			if err != nil || asset.Name != want {
+				t.Fatalf("selected %q, want %q; error: %v", asset.Name, want, err)
+			}
+			goOnly := githubRelease{TagName: release.TagName}
+			for _, candidate := range release.Assets {
+				if candidate.Name != want {
+					goOnly.Assets = append(goOnly.Assets, candidate)
+				}
+			}
+			if _, err := pickReleaseAsset(spec, goOnly, arch); err == nil {
+				t.Fatal("accepted a different archive in place of the required full runtime")
+			}
+		})
+	}
+	if _, err := pickReleaseAsset(spec, release, "386"); err == nil {
+		t.Fatal("accepted unsupported architecture")
+	}
+}
+
 func TestVerifyReleaseDigest(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "asset")
