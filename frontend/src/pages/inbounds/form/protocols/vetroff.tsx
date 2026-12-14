@@ -165,7 +165,8 @@ export function VetroffFields() {
             children: (
               <>
                 {!isH3 && toggle('http3')}
-                {(isH3 || options?.http3 || options?.h3Listen) && text('h3Listen', label('automatic'))}
+                {(isH3 || options?.http3 || options?.h3Listen) &&
+                  text('h3Listen', label('automatic'))}
                 {number('maxConnections', 1, 65536)}
                 {number('maxTunnels', 1, 65536)}
                 <Button

@@ -230,3 +230,25 @@ func TestMissingUpstreamRevisionIsNotAdvertisedAsAvailable(t *testing.T) {
 		t.Fatalf("expected an empty label for an unknown revision, got %q", got)
 	}
 }
+
+func TestDecodeLiveRejectsIncompleteSnapshots(t *testing.T) {
+	for _, raw := range []string{
+		"null",
+		"{}",
+		`{"clients":null}`,
+		`{"clients":[],"clients":[]}`,
+		`{"clients":[{"client_id":"","locations":[{"running":true}]}]}`,
+		`{"clients":[{"client_id":"alice","locations":[]}]}`,
+		`{"clients":[{"client_id":"alice","locations":[{}]}]}`,
+		`{"clients":[{"client_id":"alice","locations":[{"running":true,"runtime":{"peer_count":-1}}]}]}`,
+		`{"clients":[{"client_id":"alice","locations":[{"running":true}]},{"client_id":"alice","locations":[{"running":false}]}]}`,
+	} {
+		if _, err := decodeLive([]byte(raw)); err == nil {
+			t.Fatal("incomplete or ambiguous live status accepted")
+		}
+	}
+	empty, err := decodeLive([]byte(`{"clients":[]}`))
+	if err != nil || empty.Clients == nil || len(empty.Clients) != 0 {
+		t.Fatal("explicit empty client list must remain valid")
+	}
+}

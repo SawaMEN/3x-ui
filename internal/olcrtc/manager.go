@@ -707,18 +707,28 @@ func decodeLive(body []byte) (LiveStatus, error) {
 			ClientID  string `json:"client_id"`
 			Quota     *Quota `json:"quota"`
 			Locations []struct {
-				Running bool `json:"running"`
+				Running *bool `json:"running"`
 				Runtime struct {
 					PeerCount *int `json:"peer_count"`
 				} `json:"runtime"`
 			} `json:"locations"`
 		} `json:"clients"`
 	}
-	if err := json.Unmarshal(body, &upstream); err != nil {
-		return result, fmt.Errorf("decode OlcRTC status: %w", err)
+	// A successful HTTP response is not proof of a complete status snapshot.
+	// Missing lists must not be interpreted as zero active clients.
+	if err := validateRoomDocumentKeys(body); err != nil {
+		return result, errors.New("invalid OlcRTC status response")
+	}
+	if err := json.Unmarshal(body, &upstream); err != nil || upstream.Clients == nil {
+		return result, errors.New("invalid OlcRTC status response")
 	}
 	result.Clients = make([]LiveClient, 0, len(upstream.Clients))
+	seen := make(map[string]bool, len(upstream.Clients))
 	for _, client := range upstream.Clients {
+		if strings.TrimSpace(client.ClientID) == "" || seen[client.ClientID] || len(client.Locations) == 0 {
+			return LiveStatus{}, errors.New("incomplete or duplicate OlcRTC client status")
+		}
+		seen[client.ClientID] = true
 		row := LiveClient{ID: client.ClientID, LocationCount: len(client.Locations)}
 		if client.Quota != nil {
 			if _, err := evaluateNativeQuota(*client.Quota, time.Now()); err == nil {
@@ -726,13 +736,19 @@ func decodeLive(body []byte) (LiveStatus, error) {
 			}
 		}
 		for _, location := range client.Locations {
-			if !location.Running {
+			if location.Running == nil || (location.Runtime.PeerCount != nil && *location.Runtime.PeerCount < 0) {
+				return LiveStatus{}, errors.New("invalid OlcRTC room status")
+			}
+			if !*location.Running {
 				row.FailedCount++
 				continue
 			}
 			row.Running = true
 			result.RunningCount++
 			if location.Runtime.PeerCount != nil && *location.Runtime.PeerCount > 0 {
+				if *location.Runtime.PeerCount > int(^uint(0)>>1)-result.PeerCount {
+					return LiveStatus{}, errors.New("OlcRTC session count overflow")
+				}
 				row.PeerCount += *location.Runtime.PeerCount
 				result.PeerCount += *location.Runtime.PeerCount
 			}
