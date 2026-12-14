@@ -15,6 +15,30 @@ import (
 	"unicode/utf8"
 )
 
+// vetroffOutboundBinary prefers the compact distribution only for explicit Go
+// TLS profiles. Keep auto and NSS profiles on the full distribution so upgrades
+// do not silently change the TLS implementation used by existing connections.
+func vetroffOutboundBinary(full string, s OutboundSettings) string {
+	if s.BrowserProfile != "" && s.BrowserProfile != "none" {
+		return full
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimPrefix(s.Link, "vetroff://"))
+	if err != nil {
+		return full
+	}
+	var profile struct {
+		TLSBackend string `json:"tls"`
+	}
+	if err := json.Unmarshal(raw, &profile); err != nil || profile.TLSBackend != "go" {
+		return full
+	}
+	compact := filepath.Join(filepath.Dir(filepath.Dir(full)), "vetroff-go", "vetroff")
+	if info, err := os.Stat(compact); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+		return compact
+	}
+	return full
+}
+
 // The upstream CLI is the source of truth for full profile validation. This
 // preflight rejects malformed/untrusted links without logging credentials or
 // requiring a downloaded sidecar just to save an outbound configuration.
