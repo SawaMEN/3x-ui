@@ -91,3 +91,73 @@ func (s *nativeAccountingStore) readEngineObservation(ctx context.Context, targe
 	}
 	return stats, nil
 }
+
+// nativeOwnedEngineSample binds a measurement to an owned local process.
+// Ownership must be stable throughout collection and publication.
+type nativeOwnedEngineSample struct {
+	target nativeEngineTarget
+	owns   func() bool
+}
+
+// checkpointEngineBatch saves a complete set of verified cumulative counters
+// in one transaction. A missing or invalid measurement aborts the entire
+// batch. These are checkpoints, not proof of final traffic after shutdown.
+// The caller must hold process ownership stable; no processes are stopped.
+func (s *nativeAccountingStore) checkpointEngineBatch(ctx context.Context, measurements []nativeOwnedEngineSample) (*roomDocument, error) {
+	if len(measurements) == 0 || len(measurements) > maxNativeUsageCheckpoints {
+		return nil, errors.New("invalid OlcRTC engine accounting batch")
+	}
+	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
+		source, err := current.nativeAccountingSource()
+		if err != nil {
+			return nil, err
+		}
+		if source == nativeUsageInterface {
+			return nil, errors.New("OlcRTC interface accounting cannot consume engine payload counters")
+		}
+		_, indices, err := current.clientRows()
+		if err != nil {
+			return nil, err
+		}
+		rooms := make(map[nativeRoomKey]bool, len(measurements))
+		ports := make(map[int]bool, len(measurements))
+		samples := make([]nativeUsageSample, 0, len(measurements))
+		for _, measurement := range measurements {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			target := measurement.target
+			key := nativeRoomKey{clientID: target.clientID, location: target.location}
+			i, exists := indices[target.clientID]
+			if !exists || target.location < 0 || target.location >= len(current.config.Clients[i].Locations) ||
+				!idPattern.MatchString(target.generation) || target.port < 1 || target.port > 65535 ||
+				rooms[key] || ports[target.port] || measurement.owns == nil || !measurement.owns() {
+				return nil, errors.New("invalid or unowned OlcRTC engine measurement")
+			}
+			rooms[key] = true
+			ports[target.port] = true
+			loc := current.config.Clients[i].Locations[target.location]
+			stats, err := pollNativeEngineStats(ctx, target.port, loc.Endpoint.Key)
+			if err != nil {
+				return nil, err
+			}
+			if !measurement.owns() {
+				return nil, errors.New("OlcRTC measurement process changed during collection")
+			}
+			samples = append(samples, nativeUsageSample{
+				ClientID: target.clientID, Location: target.location,
+				Generation: target.generation, Bytes: stats.bytes,
+			})
+		}
+		next, err := current.accountNativeUsage(samples)
+		if err != nil {
+			return nil, err
+		}
+		for _, measurement := range measurements {
+			if !measurement.owns() {
+				return nil, errors.New("OlcRTC measurement process changed during collection")
+			}
+		}
+		return next, nil
+	})
+}
