@@ -69,6 +69,30 @@ func renderNativeRoom(loc Location, dataDir string) ([]byte, error) {
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
+// Duplicate room references within a client are ambiguous, including
+// aliases that normalize to the same reference. Do not expand one logical
+// room into multiple native processes or attribute its usage twice.
+func duplicateNativeLocation(locations []Location) bool {
+	type identity struct {
+		room      string
+		transport string
+	}
+	seen := make(map[identity]bool, len(locations))
+	for _, loc := range locations {
+		room, err := normalizeRoom(loc.Carrier, loc.Endpoint.RoomID)
+		if err != nil {
+			// Invalid references are handled by the configuration validator.
+			room = loc.Endpoint.RoomID
+		}
+		key := identity{room: room, transport: loc.Transport.Type}
+		if seen[key] {
+			return true
+		}
+		seen[key] = true
+	}
+	return false
+}
+
 // planNativeRooms validates all saved clients before a future cutover. It
 // retains quota metadata in each plan; execution must not be enabled until
 // the panel's native quota enforcement and supervision are implemented.
@@ -86,6 +110,9 @@ func planNativeRooms(doc *roomDocument, root string) ([]nativeRoomPlan, error) {
 			return nil, errors.New("invalid or duplicate OlcRTC client ID")
 		}
 		seen[client.ID] = true
+		if duplicateNativeLocation(client.Locations) {
+			return nil, errors.New("duplicate OlcRTC room reference within a client")
+		}
 		for i, loc := range client.Locations {
 			dataDir := filepath.Join(root, client.ID, strconv.Itoa(i))
 			config, err := renderNativeRoom(loc, dataDir)

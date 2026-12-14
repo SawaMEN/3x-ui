@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testNativeRoomDocument(t *testing.T) *roomDocument {
@@ -98,5 +99,30 @@ func TestRoomDocumentRejectsInvalidInput(t *testing.T) {
 		if _, err := parseRoomDocument([]byte(raw)); err == nil {
 			t.Fatal("invalid migration configuration accepted")
 		}
+	}
+}
+
+func TestNativeMigrationRejectsDuplicateRoomAliases(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	client := &doc.config.Clients[0]
+	client.Quota = Quota{}
+	alias := client.Locations[0]
+	alias.Endpoint.RoomID += "/?tracking=test"
+	client.Locations = append(client.Locations, alias)
+	report, err := inspectNativeMigration(doc, time.Now())
+	if err != nil || report.invalid != 1 || report.locations != 2 || report.ready() {
+		t.Fatalf("duplicate normalized reference accepted: %+v, %v", report, err)
+	}
+	if _, err := planNativeRooms(doc, t.TempDir()); err == nil {
+		t.Fatal("duplicate room accepted by process planner")
+	}
+	client.Locations[1].Endpoint.RoomID = "https://meet.example.org/another-room"
+	report, err = inspectNativeMigration(doc, time.Now())
+	if err != nil || !report.ready() {
+		t.Fatalf("distinct room references rejected: %+v, %v", report, err)
+	}
+	plans, err := planNativeRooms(doc, t.TempDir())
+	if err != nil || len(plans) != 2 {
+		t.Fatal("distinct room references were not retained")
 	}
 }

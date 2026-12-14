@@ -5,9 +5,8 @@ on:
     branches:
       - main
     paths:
-      - "internal/olcrtc/native_*.go"
-      - "internal/olcrtc/installer_adapter.sh"
-      - "internal/olcrtc/patches/**"
+      - "internal/olcrtc/**"
+      - "internal/web/controller/olcrtc.go"
       - ".github/workflows/olcrtc-smoke.yml"
   pull_request:
     paths:

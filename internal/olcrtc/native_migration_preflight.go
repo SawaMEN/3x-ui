@@ -44,7 +44,7 @@ func inspectNativeMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 	}
 	for _, client := range d.config.Clients {
 		report.clients++
-		if len(client.Locations) == 0 {
+		if len(client.Locations) == 0 || duplicateNativeLocation(client.Locations) {
 			report.invalid++
 		}
 		q, err := evaluateNativeQuota(client.Quota, now)
