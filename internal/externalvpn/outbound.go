@@ -26,20 +26,20 @@ import (
 )
 
 type OutboundSettings struct {
-	CACert                string              `json:"caCert,omitempty"`
-	BrowserProfile        string              `json:"browserProfile,omitempty"`
-	H3Fallback            string              `json:"h3Fallback,omitempty"`
-	QUICHandshakeTimeout  string              `json:"quicHandshakeTimeout,omitempty"`
-	Link                  string              `json:"link"`
-	EnableUDP             bool                `json:"enableUDP"`
-	UDPStream             bool                `json:"udpStream"`
-	Token                 string              `json:"token"`
-	MTU                   int                 `json:"mtu"`
-	SNI                   string              `json:"sni"`
-	Bypass                string              `json:"bypass"`
-	Secret                string              `json:"secret"`
-	Context               string              `json:"context"`
-	Transports            []OpenFluxTransport `json:"transports"`
+	CACert               string              `json:"caCert,omitempty"`
+	BrowserProfile       string              `json:"browserProfile,omitempty"`
+	H3Fallback           string              `json:"h3Fallback,omitempty"`
+	QUICHandshakeTimeout string              `json:"quicHandshakeTimeout,omitempty"`
+	Link                 string              `json:"link"`
+	EnableUDP            bool                `json:"enableUDP"`
+	UDPStream            bool                `json:"udpStream"`
+	Token                string              `json:"token"`
+	MTU                  int                 `json:"mtu"`
+	SNI                  string              `json:"sni"`
+	Bypass               string              `json:"bypass"`
+	Secret               string              `json:"secret"`
+	Context              string              `json:"context"`
+	Transports           []OpenFluxTransport `json:"transports"`
 }
 
 type managedOutbound struct {
