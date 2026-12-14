@@ -309,30 +309,8 @@ func sumInterfaceBytes(rx, tx string) (uint64, error) {
 	return received + sent, nil
 }
 
-func (p *process) checkStartup(ctx context.Context) error {
-	// Catch local launch failures without waiting for a provider to join a room.
-	timer := time.NewTimer(150 * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case <-p.waited:
-		return p.startupExitError()
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return p.startupExitError()
-	}
-}
-
-func (p *process) startupExitError() error {
-	select {
-	case <-p.waited:
-		p.mu.RLock()
-		defer p.mu.RUnlock()
-		if p.exitErr != "" {
-			return fmt.Errorf("OlcRTC engine exited during startup: %s", p.exitErr)
-		}
-		return errors.New("OlcRTC engine exited during startup")
-	default:
-		return nil
-	}
+func (p *process) hasExited() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return !p.exited.IsZero()
 }

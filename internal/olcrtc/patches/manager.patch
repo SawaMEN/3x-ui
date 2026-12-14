@@ -1,5 +1,5 @@
 diff --git a/cmd/olcrtc-manager/main.go b/cmd/olcrtc-manager/main.go
-index 25abe76..fc6daae 100644
+index 25abe76..e73b4bf 100644
 --- a/cmd/olcrtc-manager/main.go
 +++ b/cmd/olcrtc-manager/main.go
 @@ -113,6 +113,12 @@ type Location struct {
@@ -66,16 +66,15 @@ index 25abe76..fc6daae 100644
  	QRSize     int    `yaml:"qr_size,omitempty"`
  	QRRecovery string `yaml:"qr_recovery,omitempty"`
  	Codec      string `yaml:"codec,omitempty"`
-@@ -261,6 +274,8 @@ type process struct {
+@@ -261,6 +274,7 @@ type process struct {
  	running  bool
  	restarts int
  	mu       sync.RWMutex
 +	cleaned  chan struct{}
-+	waited   chan struct{}
  }
  
  type starter func(context.Context, string, Location) (*process, error)
-@@ -312,14 +327,21 @@ func run() error {
+@@ -312,14 +326,21 @@ func run() error {
  
  	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
  	defer stop()
@@ -98,7 +97,7 @@ index 25abe76..fc6daae 100644
  	go quotaEnforcer.Run(ctx)
  
  	reloadc := make(chan os.Signal, 1)
-@@ -340,7 +362,7 @@ func run() error {
+@@ -340,7 +361,7 @@ func run() error {
  		if err := reloaded.Validate(); err != nil {
  			return err
  		}
@@ -107,7 +106,7 @@ index 25abe76..fc6daae 100644
  	}
  
  	handler := http.NewServeMux()
-@@ -599,7 +621,7 @@ func run() error {
+@@ -599,7 +620,7 @@ func run() error {
  
  	server := &http.Server{
  		Addr:              net.JoinHostPort(listenAddr, strconv.Itoa(cfg.Port)),
@@ -116,7 +115,7 @@ index 25abe76..fc6daae 100644
  		ReadHeaderTimeout: 5 * time.Second,
  	}
  	tlsCert, tlsKey, tlsEnabled, err := tlsFilesFromEnv()
-@@ -631,7 +653,10 @@ func run() error {
+@@ -631,7 +652,10 @@ func run() error {
  			defer cancel()
  			return server.Shutdown(shutdownCtx)
  		case <-reloadc:
@@ -128,7 +127,7 @@ index 25abe76..fc6daae 100644
  				log.Printf("reload failed: %v", err)
  				continue
  			}
-@@ -671,7 +696,11 @@ func (s *Supervisor) StartAll(ctx context.Context, cfg Config) error {
+@@ -671,7 +695,11 @@ func (s *Supervisor) StartAll(ctx context.Context, cfg Config) error {
  			s.processes = make(map[string]*process)
  			return err
  		}
@@ -141,7 +140,7 @@ index 25abe76..fc6daae 100644
  		key := locationKey(loc)
  		s.processes[key] = p
  		s.monitorProcess(ctx, key, p)
-@@ -692,12 +721,25 @@ func (s *Supervisor) Reload(ctx context.Context, cfg Config) error {
+@@ -692,12 +720,25 @@ func (s *Supervisor) Reload(ctx context.Context, cfg Config) error {
  
  	current := s.runningLocationsLocked()
  	started := make(map[string]*process)
@@ -161,7 +160,7 @@ index 25abe76..fc6daae 100644
  		if exists && reflect.DeepEqual(currentLoc, nextLoc) {
 -			if p := s.processes[id]; p != nil {
 -				s.registerQuotaLocked(nextLoc, quotaForClient(cfg, nextLoc.ClientID), p)
-+			if p := s.processes[id]; p != nil && s.quota != nil && p.startupExitError() == nil {
++			if p := s.processes[id]; p != nil && s.quota != nil && !p.hasExited() {
 +				if err := s.quota.Register(nextLoc, quotaForClient(cfg, nextLoc.ClientID), p); err != nil {
 +					stopProcessMap(started)
 +					return err
@@ -169,7 +168,7 @@ index 25abe76..fc6daae 100644
  			}
  			continue
  		}
-@@ -707,7 +749,10 @@ func (s *Supervisor) Reload(ctx context.Context, cfg Config) error {
+@@ -707,7 +748,10 @@ func (s *Supervisor) Reload(ctx context.Context, cfg Config) error {
  			stopProcessMap(started)
  			return err
  		}
@@ -181,7 +180,7 @@ index 25abe76..fc6daae 100644
  		started[id] = p
  	}
  
-@@ -722,20 +767,23 @@ func (s *Supervisor) Reload(ctx context.Context, cfg Config) error {
+@@ -722,20 +766,23 @@ func (s *Supervisor) Reload(ctx context.Context, cfg Config) error {
  		s.processes[id] = p
  		s.monitorProcess(ctx, id, p)
  	}
@@ -208,7 +207,7 @@ index 25abe76..fc6daae 100644
  }
  
  func (s *Supervisor) UpdateSettings(cfg Config) {
-@@ -868,7 +916,10 @@ func (s *Supervisor) Restart(ctx context.Context, clientID, roomID, transport st
+@@ -868,7 +915,10 @@ func (s *Supervisor) Restart(ctx context.Context, clientID, roomID, transport st
  			s.mu.Unlock()
  			return err
  		}
@@ -220,7 +219,7 @@ index 25abe76..fc6daae 100644
  		s.processes[key] = next
  		s.monitorProcess(ctx, key, next)
  		s.mu.Unlock()
-@@ -888,7 +939,9 @@ func (s *Supervisor) Restart(ctx context.Context, clientID, roomID, transport st
+@@ -888,7 +938,9 @@ func (s *Supervisor) Restart(ctx context.Context, clientID, roomID, transport st
  	if err != nil {
  		return err
  	}
@@ -231,7 +230,7 @@ index 25abe76..fc6daae 100644
  	s.processes[key] = next
  	s.monitorProcess(ctx, key, next)
  	return nil
-@@ -918,20 +971,28 @@ func (s *Supervisor) monitorProcess(ctx context.Context, key string, p *process)
+@@ -918,20 +970,25 @@ func (s *Supervisor) monitorProcess(ctx context.Context, key string, p *process)
  			log.Printf("olcrtc restart for %s failed: %v", key, startErr)
  			return
  		}
@@ -255,16 +254,13 @@ index 25abe76..fc6daae 100644
  	if err := s.quota.Register(loc, quota, p); err != nil {
 -		log.Printf("quota accounting unavailable for %s: %v", locationKey(loc), err)
 +		stopProcess(p)
-+		if exitErr := p.startupExitError(); exitErr != nil {
-+			return fmt.Errorf("start OlcRTC for client %s: %w", loc.ClientID, exitErr)
-+		}
 +		return fmt.Errorf("quota setup for client %s: %w", loc.ClientID, err)
  	}
 +	return nil
  }
  
  func (s *Supervisor) clientQuotaLocked(clientID string) Quota {
-@@ -977,11 +1038,6 @@ func (s *Supervisor) ApplyQuotaConfig(cfg Config, now time.Time) {
+@@ -977,11 +1034,6 @@ func (s *Supervisor) ApplyQuotaConfig(cfg Config, now time.Time) {
  	s.cfg = cfg
  	for _, client := range cfg.Clients {
  		if quotaStatus(client.Quota, now) == "active" {
@@ -276,7 +272,7 @@ index 25abe76..fc6daae 100644
  			continue
  		}
  		for _, loc := range client.Locations {
-@@ -1067,6 +1123,7 @@ type addClientRequest struct {
+@@ -1067,6 +1119,7 @@ type addClientRequest struct {
  	DNS        string            `json:"dns"`
  	Proxy      Socks5Proxy       `json:"proxy"`
  	Name       string            `json:"name"`
@@ -284,7 +280,7 @@ index 25abe76..fc6daae 100644
  }
  
  type updateClientRequest struct {
-@@ -1082,6 +1139,7 @@ type updateClientRequest struct {
+@@ -1082,6 +1135,7 @@ type updateClientRequest struct {
  	DNS       string            `json:"dns"`
  	Proxy     Socks5Proxy       `json:"proxy"`
  	Name      string            `json:"name"`
@@ -292,7 +288,7 @@ index 25abe76..fc6daae 100644
  }
  
  type locationRequest struct {
-@@ -1093,6 +1151,7 @@ type locationRequest struct {
+@@ -1093,6 +1147,7 @@ type locationRequest struct {
  	Payload   map[string]string `json:"payload"`
  	DNS       string            `json:"dns"`
  	Proxy     Socks5Proxy       `json:"proxy"`
@@ -300,7 +296,7 @@ index 25abe76..fc6daae 100644
  }
  
  type locationActionRequest struct {
-@@ -1247,6 +1306,7 @@ func addClientFromRequest(ctx context.Context, configPath, olcrtcPath string, r
+@@ -1247,6 +1302,7 @@ func addClientFromRequest(ctx context.Context, configPath, olcrtcPath string, r
  	req.FromClient = strings.TrimSpace(req.FromClient)
  	req.Refresh = strings.TrimSpace(req.Refresh)
  	req.Quota = normalizeQuota(req.Quota)
@@ -308,7 +304,7 @@ index 25abe76..fc6daae 100644
  	if req.ClientID == "" {
  		return "", errors.New("client_id is required")
  	}
-@@ -1339,6 +1399,8 @@ func updateClientFromRequest(ctx context.Context, configPath, olcrtcPath, client
+@@ -1339,6 +1395,8 @@ func updateClientFromRequest(ctx context.Context, configPath, olcrtcPath, client
  			}
  		}
  		cfg.Clients[i].Refresh = req.Refresh
@@ -317,7 +313,7 @@ index 25abe76..fc6daae 100644
  		cfg.Clients[i].Quota = req.Quota
  		if locations != nil {
  			cfg.Clients[i].Locations = locations
-@@ -1379,6 +1441,7 @@ func createLocationsFromRequest(cfg Config, req addClientRequest) ([]Location, e
+@@ -1379,6 +1437,7 @@ func createLocationsFromRequest(cfg Config, req addClientRequest) ([]Location, e
  			Payload:   req.Payload,
  			DNS:       req.DNS,
  			Proxy:     req.Proxy,
@@ -325,7 +321,7 @@ index 25abe76..fc6daae 100644
  		}})
  	}
  	return templateLocations(cfg, req.FromClient)
-@@ -1397,6 +1460,7 @@ func locationsFromUpdateRequest(clientID string, req updateClientRequest) ([]Loc
+@@ -1397,6 +1456,7 @@ func locationsFromUpdateRequest(clientID string, req updateClientRequest) ([]Loc
  		Payload:   req.Payload,
  		DNS:       req.DNS,
  		Proxy:     req.Proxy,
@@ -333,7 +329,7 @@ index 25abe76..fc6daae 100644
  	}})
  }
  
-@@ -1450,6 +1514,7 @@ func buildLocations(clientID string, requests []locationRequest) ([]Location, er
+@@ -1450,6 +1510,7 @@ func buildLocations(clientID string, requests []locationRequest) ([]Location, er
  			Data:      "data",
  			DNS:       dns,
  			Proxy:     req.Proxy,
@@ -341,7 +337,7 @@ index 25abe76..fc6daae 100644
  		}
  		key := locationKey(loc)
  		if _, ok := seen[key]; ok {
-@@ -1744,7 +1809,20 @@ func serverConfig(loc Location) (olcrtcRuntimeConfig, error) {
+@@ -1744,7 +1805,20 @@ func serverConfig(loc Location) (olcrtcRuntimeConfig, error) {
  			Transport: loc.Transport.Type,
  			DNS:       loc.DNS,
  		},
@@ -363,7 +359,7 @@ index 25abe76..fc6daae 100644
  	}
  	if loc.Proxy.Addr != "" {
  		cfg.SOCKS = olcrtcSocksConfig{
-@@ -1813,8 +1891,6 @@ func applyTransportPayload(cfg *olcrtcRuntimeConfig, transport Transport) error
+@@ -1813,8 +1887,6 @@ func applyTransportPayload(cfg *olcrtcRuntimeConfig, transport Transport) error
  		if err := setPayloadNonNegativeInt(payload, "video-tile-rs", &video.TileRS); err != nil {
  			return err
  		}
@@ -372,7 +368,7 @@ index 25abe76..fc6daae 100644
  		video.Codec = payload["video-codec"]
  		video.QRRecovery = payload["video-qr-recovery"]
  		if video != (olcrtcVideoConfig{}) {
-@@ -2301,42 +2377,46 @@ func (q *QuotaEnforcer) Register(loc Location, quota Quota, p *process) error {
+@@ -2301,42 +2373,40 @@ func (q *QuotaEnforcer) Register(loc Location, quota Quota, p *process) error {
  	key := locationKey(loc)
  	classID := quotaClassID(key)
  	cgroup := filepath.Join("/sys/fs/cgroup/net_cls,net_prio/olcrtc-manager", quotaSafeName(key))
@@ -405,9 +401,6 @@ index 25abe76..fc6daae 100644
 +		if quota.SpeedMbps > 0 && (registered || quota.SpeedMbps != p.netns.initialSpeedMbps) {
  			if err := applyNetnsSpeed(context.Background(), p.netns, quota.SpeedMbps); err != nil {
 -				log.Printf("speed limit unavailable for %s: %v", key, err)
-+				if exitErr := p.startupExitError(); exitErr != nil {
-+					return exitErr
-+				}
 +				return err
  			}
 -		} else {
@@ -415,9 +408,6 @@ index 25abe76..fc6daae 100644
  			_ = runCmd(context.Background(), "tc", "qdisc", "del", "dev", p.netns.HostIf, "root")
  			_ = runCmd(context.Background(), "ip", "netns", "exec", p.netns.Name, "tc", "qdisc", "del", "dev", p.netns.NsIf, "root")
  		}
-+		if err := p.startupExitError(); err != nil {
-+			return err
-+		}
 +		q.mu.Lock()
 +		q.rules[key] = quotaRule{
 +			ClientID: loc.ClientID, ClassID: classID, Cgroup: cgroup, Dev: p.netns.Dev,
@@ -438,7 +428,7 @@ index 25abe76..fc6daae 100644
  	q.mu.Unlock()
  
  	if err := os.MkdirAll(cgroup, 0o755); err != nil {
-@@ -2352,17 +2432,26 @@ func (q *QuotaEnforcer) Register(loc Location, quota Quota, p *process) error {
+@@ -2352,17 +2422,26 @@ func (q *QuotaEnforcer) Register(loc Location, quota Quota, p *process) error {
  	if err := q.iptables(context.Background(), "-I", "INPUT", "1", "-m", "cgroup", "--cgroup", quotaClassArg(classID), "-m", "comment", "--comment", "olcrtc-manager"); err != nil {
  		return err
  	}
@@ -467,7 +457,7 @@ index 25abe76..fc6daae 100644
  	if ok {
  		delete(q.rules, key)
  	}
-@@ -2371,7 +2460,7 @@ func (q *QuotaEnforcer) Unregister(key string) {
+@@ -2371,7 +2450,7 @@ func (q *QuotaEnforcer) Unregister(key string) {
  		return
  	}
  	q.deleteRule(context.Background(), "INPUT", rule.ClassID)
@@ -476,7 +466,7 @@ index 25abe76..fc6daae 100644
  		q.deleteSpeedLimit(context.Background(), rule.Dev, rule.ClassID)
  	}
  	_ = os.Remove(filepath.Join(rule.Cgroup, "tasks"))
-@@ -2379,10 +2468,12 @@ func (q *QuotaEnforcer) Unregister(key string) {
+@@ -2379,10 +2458,12 @@ func (q *QuotaEnforcer) Unregister(key string) {
  }
  
  func (q *QuotaEnforcer) Collect(ctx context.Context) error {
@@ -492,7 +482,7 @@ index 25abe76..fc6daae 100644
  	}
  	q.mu.Unlock()
  	if len(rules) == 0 {
-@@ -2390,7 +2481,8 @@ func (q *QuotaEnforcer) Collect(ctx context.Context) error {
+@@ -2390,7 +2471,8 @@ func (q *QuotaEnforcer) Collect(ctx context.Context) error {
  	}
  
  	deltaByClient := make(map[string]uint64)
@@ -502,7 +492,7 @@ index 25abe76..fc6daae 100644
  		bytes, err := q.ruleBytes(ctx, rule)
  		if err != nil {
  			if errors.Is(err, os.ErrNotExist) {
-@@ -2401,9 +2493,12 @@ func (q *QuotaEnforcer) Collect(ctx context.Context) error {
+@@ -2401,9 +2483,12 @@ func (q *QuotaEnforcer) Collect(ctx context.Context) error {
  		if bytes > rule.Last {
  			deltaByClient[rule.ClientID] += bytes - rule.Last
  		}
@@ -516,7 +506,7 @@ index 25abe76..fc6daae 100644
  		return nil
  	}
  
-@@ -2428,27 +2523,28 @@ func (q *QuotaEnforcer) Collect(ctx context.Context) error {
+@@ -2428,27 +2513,28 @@ func (q *QuotaEnforcer) Collect(ctx context.Context) error {
  			return err
  		}
  	}
@@ -553,7 +543,7 @@ index 25abe76..fc6daae 100644
  	}
  	inBytes, err := q.chainBytes(ctx, "INPUT", rule.ClassID)
  	if err != nil {
-@@ -2457,14 +2553,6 @@ func (q *QuotaEnforcer) ruleBytes(ctx context.Context, rule quotaRule) (uint64,
+@@ -2457,14 +2543,6 @@ func (q *QuotaEnforcer) ruleBytes(ctx context.Context, rule quotaRule) (uint64,
  	return inBytes, nil
  }
  
@@ -568,7 +558,7 @@ index 25abe76..fc6daae 100644
  func (q *QuotaEnforcer) chainBytes(ctx context.Context, chain string, classID uint32) (uint64, error) {
  	out, err := q.iptablesOutput(ctx, "-L", chain, "-v", "-n", "-x")
  	if err != nil {
-@@ -2497,21 +2585,9 @@ func (q *QuotaEnforcer) deleteRule(ctx context.Context, chain string, classID ui
+@@ -2497,21 +2575,9 @@ func (q *QuotaEnforcer) deleteRule(ctx context.Context, chain string, classID ui
  }
  
  func (q *QuotaEnforcer) cleanupStale(ctx context.Context) {
@@ -593,7 +583,7 @@ index 25abe76..fc6daae 100644
  	cleanupManagerNetns(ctx)
  	_ = os.RemoveAll("/sys/fs/cgroup/net_cls,net_prio/olcrtc-manager")
  }
-@@ -2520,7 +2596,7 @@ func cleanupManagerNetns(ctx context.Context) {
+@@ -2520,7 +2586,7 @@ func cleanupManagerNetns(ctx context.Context) {
  	if out, err := exec.CommandContext(ctx, "ip", "netns", "list").Output(); err == nil {
  		for _, line := range strings.Split(string(out), "\n") {
  			name := strings.Fields(line)
@@ -602,7 +592,7 @@ index 25abe76..fc6daae 100644
  				continue
  			}
  			_ = runCmd(ctx, "ip", "netns", "del", name[0])
-@@ -2535,7 +2611,7 @@ func cleanupManagerNetns(ctx context.Context) {
+@@ -2535,7 +2601,7 @@ func cleanupManagerNetns(ctx context.Context) {
  			}
  			name := strings.TrimSuffix(fields[1], ":")
  			name = strings.Split(name, "@")[0]
@@ -611,7 +601,7 @@ index 25abe76..fc6daae 100644
  				_ = runCmd(ctx, "ip", "link", "del", name)
  			}
  		}
-@@ -2569,6 +2645,7 @@ func (q *QuotaEnforcer) iptables(ctx context.Context, args ...string) error {
+@@ -2569,6 +2635,7 @@ func (q *QuotaEnforcer) iptables(ctx context.Context, args ...string) error {
  }
  
  func (q *QuotaEnforcer) iptablesOutput(ctx context.Context, args ...string) ([]byte, error) {
@@ -619,7 +609,7 @@ index 25abe76..fc6daae 100644
  	cmdCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
  	defer cancel()
  	out, err := exec.CommandContext(cmdCtx, "iptables", args...).CombinedOutput()
-@@ -2690,14 +2767,7 @@ func writeConfig(path string, cfg Config) error {
+@@ -2690,14 +2757,7 @@ func writeConfig(path string, cfg Config) error {
  	if err != nil {
  		return fmt.Errorf("marshal config: %w", err)
  	}
@@ -635,7 +625,7 @@ index 25abe76..fc6daae 100644
  }
  
  func backupConfig(path string) {
-@@ -2754,7 +2824,7 @@ func (s *Supervisor) stopLocked(id string) {
+@@ -2754,7 +2814,7 @@ func (s *Supervisor) stopLocked(id string) {
  		return
  	}
  	if s.quota != nil {
@@ -644,7 +634,7 @@ index 25abe76..fc6daae 100644
  	}
  	stopProcess(p)
  	delete(s.processes, id)
-@@ -2778,7 +2848,14 @@ func waitProcessStopped(ctx context.Context, p *process, timeout time.Duration)
+@@ -2778,7 +2838,14 @@ func waitProcessStopped(ctx context.Context, p *process, timeout time.Duration)
  	deadline := time.Now().Add(timeout)
  	for {
  		if !p.state().Running {
@@ -660,7 +650,7 @@ index 25abe76..fc6daae 100644
  		}
  		if time.Now().After(deadline) {
  			return errors.New("timed out waiting for olcrtc to stop")
-@@ -2792,15 +2869,19 @@ func waitProcessStopped(ctx context.Context, p *process, timeout time.Duration)
+@@ -2792,15 +2859,19 @@ func waitProcessStopped(ctx context.Context, p *process, timeout time.Duration)
  }
  
  type netnsRuntime struct {
@@ -686,7 +676,7 @@ index 25abe76..fc6daae 100644
  	key := locationKey(loc)
  	token := fmt.Sprintf("%08x", quotaClassID(key)&0xffffffff)
  	suffix, err := randomHex(2)
-@@ -2813,7 +2894,10 @@ func setupNetns(ctx context.Context, loc Location) (*netnsRuntime, error) {
+@@ -2813,7 +2884,10 @@ func setupNetns(ctx context.Context, loc Location) (*netnsRuntime, error) {
  		NsIf:   "oln" + token + suffix,
  		Dev:    defaultRouteInterface(ctx),
  	}
@@ -698,7 +688,7 @@ index 25abe76..fc6daae 100644
  	ns.HostIP = hostIP
  	ns.NsIP = nsIP
  	if ns.Dev == "" {
-@@ -2860,15 +2944,15 @@ func setupNetns(ctx context.Context, loc Location) (*netnsRuntime, error) {
+@@ -2860,15 +2934,15 @@ func setupNetns(ctx context.Context, loc Location) (*netnsRuntime, error) {
  		cleanupNetns(ctx, ns)
  		return nil, err
  	}
@@ -722,7 +712,7 @@ index 25abe76..fc6daae 100644
  	return ns, nil
  }
  
-@@ -2894,11 +2978,18 @@ func cleanupNetns(ctx context.Context, ns *netnsRuntime) {
+@@ -2894,11 +2968,18 @@ func cleanupNetns(ctx context.Context, ns *netnsRuntime) {
  	_ = os.RemoveAll(filepath.Join("/etc/netns", ns.Name))
  }
  
@@ -745,7 +735,7 @@ index 25abe76..fc6daae 100644
  }
  
  func delNetnsFirewall(ctx context.Context, ns *netnsRuntime) {
-@@ -2966,6 +3057,9 @@ func netnsIPs(key string) (string, string) {
+@@ -2966,6 +3047,9 @@ func netnsIPs(key string) (string, string) {
  }
  
  func runCmd(ctx context.Context, name string, args ...string) error {
@@ -755,7 +745,7 @@ index 25abe76..fc6daae 100644
  	cmdCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
  	defer cancel()
  	out, err := exec.CommandContext(cmdCtx, name, args...).CombinedOutput()
-@@ -2990,6 +3084,23 @@ func startInstance(ctx context.Context, olcrtcPath string, loc Location) (*proce
+@@ -2990,6 +3074,23 @@ func startInstance(ctx context.Context, olcrtcPath string, loc Location) (*proce
  		return nil, fmt.Errorf("setup netns for %s: %w", locationKey(loc), err)
  	}
  
@@ -779,32 +769,29 @@ index 25abe76..fc6daae 100644
  	cmdArgs := []string{"netns", "exec", ns.Name, olcrtcPath, configPath}
  	cmd := exec.CommandContext(ctx, "ip", cmdArgs...)
  	logs := newLogBuffer(500)
-@@ -3002,17 +3113,23 @@ func startInstance(ctx context.Context, olcrtcPath string, loc Location) (*proce
+@@ -3002,10 +3103,11 @@ func startInstance(ctx context.Context, olcrtcPath string, loc Location) (*proce
  		return nil, fmt.Errorf("start olcrtc for %s: %w", locationKey(loc), err)
  	}
  
 -	p := &process{location: loc, cmd: cmd, netns: ns, logs: logs, done: make(chan error, 1), started: time.Now(), running: true}
-+	p := &process{location: loc, cmd: cmd, netns: ns, logs: logs, done: make(chan error, 1), cleaned: make(chan struct{}), waited: make(chan struct{}), started: time.Now(), running: true}
++	p := &process{location: loc, cmd: cmd, netns: ns, logs: logs, done: make(chan error, 1), cleaned: make(chan struct{}), started: time.Now(), running: true}
  	log.Printf("started olcrtc for %s in %s: %s %s", locationKey(loc), ns.Name, olcrtcPath, configPath)
  
  	go func() {
 +		defer close(p.cleaned)
  		err := cmd.Wait()
  		p.markExited(err)
-+		close(p.waited)
  		cleanupNetns(context.Background(), ns)
- 		_ = os.Remove(configPath)
+@@ -3013,6 +3115,8 @@ func startInstance(ctx context.Context, olcrtcPath string, loc Location) (*proce
  		p.done <- err
  	}()
  
-+	if err := p.checkStartup(ctx); err != nil {
-+		stopProcess(p)
-+		return nil, err
-+	}
++	// The supervisor observes the result of the provider connection attempt.
++	// A fast exit must not roll back a room whose isolation and quotas were set up.
  	return p, nil
  }
  
-@@ -3149,8 +3266,8 @@ func (c Config) Validate() error {
+@@ -3149,8 +3253,8 @@ func (c Config) Validate() error {
  		if loc.Link == "" {
  			return fmt.Errorf("%s.link is required", prefix)
  		}
@@ -815,7 +802,7 @@ index 25abe76..fc6daae 100644
  		}
  		if loc.DNS == "" {
  			return fmt.Errorf("%s.dns is required", prefix)
-@@ -3164,27 +3281,20 @@ func locationKey(loc Location) string {
+@@ -3164,27 +3268,20 @@ func locationKey(loc Location) string {
  }
  
  func isSupported(carrier, transport string) bool {

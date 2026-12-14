@@ -338,23 +338,18 @@ func TestPanelReadsNamespaceCountersWithoutSysfsEntry(t *testing.T) {
 	}
 }
 
-func TestPanelQuotaRegistersUsingPrelaunchBaseline(t *testing.T) {
+func TestPanelQuotaRegistersUsingPrelaunchBaselineAfterFastExit(t *testing.T) {
 	loc := testLocation("room", "Room")
 	p := &process{
-		cmd:    &exec.Cmd{Process: &os.Process{Pid: 1 << 29}},
-		netns:  &netnsRuntime{HostIf: "olh-not-present", initialBytes: 123},
-		waited: make(chan struct{}),
+		cmd:   &exec.Cmd{Process: &os.Process{Pid: 1 << 29}},
+		netns: &netnsRuntime{HostIf: "olh-not-present", initialBytes: 123},
 	}
+	p.markExited(errors.New("exit status 1"))
 	q := &QuotaEnforcer{rules: map[string]quotaRule{}}
 	if err := q.Register(loc, Quota{}, p); err != nil {
 		t.Fatal(err)
 	}
 	if got := q.rules[locationKey(loc)].Last; got != 123 {
 		t.Fatalf("registered baseline = %d; want 123", got)
-	}
-	p.markExited(errors.New("exit status 1"))
-	close(p.waited)
-	if err := p.checkStartup(context.Background()); err == nil || !strings.Contains(err.Error(), "engine exited during startup: exit status 1") {
-		t.Fatalf("startup error = %v", err)
 	}
 }

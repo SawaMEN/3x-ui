@@ -142,7 +142,7 @@ export default function InboundsPage() {
     return (olcRTCClients.data ?? []).map((client) => {
       const live = liveById.get(client.id);
       const quota = live?.quota ?? client.quota;
-      const expiresAt = quota?.expires_at ? Date.parse(quota.expires_at) : NaN;
+      const expiresAt = quota?.expires_at ? Date.parse(`${quota.expires_at}T23:59:59.999Z`) : NaN;
       const expiryTime = Number.isFinite(expiresAt) ? expiresAt : 0;
       return {
         id: `olcrtc:${client.id}`,
