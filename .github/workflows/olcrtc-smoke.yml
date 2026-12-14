@@ -56,7 +56,7 @@ jobs:
         run: OLCRTC_SMOKE_ENGINE=/usr/local/bin/olcrtc go test -count=1 ./cmd/olcrtc-manager -run '^TestPanelRoomConfigStartsPinnedEngine$'
       - name: Validate native room configuration against the installed engine
         run: |
-          OLCRTC_SMOKE_ENGINE=/usr/local/bin/olcrtc go test -count=1 ./internal/olcrtc -run '^TestNativeRoomConfigAcceptedByPinnedEngine$'
+          OLCRTC_SMOKE_ENGINE=/usr/local/bin/olcrtc go test -count=1 ./internal/olcrtc -run '^TestNative(RoomConfigAcceptedByPinnedEngine|PinnedEngineLocalLifecycle)$'
       - name: Verify service, loopback binding, credentials and local API
         run: |
           set -euo pipefail
