@@ -49,7 +49,10 @@ function drag(from: string, to: string, after = false, cancel = false) {
 }
 
 describe('Hosts page reordering', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
   beforeEach(() => {
     installPointerEvents();
     let stored = initial.map((h) => ({ ...h }));
@@ -109,10 +112,11 @@ describe('Hosts page reordering', () => {
 
   it('persists a touch drag in the mobile RTL table', async () => {
     const nativeMatchMedia = window.matchMedia;
-    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
-      ...nativeMatchMedia(query),
-      matches: query === '(max-width: 768px)',
-    }));
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
+      Object.defineProperty(nativeMatchMedia.call(window, query), 'matches', {
+        value: query === '(max-width: 768px)',
+      }),
+    );
     const { container } = await openHosts();
     container.dir = 'rtl';
     pointAt(document.querySelector('tr[data-row-key="a"]'));

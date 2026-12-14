@@ -30,7 +30,7 @@ func TestNativeAccountingCyclesRetryAndStopOnUncertainPublication(t *testing.T) 
 	}, func(cycle nativeAccountingCycle) {
 		reports = append(reports, cycle)
 	})
-	if err != errNativePublicationUncertain || calls != 3 || len(reports) != 3 {
+	if !errors.Is(err, errNativePublicationUncertain) || calls != 3 || len(reports) != 3 {
 		t.Fatal("accounting loop did not stop on uncertain publication")
 	}
 	if reports[0].Available || !reports[1].Available || reports[2].Available {
@@ -71,5 +71,23 @@ func TestNativeAccountingCyclesReportTimeout(t *testing.T) {
 	})
 	if err != nil || report.Available || report.CheckedAt.IsZero() {
 		t.Fatal("timed-out collection was reported as available")
+	}
+}
+
+func TestNativeConfigurationServiceAccountingLoopValidatesLifecycle(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service := &nativeConfigurationService{}
+	if err := service.runAccountingLoop(ctx, time.Second, time.Second, nil); err == nil {
+		t.Fatal("accounting started without dependencies")
+	}
+	service.store = &nativeAccountingStore{}
+	service.supervisor = newNativeRoomSupervisor(nil)
+	if err := service.runAccountingLoop(ctx, time.Second, 2*time.Second, nil); err == nil {
+		t.Fatal("accounting accepted a timeout longer than the interval")
+	}
+	cancel()
+	if err := service.runAccountingLoop(ctx, time.Second, time.Second, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled lifecycle started accounting")
 	}
 }
