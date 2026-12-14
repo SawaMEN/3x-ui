@@ -298,7 +298,7 @@ func TestOfficialVetroffBundle(t *testing.T) {
 	if archive == "" {
 		t.Skip("set VETROFF_TEST_ARCHIVE to verify the complete official binary release")
 	}
-	digest := map[string]string{"amd64": "ec2e456597859fd1cf0d64742c51363397e34add5f834fd149c2e7f5cb0417b2", "arm64": "f7c561b439454ca1019eafc97b1beecd09e2cdbf9a81bdc05dcddf30dfc3cbe3"}[runtime.GOARCH]
+	digest := map[string]string{"amd64": "11cd1a8a19c374997ce0b57e77ceaee81a15cf704a092b275bbe26513813180c", "arm64": "542f1ca245393899368fe8f8f09091ad60cfc564b16ebf32fedb8c560236bb79"}[runtime.GOARCH]
 	if digest == "" {
 		t.Fatal("unsupported Vetroff archive architecture")
 	}
@@ -310,7 +310,7 @@ func TestOfficialVetroffBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	version, err := binaryVersion(t.Context(), filepath.Join(folder, "vetroff-necko/vetroff"), []string{"version"})
-	if err != nil || version != "0.1.3" {
+	if err != nil || version != "0.1.4" {
 		t.Fatalf("official release: %s, %v", version, err)
 	}
 }
