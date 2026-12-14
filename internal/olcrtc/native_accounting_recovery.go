@@ -78,3 +78,57 @@ func recoverNativeAccounting(ctx context.Context, backupPath, root string) (*nat
 	}
 	return store, nil
 }
+
+// confirmNativePublication verifies and synchronizes the visible document
+// without replaying a configuration edit or replacing accounting history.
+// The expected snapshot must be obtained by the lifecycle owner during
+// recovery. This storage-only check does not authorize service startup.
+func (s *nativeAccountingStore) confirmNativePublication(ctx context.Context, expected *roomDocument) (*roomDocument, error) {
+	return s.confirmNativePublicationWithSync(ctx, expected, syncNativeAccountingDir)
+}
+
+func (s *nativeAccountingStore) confirmNativePublicationWithSync(ctx context.Context, expected *roomDocument, syncDir func(string) error) (*roomDocument, error) {
+	if expected == nil {
+		return nil, errors.New("missing OlcRTC recovery snapshot")
+	}
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	current, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(current.source, expected.source) {
+		return nil, errors.New("OlcRTC configuration changed during recovery")
+	}
+	report, err := inspectNativeMigration(current, time.Now())
+	if err != nil || report.invalid != 0 {
+		return nil, errors.New("invalid OlcRTC recovery configuration")
+	}
+	source, err := current.nativeAccountingSource()
+	if err != nil {
+		return nil, err
+	}
+	if source != "" {
+		if _, err := current.accountNativeUsageFrom(source, nil); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(s.path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if err := f.Sync(); err != nil {
+		return nil, err
+	}
+	if err := syncDir(filepath.Dir(s.path)); err != nil {
+		return nil, errors.Join(errNativePublicationUncertain, err)
+	}
+	return current, nil
+}

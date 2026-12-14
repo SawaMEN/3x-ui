@@ -5,6 +5,7 @@ package olcrtc
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -91,5 +92,52 @@ func TestNativeAccountingRecoveryRejectsInvalidBackup(t *testing.T) {
 	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatal("invalid recovery created a destination")
+	}
+}
+
+func TestNativeAccountingConfirmsPublicationWithoutRewriting(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "private")
+	initial := testNativeRoomDocument(t)
+	store, err := openNativeAccountingStore(root, initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample := nativeUsageSample{ClientID: "alice", Generation: "run-1", Bytes: 75}
+	next, err := initial.accountNativeUsage([]nativeUsageSample{sample})
+	if err != nil {
+		t.Fatal(err)
+	}
+	injected := errors.New("directory sync failed")
+	if err := store.publishWithDirSync(next, func(string) error { return injected }); !errors.Is(err, errNativePublicationUncertain) {
+		t.Fatal("expected uncertain publication")
+	}
+	reopened, err := openNativeAccountingStore(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.confirmNativePublication(ctx, initial); err == nil {
+		t.Fatal("stale recovery snapshot accepted")
+	}
+	if _, err := reopened.confirmNativePublicationWithSync(ctx, next, func(string) error {
+		return injected
+	}); !errors.Is(err, errNativePublicationUncertain) {
+		t.Fatal("failed durability confirmation accepted")
+	}
+	before, err := os.Stat(reopened.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmed, err := reopened.confirmNativePublication(ctx, next)
+	if err != nil || !bytes.Equal(confirmed.source, next.source) {
+		t.Fatal("visible configuration could not be confirmed")
+	}
+	after, err := os.Stat(reopened.path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("confirmation replaced accounting file")
+	}
+	replayed, err := reopened.account([]nativeUsageSample{sample})
+	if err != nil || replayed.config.Clients[0].Quota.UsedBytes != 198 {
+		t.Fatal("confirmation lost accounting checkpoint")
 	}
 }
