@@ -681,6 +681,22 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Verify compact official VetroffProxy archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VETROFF_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          name="vetroff_0.1.4_linux_${VETROFF_ARCH}_go.tar.gz"
+          digest="$(gh api repos/SawaMEN/VetroffProxy/releases/tags/v0.1.4 | jq -er --arg name "$name" '[.assets[] | select(.name == $name)] | if length == 1 then .[0].digest else error("expected one compact archive") end')"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          archive="$RUNNER_TEMP/$name"
+          curl -fL --retry 5 --retry-all-errors --connect-timeout 20 -o "$archive" "https://github.com/SawaMEN/VetroffProxy/releases/download/v0.1.4/$name"
+          printf '%s  %s\n' "${digest#sha256:}" "$archive" | sha256sum --strict -c -
+          folder="$(mktemp -d "$RUNNER_TEMP/vetroff-go.XXXXXX")"
+          tar -xOzf "$archive" vetroff > "$folder/vetroff"
+          chmod 0755 "$folder/vetroff"
+          "$folder/vetroff" version --json | jq -e --arg arch "$VETROFF_ARCH" '.version == "v0.1.4" and .goos == "linux" and .goarch == $arch and .build_flavor == "go" and .default_tls_backend == "go" and .dirty == false' 
       - name: Download and verify pinned official VetroffProxy bundle
         run: |
           set -euo pipefail
