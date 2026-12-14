@@ -82,3 +82,52 @@ func (s *nativeRoomSupervisor) observe(ctx context.Context, store *nativeAccount
 	}
 	return rows, ctx.Err()
 }
+
+// checkpointRunningRooms collects the current cumulative counters from all
+// owned, ready rooms. It serializes collection with process reconciliation.
+// A missing measurement aborts the batch; stopped rooms are not considered
+// successfully accounted. This is not a final drain or a shutdown operation.
+func (s *nativeRoomSupervisor) checkpointRunningRooms(ctx context.Context, store *nativeAccountingStore) (*roomDocument, error) {
+	if store == nil {
+		return nil, errors.New("native OlcRTC accounting is unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, errors.New("native OlcRTC supervisor is shutting down")
+	}
+	if s.publicationUncertain {
+		return nil, errNativePublicationUncertain
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(s.rooms) == 0 {
+		return store.read()
+	}
+	measurements := make([]nativeOwnedEngineSample, 0, len(s.rooms))
+	for _, key := range orderedNativeKeys(s.rooms) {
+		room := s.rooms[key]
+		process, ok := room.process.(nativeMeasuredRoomProcess)
+		if !room.ready || !ok || !process.Running() || !process.ownsStatsListener() {
+			return nil, errors.New("OlcRTC room measurement is unavailable")
+		}
+		generation, port := process.measurementIdentity()
+		measurements = append(measurements, nativeOwnedEngineSample{
+			target: nativeEngineTarget{
+				clientID: key.clientID, location: key.location, generation: generation, port: port,
+			},
+			owns: func() bool {
+				currentGeneration, currentPort := process.measurementIdentity()
+				return process.Running() && process.ownsStatsListener() &&
+					generation == currentGeneration && port == currentPort
+			},
+		})
+	}
+	doc, err := store.checkpointEngineBatch(ctx, measurements)
+	if errors.Is(err, errNativePublicationUncertain) {
+		s.publicationUncertain = true
+		return nil, errNativePublicationUncertain
+	}
+	return doc, err
+}

@@ -125,3 +125,53 @@ func TestNativeObservationDoesNotAccountIncompleteStart(t *testing.T) {
 		t.Fatalf("incomplete startup treated as ready: %+v, %v", rows, err)
 	}
 }
+
+func TestNativeSupervisorCheckpointsOwnedRooms(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	ctx := context.Background()
+	doc := testNativeRoomDocument(t)
+	id, err := nativeStatsKeyID(doc.config.Clients[0].Locations[0].Endpoint.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := openNativeAccountingStore(filepath.Join(t.TempDir(), "private"), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = fmt.Fprintf(w, `{"link":"up","keys":{"%s":{"up":20,"down":0}},"total":{"up":20,"down":0}}`, id)
+	}))
+	defer server.Close()
+	process := &measuredNativeFixture{generation: "run-1", port: server.Listener.Addr().(*net.TCPAddr).Port}
+	process.active.Store(true)
+	s := newNativeRoomSupervisor(nil)
+	key := nativeRoomKey{clientID: "alice"}
+	s.rooms[key] = &nativeRoomEntry{process: process, ready: true}
+	for i := 0; i < 2; i++ {
+		current, err := s.checkpointRunningRooms(ctx, store)
+		if err != nil || current.config.Clients[0].Quota.UsedBytes != 143 {
+			t.Fatal("checkpoint lost or double-counted usage")
+		}
+	}
+	before, err := store.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	process.active.Store(false)
+	if _, err := s.checkpointRunningRooms(ctx, store); err == nil {
+		t.Fatal("stopped room accepted for accounting")
+	}
+	process.active.Store(true)
+	s.publicationUncertain = true
+	if _, err := s.checkpointRunningRooms(ctx, store); err == nil {
+		t.Fatal("accounting allowed after uncertain publication")
+	}
+	after, err := store.read()
+	if err != nil || !bytes.Equal(before.source, after.source) || calls.Load() != 2 {
+		t.Fatal("rejected checkpoint contacted engine or changed stored data")
+	}
+}
