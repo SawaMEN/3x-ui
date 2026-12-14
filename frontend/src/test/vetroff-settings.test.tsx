@@ -91,6 +91,41 @@ describe('Vetroff automatic settings', () => {
     expect(values()).toMatchObject({ certificate: '/cert.pem', privateKey: '/key.pem' });
     expect(screen.getByPlaceholderText('/etc/ssl/vetroff/fullchain.pem')).toBeTruthy();
   });
+  it('shows common controls and keeps an explicit pin visible in automatic mode', () => {
+    renderWithProviders(<VetroffTestForm />);
+    expect(screen.getByLabelText('UDP relay')).toBeTruthy();
+    const autoPin = screen.getByLabelText('Pin certificate public key automatically');
+    expect(screen.queryByPlaceholderText('sha256/...')).toBeNull();
+    fireEvent.click(autoPin);
+    const pin = screen.getByPlaceholderText('sha256/...');
+    const explicitPin = 'sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+    fireEvent.change(pin, { target: { value: explicitPin } });
+    fireEvent.click(autoPin);
+    expect(screen.getByPlaceholderText('sha256/...')).toBeTruthy();
+    expect(values().vetroff).toMatchObject({ autoPin: true, pin: explicitPin });
+    fireEvent.change(screen.getByPlaceholderText('sha256/...'), { target: { value: '' } });
+    expect(screen.queryByPlaceholderText('sha256/...')).toBeNull();
+  });
+  it('resets only server connection limits', () => {
+    renderWithProviders(<VetroffTestForm />);
+    fireEvent.click(screen.getByText('Server and transports'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(values()).toMatchObject({
+      hostname: 'vpn.example.com',
+      certificate: '/cert.pem',
+      privateKey: '/key.pem',
+      clients: [{ password: 'retained-client-password' }],
+      vetroff: {
+        transport: 'wss',
+        tlsBackend: 'nss',
+        http3: false,
+        autoTLS: false,
+        publicServer: 'https://proxy.example.net',
+        maxConnections: 512,
+        maxTunnels: 256,
+      },
+    });
+  });
   it('clears dependent settings when adaptive padding is disabled', () => {
     renderWithProviders(<VetroffTestForm />);
     fireEvent.click(screen.getByText('Connection profile'));
