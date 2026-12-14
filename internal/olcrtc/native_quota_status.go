@@ -94,3 +94,83 @@ func (s *nativeAccountingStore) quotaSnapshot(ctx context.Context, now time.Time
 	}
 	return summarizeNativeQuotas(doc, now)
 }
+
+// nativeClientRuntimeQuotaStatus combines stored eligibility with owned
+// process state. Ready describes supervisor startup, not peer connectivity.
+type nativeClientRuntimeQuotaStatus struct {
+	nativeClientQuotaStatus
+	ConfiguredRooms int `json:"configuredRooms"`
+	RunningRooms    int `json:"runningRooms"`
+	ReadyRooms      int `json:"readyRooms"`
+}
+
+type nativeRuntimeQuotaSnapshot struct {
+	CheckedAt            time.Time                        `json:"checkedAt"`
+	Source               nativeUsageSource                `json:"source"`
+	EnforcementAvailable bool                             `json:"enforcementAvailable"`
+	PublicationUncertain bool                             `json:"publicationUncertain"`
+	Closed               bool                             `json:"closed"`
+	UnexpectedRooms      int                              `json:"unexpectedRooms"`
+	Clients              []nativeClientRuntimeQuotaStatus `json:"clients"`
+}
+
+// runtimeQuotaSnapshot correlates one stored configuration with the owned
+// process registry. The supervisor-to-store lock order matches observation.
+// It does not collect new counters, authorize a cutover, or enforce quotas.
+func (s *nativeConfigurationService) runtimeQuotaSnapshot(ctx context.Context, now time.Time) (nativeRuntimeQuotaSnapshot, error) {
+	var result nativeRuntimeQuotaSnapshot
+	if s == nil || s.store == nil || s.supervisor == nil {
+		return result, errors.New("native OlcRTC quota status is unavailable")
+	}
+	supervisor := s.supervisor
+	supervisor.mu.Lock()
+	defer supervisor.mu.Unlock()
+	unlock, err := s.store.lock(ctx)
+	if err != nil {
+		return result, err
+	}
+	defer unlock()
+	doc, err := s.store.read()
+	if err != nil {
+		return result, err
+	}
+	quotas, err := summarizeNativeQuotas(doc, now)
+	if err != nil {
+		return result, err
+	}
+	result.CheckedAt = quotas.CheckedAt
+	result.Source = quotas.Source
+	result.PublicationUncertain = supervisor.publicationUncertain
+	result.Closed = supervisor.closed
+	// This is deliberately false until all native enforcement is verified.
+	result.EnforcementAvailable = false
+	result.Clients = make([]nativeClientRuntimeQuotaStatus, 0, len(quotas.Clients))
+	indices := make(map[string]int, len(quotas.Clients))
+	for i, quota := range quotas.Clients {
+		indices[quota.ClientID] = i
+		result.Clients = append(result.Clients, nativeClientRuntimeQuotaStatus{
+			nativeClientQuotaStatus: quota,
+			ConfiguredRooms:         len(doc.config.Clients[i].Locations),
+		})
+	}
+	for key, room := range supervisor.rooms {
+		if err := ctx.Err(); err != nil {
+			return nativeRuntimeQuotaSnapshot{}, err
+		}
+		i, exists := indices[key.clientID]
+		if !exists || key.location < 0 || key.location >= result.Clients[i].ConfiguredRooms {
+			result.UnexpectedRooms++
+			continue
+		}
+		if room != nil && room.process != nil && room.process.Running() {
+			result.Clients[i].RunningRooms++
+			if room.ready {
+				result.Clients[i].ReadyRooms++
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nativeRuntimeQuotaSnapshot{}, err
+	}
+	return result, nil
+}

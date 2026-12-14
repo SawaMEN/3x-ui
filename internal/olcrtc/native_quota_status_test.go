@@ -72,3 +72,56 @@ func TestNativeQuotaSnapshotDoesNotModifyStore(t *testing.T) {
 		t.Fatal("quota snapshot modified accounting")
 	}
 }
+
+func TestNativeRuntimeQuotaSnapshotDistinguishesEligibilityFromProcesses(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	ctx := context.Background()
+	doc := testNativeRoomDocument(t)
+	bob := doc.config.Clients[0]
+	bob.ID = "bob"
+	bob.Quota = Quota{}
+	doc, err := doc.createNativeClient(bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "private")
+	store, err := openNativeAccountingStore(root, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := newNativeRoomSupervisor(nil)
+	aliceKey := nativeRoomKey{clientID: "alice"}
+	aliceRoom := &nativeRoomEntry{process: &fakeNativeRoomProcess{running: true}, ready: true}
+	supervisor.rooms[aliceKey] = aliceRoom
+	supervisor.rooms[nativeRoomKey{clientID: "bob"}] = &nativeRoomEntry{process: &fakeNativeRoomProcess{running: true}}
+	supervisor.rooms[nativeRoomKey{clientID: "unknown"}] = &nativeRoomEntry{process: &fakeNativeRoomProcess{running: true}}
+	supervisor.publicationUncertain = true
+	service := &nativeConfigurationService{store: store, supervisor: supervisor, root: root}
+	now := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+	snapshot, err := service.runtimeQuotaSnapshot(ctx, now)
+	if err != nil || len(snapshot.Clients) != 2 {
+		t.Fatalf("unexpected runtime quota snapshot: %v", err)
+	}
+	alice, unlimited := snapshot.Clients[0], snapshot.Clients[1]
+	if alice.Eligible || !alice.Expired || alice.ConfiguredRooms != 1 || alice.RunningRooms != 1 || alice.ReadyRooms != 1 {
+		t.Fatal("expired but running client was not distinguished")
+	}
+	if !unlimited.Eligible || unlimited.RunningRooms != 1 || unlimited.ReadyRooms != 0 {
+		t.Fatal("incomplete startup was treated as ready")
+	}
+	if snapshot.EnforcementAvailable || !snapshot.PublicationUncertain || snapshot.UnexpectedRooms != 1 {
+		t.Fatal("runtime quota status hid an unsupported limit or registry fault")
+	}
+	encoded, err := json.Marshal(snapshot)
+	if err != nil || bytes.Contains(encoded, []byte(bob.Locations[0].Endpoint.Key)) ||
+		bytes.Contains(encoded, []byte(bob.Locations[0].Endpoint.RoomID)) {
+		t.Fatal("runtime status exposed room configuration")
+	}
+	after, err := store.read()
+	if err != nil || !bytes.Equal(after.source, doc.source) ||
+		supervisor.rooms[aliceKey] != aliceRoom || !aliceRoom.process.Running() {
+		t.Fatal("status read modified configuration or stopped a process")
+	}
+}
