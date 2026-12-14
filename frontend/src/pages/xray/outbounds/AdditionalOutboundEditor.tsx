@@ -112,6 +112,29 @@ export default function AdditionalOutboundEditor({
                         }
                       />
                     </Form.Item>
+                    <Form.Item
+                      label={vetroffLabel('h3Fallback')}
+                      extra={vetroffLabel('h3FallbackHint')}
+                    >
+                      <Select
+                        value={String(settings.h3Fallback || 'none')}
+                        options={[
+                          { value: 'none', label: vetroffLabel('udpMode.off') },
+                          { value: 'h2', label: 'HTTP/2' },
+                        ]}
+                        onChange={(value) => update({ h3Fallback: value === 'none' ? '' : value })}
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      label={vetroffLabel('quicHandshakeTimeout')}
+                      extra={vetroffLabel('quicHandshakeTimeoutHint')}
+                    >
+                      <Input
+                        value={String(settings.quicHandshakeTimeout ?? '')}
+                        onChange={(e) => update({ quicHandshakeTimeout: e.target.value.trim() })}
+                        placeholder={vetroffLabel('automatic')}
+                      />
+                    </Form.Item>
                     <Form.Item label={vetroffLabel('caCert')}>
                       <Input
                         value={String(settings.caCert ?? '')}
