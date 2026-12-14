@@ -64,48 +64,6 @@ func TestVetroffQUICClientOptions(t *testing.T) {
 	}
 }
 
-func TestVetroffOutboundRuntimeSelection(t *testing.T) {
-	root := t.TempDir()
-	full := filepath.Join(root, "vetroff-necko", "vetroff")
-	compact := filepath.Join(root, "vetroff-go", "vetroff")
-	if err := os.MkdirAll(filepath.Dir(compact), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	goProfile := OutboundSettings{Link: vetroffOutboundTestLink(`{"tls":"go"}`)}
-	if got := vetroffOutboundBinary(full, goProfile); got != full {
-		t.Fatalf("missing compact runtime: got %q", got)
-	}
-	if err := os.WriteFile(compact, []byte("fixture"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name, tls, browser, want string
-	}{
-		{"explicit Go", "go", "", compact},
-		{"explicit Go without browser", "go", "none", compact},
-		{"auto TLS", "auto", "", full},
-		{"default TLS", "", "", full},
-		{"NSS TLS", "nss", "", full},
-		{"explicit browser profile", "go", "firefox-158", full},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			settings := OutboundSettings{
-				Link:           vetroffOutboundTestLink(`{"tls":"` + tc.tls + `"}`),
-				BrowserProfile: tc.browser,
-			}
-			if got := vetroffOutboundBinary(full, settings); got != tc.want {
-				t.Fatalf("runtime = %q, want %q", got, tc.want)
-			}
-		})
-	}
-	if err := os.Chmod(compact, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := vetroffOutboundBinary(full, goProfile); got != full {
-		t.Fatalf("non-executable compact runtime: got %q", got)
-	}
-}
-
 func TestVetroff011OutboundValidation(t *testing.T) {
 	const link = `{"v":1,"servers":["https://a.example"],"username":"alice","password":"test-password","transport":"h2-post","protocol_policy":"strict","adaptive_padding":true,"adaptive_fragmentation":true,"traffic_shaping":true,"timing_jitter":"2ms","probe_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"}`
 	settings := OutboundSettings{Link: vetroffOutboundTestLink(link), BrowserProfile: "firefox-158"}

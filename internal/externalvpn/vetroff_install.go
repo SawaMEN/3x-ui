@@ -67,9 +67,6 @@ func installVetroff(ctx context.Context) error {
 	if version != normalizeReleaseVersion(release.TagName) {
 		return fmt.Errorf("VetroffProxy release version mismatch")
 	}
-	if err := stageCompactVetroff(ctx, release, spec, stage, bundle); err != nil {
-		return err
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -101,52 +98,7 @@ func installVetroff(ctx context.Context) error {
 	return nil
 }
 
-// stageCompactVetroff keeps the optional Go distribution beside the full runtime.
-// A missing compact asset is valid for releases before the packaging split.
-func stageCompactVetroff(ctx context.Context, release githubRelease, spec releaseSpec, stage, bundle string) error {
-	name := fmt.Sprintf("vetroff_%s_linux_%s_go.tar.gz", normalizeReleaseVersion(release.TagName), runtime.GOARCH)
-	var asset *releaseAsset
-	for i := range release.Assets {
-		if release.Assets[i].Name != name {
-			continue
-		}
-		if asset != nil {
-			return fmt.Errorf("duplicate VetroffProxy compact release asset")
-		}
-		asset = &release.Assets[i]
-	}
-	if asset == nil {
-		return nil
-	}
-	if !strings.HasPrefix(asset.Digest, "sha256:") || strings.TrimSpace(asset.URL) == "" {
-		return fmt.Errorf("VetroffProxy compact release has no URL or SHA-256 digest")
-	}
-	archive := filepath.Join(stage, "compact.tar.gz")
-	if err := downloadReleaseAsset(ctx, asset.URL, archive); err != nil {
-		return fmt.Errorf("download compact VetroffProxy: %w", err)
-	}
-	if err := verifyReleaseDigest(archive, asset.Digest); err != nil {
-		return fmt.Errorf("verify compact VetroffProxy: %w", err)
-	}
-	destination := filepath.Join(bundle, "vetroff-go")
-	if err := extractVetroffArchive(archive, destination, true); err != nil {
-		return err
-	}
-	version, err := binaryVersion(ctx, filepath.Join(destination, "vetroff"), spec.versionArgs)
-	if err != nil {
-		return fmt.Errorf("validate compact VetroffProxy: %w", err)
-	}
-	if version != normalizeReleaseVersion(release.TagName) {
-		return fmt.Errorf("VetroffProxy compact release version mismatch")
-	}
-	return nil
-}
-
 func extractVetroffBundle(archive, destination string) error {
-	return extractVetroffArchive(archive, destination, false)
-}
-
-func extractVetroffArchive(archive, destination string, compact bool) error {
 	f, err := os.Open(archive)
 	if err != nil {
 		return err
@@ -181,7 +133,7 @@ func extractVetroffArchive(archive, destination string, compact bool) error {
 			name = "vetroff-necko"
 		}
 		clean := filepath.ToSlash(filepath.Clean(name))
-		if count > 50000 || !filepath.IsLocal(name) || name == "." || clean != name || strings.Contains(name, "\\") || (!compact && name != "vetroff-necko" && !strings.HasPrefix(name, "vetroff-necko/")) || seen[name] || h.Mode&0o7000 != 0 {
+		if count > 50000 || !filepath.IsLocal(name) || name == "." || clean != name || strings.Contains(name, "\\") || (name != "vetroff-necko" && !strings.HasPrefix(name, "vetroff-necko/")) || seen[name] || h.Mode&0o7000 != 0 {
 			return fmt.Errorf("unsafe VetroffProxy archive member")
 		}
 		seen[name] = true
@@ -218,13 +170,6 @@ func extractVetroffArchive(archive, destination string, compact bool) error {
 		default:
 			return fmt.Errorf("VetroffProxy archive links and special files are forbidden")
 		}
-	}
-	if compact {
-		info, err := root.Stat("vetroff")
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-			return fmt.Errorf("VetroffProxy compact bundle missing executable vetroff")
-		}
-		return nil
 	}
 	for _, name := range []string{"vetroff", "runtime/xpcshell", "vetroff-necko"} {
 		info, err := root.Stat(filepath.Join("vetroff-necko", name))

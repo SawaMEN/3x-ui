@@ -38,7 +38,7 @@ function values() {
   return JSON.parse(screen.getByTestId('vetroff-settings').textContent || '{}');
 }
 describe('Vetroff automatic settings', () => {
-  it('requires local certificate paths only in manual TLS mode', () => {
+  it('accepts empty automatic paths or a complete explicit pair', () => {
     const defaults = VetroffInboundSettingsSchema.parse(createDefaultInboundSettings('vetroff'));
     expect(defaults.vetroff).toMatchObject({
       transport: 'h2-connect',
@@ -46,7 +46,8 @@ describe('Vetroff automatic settings', () => {
       autoTLS: true,
     });
     const manual = { ...defaults, vetroff: { ...defaults.vetroff, autoTLS: false } };
-    expect(VetroffInboundSettingsSchema.safeParse(manual).success).toBe(false);
+    expect(VetroffInboundSettingsSchema.safeParse(manual).success).toBe(true);
+    expect(VetroffInboundSettingsSchema.safeParse({ ...defaults, certificate: '/cert.pem' }).success).toBe(false);
     expect(
       VetroffInboundSettingsSchema.safeParse({
         ...manual,
@@ -80,15 +81,22 @@ describe('Vetroff automatic settings', () => {
       maxConnections: 1234,
     });
   });
-  it('shows certificate files only in manual mode and retains them while switching', () => {
+  it('always shows certificate paths and preserves manual edits without a mode selector', () => {
     renderWithProviders(<VetroffTestForm />);
-    const tlsId = screen.getByRole('combobox', { name: 'TLS certificate' }).id;
-    expect(screen.getByPlaceholderText('/etc/ssl/vetroff/fullchain.pem')).toBeTruthy();
-    chooseSelectOption(tlsId, 'Choose automatically');
-    expect(screen.queryByPlaceholderText('/etc/ssl/vetroff/fullchain.pem')).toBeNull();
-    expect(values().vetroff.autoTLS).toBe(true);
-    chooseSelectOption(tlsId, 'Use certificate files');
+    expect(screen.queryByRole('combobox', { name: 'TLS certificate' })).toBeNull();
+    const certificate = screen.getByPlaceholderText('/etc/ssl/vetroff/fullchain.pem');
+    const key = screen.getByPlaceholderText('/etc/ssl/vetroff/privkey.pem');
     expect(values()).toMatchObject({ certificate: '/cert.pem', privateKey: '/key.pem' });
+    fireEvent.change(certificate, { target: { value: '/custom/fullchain.pem' } });
+    fireEvent.change(key, { target: { value: '/custom/privkey.pem' } });
+    expect(values()).toMatchObject({
+      certificate: '/custom/fullchain.pem',
+      privateKey: '/custom/privkey.pem',
+      vetroff: { autoTLS: false },
+    });
+    fireEvent.change(certificate, { target: { value: '' } });
+    fireEvent.change(key, { target: { value: '' } });
+    expect(values().vetroff.autoTLS).toBe(true);
     expect(screen.getByPlaceholderText('/etc/ssl/vetroff/fullchain.pem')).toBeTruthy();
   });
   it('shows common controls and keeps an explicit pin visible in automatic mode', () => {

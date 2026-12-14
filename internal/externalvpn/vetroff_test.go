@@ -293,75 +293,12 @@ func TestVetroffBundleExtraction(t *testing.T) {
 	}
 }
 
-func TestVetroffCompactStaging(t *testing.T) {
-	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
-		t.Skip("Linux binary installer")
-	}
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	for _, entry := range []struct {
-		name, data string
-		mode       int64
-	}{
-		{"vetroff", "#!/bin/sh\nprintf 'VetroffProxy v0.1.4\\n'\n", 0o755},
-		{"licenses/Go-LICENSE", "test license", 0o644},
-	} {
-		if err := tw.WriteHeader(&tar.Header{Name: entry.name, Mode: entry.mode, Size: int64(len(entry.data)), Typeflag: tar.TypeReg}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write([]byte(entry.data)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write(buf.Bytes())
-	}))
-	defer server.Close()
-	spec, err := releaseSpecFor(model.VetroffProxy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	release := githubRelease{TagName: "v0.1.4"}
-	stage := t.TempDir()
-	bundle := filepath.Join(stage, "bundle")
-	if err := stageCompactVetroff(t.Context(), release, spec, stage, bundle); err != nil {
-		t.Fatal("older release without compact archive:", err)
-	}
-	asset := releaseAsset{Name: "vetroff_0.1.4_linux_" + runtime.GOARCH + "_go.tar.gz", URL: server.URL, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(buf.Bytes()))}
-	release.Assets = []releaseAsset{asset}
-	if err := stageCompactVetroff(t.Context(), release, spec, stage, bundle); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(bundle, "vetroff-go", "licenses", "Go-LICENSE")); err != nil {
-		t.Fatal("compact release licenses lost:", err)
-	}
-	version, err := binaryVersion(t.Context(), filepath.Join(bundle, "vetroff-go", "vetroff"), spec.versionArgs)
-	if err != nil || version != "0.1.4" {
-		t.Fatalf("compact version: %s, %v", version, err)
-	}
-	release.Assets[0].Digest = "sha256:" + strings.Repeat("0", 64)
-	if err := stageCompactVetroff(t.Context(), release, spec, t.TempDir(), filepath.Join(t.TempDir(), "bundle")); err == nil {
-		t.Fatal("accepted incorrect compact digest")
-	}
-	release.Assets = []releaseAsset{asset, asset}
-	if err := stageCompactVetroff(t.Context(), release, spec, t.TempDir(), filepath.Join(t.TempDir(), "bundle")); err == nil {
-		t.Fatal("accepted ambiguous compact release")
-	}
-}
-
 func TestOfficialVetroffBundle(t *testing.T) {
 	archive := os.Getenv("VETROFF_TEST_ARCHIVE")
 	if archive == "" {
 		t.Skip("set VETROFF_TEST_ARCHIVE to verify the complete official binary release")
 	}
-	digest := map[string]string{"amd64": "11cd1a8a19c374997ce0b57e77ceaee81a15cf704a092b275bbe26513813180c", "arm64": "542f1ca245393899368fe8f8f09091ad60cfc564b16ebf32fedb8c560236bb79"}[runtime.GOARCH]
+	digest := map[string]string{"amd64": "c1ce432b44d2c0b871449e41397d0e2a69fa77da5442e1ce8a19d5e37e701c6c", "arm64": "d7623e4211efcb906d12b18cb2c2903e303b8fe397a49f8426b38f668618367d"}[runtime.GOARCH]
 	if digest == "" {
 		t.Fatal("unsupported Vetroff archive architecture")
 	}
@@ -373,7 +310,7 @@ func TestOfficialVetroffBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	version, err := binaryVersion(t.Context(), filepath.Join(folder, "vetroff-necko/vetroff"), []string{"version"})
-	if err != nil || version != "0.1.4" {
+	if err != nil || version != "0.1.5" {
 		t.Fatalf("official release: %s, %v", version, err)
 	}
 }
@@ -436,6 +373,10 @@ func TestVetroffBinaryInstallUpdateAndDigestFailure(t *testing.T) {
 	if !status.Installed || status.Version != version || status.UpdateAvailable || status.Error != "" {
 		t.Fatalf("installed status: %+v", status)
 	}
+	legacy := filepath.Join(dir, "vetroff-bundle", "vetroff-go")
+	if err := os.MkdirAll(legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	version = "0.2.0"
 	makeArchive()
 	status = binaryStatus(t.Context(), model.VetroffProxy)
@@ -458,6 +399,9 @@ func TestVetroffBinaryInstallUpdateAndDigestFailure(t *testing.T) {
 	status = binaryStatus(t.Context(), model.VetroffProxy)
 	if status.Version != version || status.UpdateAvailable {
 		t.Fatalf("update failed: %+v", status)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy compact runtime retained after update: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "vetroff-bundle/vetroff-necko/lib/libnss3.so")); err != nil {
 		t.Fatal("full binary bundle was not preserved:", err)

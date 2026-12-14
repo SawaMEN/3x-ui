@@ -663,7 +663,7 @@ jobs:
   official-vetroff-native:
     needs: [changes]
     if: needs.changes.outputs.backend == 'true'
-    name: Official VetroffProxy 0.1.4 integration (${{ matrix.arch }})
+    name: Official VetroffProxy 0.1.5 integration (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -671,37 +671,21 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-24.04
-            sha256: 11cd1a8a19c374997ce0b57e77ceaee81a15cf704a092b275bbe26513813180c
+            sha256: c1ce432b44d2c0b871449e41397d0e2a69fa77da5442e1ce8a19d5e37e701c6c
           - arch: arm64
             runner: ubuntu-24.04-arm
-            sha256: 542f1ca245393899368fe8f8f09091ad60cfc564b16ebf32fedb8c560236bb79
+            sha256: d7623e4211efcb906d12b18cb2c2903e303b8fe397a49f8426b38f668618367d
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
-      - name: Verify compact official VetroffProxy archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VETROFF_ARCH: ${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          name="vetroff_0.1.4_linux_${VETROFF_ARCH}_go.tar.gz"
-          digest="$(gh api repos/SawaMEN/VetroffProxy/releases/tags/v0.1.4 | jq -er --arg name "$name" '[.assets[] | select(.name == $name)] | if length == 1 then .[0].digest else error("expected one compact archive") end')"
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          archive="$RUNNER_TEMP/$name"
-          curl -fL --retry 5 --retry-all-errors --connect-timeout 20 -o "$archive" "https://github.com/SawaMEN/VetroffProxy/releases/download/v0.1.4/$name"
-          printf '%s  %s\n' "${digest#sha256:}" "$archive" | sha256sum --strict -c -
-          folder="$(mktemp -d "$RUNNER_TEMP/vetroff-go.XXXXXX")"
-          tar -xOzf "$archive" vetroff > "$folder/vetroff"
-          chmod 0755 "$folder/vetroff"
-          "$folder/vetroff" version --json | jq -e --arg arch "$VETROFF_ARCH" '.version == "v0.1.4" and .goos == "linux" and .goarch == $arch and .build_flavor == "go" and .default_tls_backend == "go" and .dirty == false' 
       - name: Download and verify pinned official VetroffProxy bundle
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/vetroff_0.1.4_linux_${{ matrix.arch }}.tar.gz"
-          curl -fL --retry 5 --retry-all-errors --connect-timeout 20 -o "$archive" "https://github.com/SawaMEN/VetroffProxy/releases/download/v0.1.4/vetroff_0.1.4_linux_${{ matrix.arch }}.tar.gz"
+          archive="$RUNNER_TEMP/vetroff_0.1.5_linux_${{ matrix.arch }}.tar.gz"
+          curl -fL --retry 5 --retry-all-errors --connect-timeout 20 -o "$archive" "https://github.com/SawaMEN/VetroffProxy/releases/download/v0.1.5/vetroff_0.1.5_linux_${{ matrix.arch }}.tar.gz"
           printf '%s  %s\n' '${{ matrix.sha256 }}' "$archive" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/vetroff-bundle"
           tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$RUNNER_TEMP/vetroff-bundle"

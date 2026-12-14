@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Alert, Button, Collapse, Input, InputNumber, Select, Switch } from 'antd';
 import { useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +22,7 @@ export function VetroffFields() {
   const { control, getValues, setValue } = useFormContext();
   const options = useWatch({ control, name: prefix });
   const { data: managedDomains = [] } = useManagedSniDomains();
+  const defaultTLSChecked = useRef(false);
   const clients = useWatch({ control, name: 'settings.clients' }) as
     | { email?: string }[]
     | undefined;
@@ -39,6 +40,32 @@ export function VetroffFields() {
     defaults.autoTLS = !getValues('settings.certificate') && !getValues('settings.privateKey');
     setValue(prefix, defaults);
   }, [getValues, setValue]);
+  useEffect(() => {
+    if (defaultTLSChecked.current || managedDomains.length === 0) return;
+    defaultTLSChecked.current = true;
+    if (
+      nodeId ||
+      getValues('settings.hostname') ||
+      getValues('settings.certificate') ||
+      getValues('settings.privateKey')
+    )
+      return;
+    const domain = ['panel', 'subscription']
+      .map((source) =>
+        managedDomains.find(
+          (site) => site.source === source && canUseManagedSniCertificate(site, nodeId),
+        ),
+      )
+      .find(Boolean);
+    if (!domain) return;
+    const opts = { shouldDirty: true, shouldValidate: true };
+    setValue('settings.hostname', domain.name, opts);
+    setValue('settings.certificate', domain.certFile, opts);
+    setValue('settings.privateKey', domain.keyFile, opts);
+    setValue(`${prefix}.autoTLS`, false, opts);
+  }, [getValues, managedDomains, nodeId, setValue]);
+  const certificateChanged = () =>
+    set('autoTLS', !getValues('settings.certificate') && !getValues('settings.privateKey'));
   const text = (key: string, placeholder?: string) => (
     <FormField key={key} name={`${prefix}.${key}`} label={label(key)}>
       <Input placeholder={placeholder} />
@@ -107,27 +134,11 @@ export function VetroffFields() {
           }))}
         />
       </FormField>
-      <FormField
-        name={`${prefix}.autoTLS`}
-        label={label('tlsSource')}
-        transform={{
-          input: (value) => (value === false ? 'manual' : 'auto'),
-          output: (value) => value === 'auto',
-        }}
-      >
-        <Select
-          options={[
-            { value: 'auto', label: label('managedTLS') },
-            { value: 'manual', label: label('manualTLS') },
-          ]}
-        />
-      </FormField>
       <FormField name="settings.hostname" label={label('tlsName')}>
         <SniSearchInput
           placeholder={label('automatic')}
           onPickManagedDomain={(domain: ManagedSniDomain) => {
             if (
-              (getValues(`${prefix}.autoTLS`) === false || nodeId) &&
               canUseManagedSniCertificate(domain, nodeId) &&
               mayReplaceCertificatePair(
                 String(getValues('settings.certificate') || ''),
@@ -143,16 +154,20 @@ export function VetroffFields() {
           }}
         />
       </FormField>
-      {options?.autoTLS === false && (
-        <>
-          <FormField name="settings.certificate" label={label('certificate')} required>
-            <Input placeholder="/etc/ssl/vetroff/fullchain.pem" />
-          </FormField>
-          <FormField name="settings.privateKey" label={label('privateKey')} required>
-            <Input placeholder="/etc/ssl/vetroff/privkey.pem" />
-          </FormField>
-        </>
-      )}
+      <FormField
+        name="settings.certificate"
+        label={label('certificate')}
+        onAfterChange={certificateChanged}
+      >
+        <Input placeholder="/etc/ssl/vetroff/fullchain.pem" />
+      </FormField>
+      <FormField
+        name="settings.privateKey"
+        label={label('privateKey')}
+        onAfterChange={certificateChanged}
+      >
+        <Input placeholder="/etc/ssl/vetroff/privkey.pem" />
+      </FormField>
       {toggle('enableUDP')}
       {toggle('autoPin')}
       {(options?.autoPin === false || Boolean(options?.pin)) && text('pin', 'sha256/...')}

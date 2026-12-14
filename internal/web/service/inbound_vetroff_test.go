@@ -96,3 +96,45 @@ func TestVetroffAutomaticTLSFallsBackToSubscriptionDomain(t *testing.T) {
 		t.Fatalf("wrong TLS identity: %+v", settings)
 	}
 }
+
+func TestVetroffExplicitTLSPathsTakePrecedence(t *testing.T) {
+	setupConflictDB(t)
+	panelCert, panelKey := writeTestCertificate(t)
+	svc := &SettingService{}
+	if err := svc.SetCertFile(panelCert); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetKeyFile(panelKey); err != nil {
+		t.Fatal(err)
+	}
+	cert, key := writeTestCertificate(t)
+	settings := externalvpn.Settings{Hostname: "golden-fixture.test", Certificate: cert, PrivateKey: key}
+	options := externalvpn.DefaultVetroffSettings()
+	options.AutoTLS = true
+	settings.Vetroff = &options
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ib := &model.Inbound{Protocol: model.VetroffProxy, Port: 18443, Settings: string(raw)}
+	if err := prepareExternalVPN(ib, ""); err != nil {
+		t.Fatal(err)
+	}
+	var saved externalvpn.Settings
+	if err := json.Unmarshal([]byte(ib.Settings), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Certificate != cert || saved.PrivateKey != key || saved.Vetroff.AutoTLS {
+		t.Fatal("explicit TLS paths were replaced")
+	}
+	ib.Settings = `{"hostname":"golden-fixture.test","certificate":"","privateKey":"","vetroff":{"autoTLS":false},"clients":[]}`
+	if err := prepareExternalVPN(ib, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(ib.Settings), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Certificate != panelCert || saved.PrivateKey != panelKey || !saved.Vetroff.AutoTLS {
+		t.Fatal("empty paths did not restore automatic TLS")
+	}
+}

@@ -551,7 +551,7 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 			cancel()
 			return err
 		}
-		command := vetroffOutboundBinary(binary(model.VetroffProxy), s)
+		command := binary(model.VetroffProxy)
 		if _, err := os.Stat(command); err != nil {
 			cancel()
 			return fmt.Errorf("VetroffProxy outbound requires an installed VetroffProxy bundle: %w", err)

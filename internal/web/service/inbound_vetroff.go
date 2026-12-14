@@ -22,9 +22,13 @@ func prepareVetroff(ib *model.Inbound, previous string) error {
 	}
 	if settings.Vetroff == nil {
 		v := externalvpn.DefaultVetroffSettings()
-		v.AutoTLS = settings.Certificate == "" && settings.PrivateKey == ""
 		settings.Vetroff = &v
 	}
+	// A supplied pair always takes precedence over the legacy autoTLS flag.
+	// Clearing both paths restores automatic certificate discovery.
+	settings.Certificate = strings.TrimSpace(settings.Certificate)
+	settings.PrivateKey = strings.TrimSpace(settings.PrivateKey)
+	settings.Vetroff.AutoTLS = settings.Certificate == "" && settings.PrivateKey == ""
 	if err := resolveVetroffTLS(ib, &settings); err != nil {
 		return err
 	}
@@ -130,5 +134,5 @@ func resolveVetroffTLS(ib *model.Inbound, settings *externalvpn.Settings) error 
 			return nil
 		}
 	}
-	return fmt.Errorf("VetroffProxy: no valid matching panel/domain TLS certificate; configure HTTPS or select custom certificate paths")
+	return fmt.Errorf("VetroffProxy: no valid matching panel/domain TLS certificate; configure HTTPS or enter certificate and key paths")
 }
