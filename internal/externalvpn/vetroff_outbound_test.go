@@ -17,6 +17,53 @@ func vetroffOutboundTestLink(raw string) string {
 	return "vetroff://" + base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
 
+func TestVetroffQUICClientOptions(t *testing.T) {
+	const profile = `{"v":1,"servers":["https://vpn.example.com"],"username":"alice","password":"test-password","transport":"h3-connect","tls":"go"}`
+	settings := OutboundSettings{Link: vetroffOutboundTestLink(profile)}
+	if err := validateVetroffOutbound(settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(vetroffQUICOptions(settings)) != 0 {
+		t.Fatal("legacy profile gained new CLI arguments")
+	}
+	settings.H3Fallback = "h2"
+	settings.QUICHandshakeTimeout = "2s"
+	if err := validateVetroffOutbound(settings); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(vetroffQUICOptions(settings), " "); got != "--engine builtin --quic-backend quic-go --h3-fallback h2 --quic-handshake-timeout 2s" {
+		t.Fatalf("unexpected QUIC args: %q", got)
+	}
+	for _, timeout := range []string{"100ms", "10s"} {
+		s := settings
+		s.QUICHandshakeTimeout = timeout
+		if err := validateVetroffOutbound(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, timeout := range []string{"0s", "99ms", "11s", "invalid"} {
+		s := settings
+		s.QUICHandshakeTimeout = timeout
+		if err := validateVetroffOutbound(s); err == nil {
+			t.Fatalf("accepted timeout %q", timeout)
+		}
+	}
+	for _, link := range []string{
+		strings.Replace(profile, "h3-connect", "h2-connect", 1),
+		strings.Replace(profile, `"tls":"go"`, `"tls":"auto"`, 1),
+	} {
+		s := settings
+		s.Link = vetroffOutboundTestLink(link)
+		if err := validateVetroffOutbound(s); err == nil {
+			t.Fatal("accepted incompatible QUIC options")
+		}
+	}
+	settings.H3Fallback = "invalid"
+	if err := validateVetroffOutbound(settings); err == nil {
+		t.Fatal("accepted unknown fallback")
+	}
+}
+
 func TestVetroffOutboundRuntimeSelection(t *testing.T) {
 	root := t.TempDir()
 	full := filepath.Join(root, "vetroff-necko", "vetroff")
