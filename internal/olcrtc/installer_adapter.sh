@@ -279,6 +279,27 @@ commit_install() {
 	stage complete
 }
 
+# Prefer the smaller update only when the installed Manager is current and
+# the old engine has a matching artifact record. Legacy or incomplete
+# installations keep the existing full-install path.
+can_update_engine_only() {
+	local previous manager engine patch record digest
+	[ -f "$CONFIG_DIR/.3x-ui-revisions" ] || return 1
+	[ -f "$CONFIG_DIR/.3x-ui-engine-revision" ] || return 1
+	previous="$(cat "$CONFIG_DIR/.3x-ui-revisions")" || return 1
+	IFS='|' read -r manager engine patch <<< "$previous"
+	[ "$manager" = "$PANEL_REF" ] && [ "$patch" = "$MANAGER_PATCH_VERSION" ] || return 1
+	[[ "$engine" =~ ^[a-fA-F0-9]{40}$ ]] || return 1
+	[ "$engine" != "$OLCRTC_REF" ] && [ "$previous" = "$manager|$engine|$patch" ] || return 1
+	[ -x "$MANAGED_BIN_DIR/olcrtc" ] && [ -x "$MANAGED_BIN_DIR/olcrtc-manager" ] || return 1
+	[ -f "$CONFIG_PATH" ] && [ -f "$PANEL_ENV_PATH" ] && [ -f "$MANAGED_SERVICE_PATH" ] || return 1
+	grep -Fq "ExecStart=$MANAGED_BIN_DIR/olcrtc-manager " "$MANAGED_SERVICE_PATH" || return 1
+	record="$(cat "$CONFIG_DIR/.3x-ui-engine-revision")" || return 1
+	digest="$(sha256sum "$MANAGED_BIN_DIR/olcrtc")" || return 1
+	[ "$record" = "$engine|${digest%% *}" ] || return 1
+	systemctl is-active --quiet olcrtc-manager
+}
+
 main() {
 	need_root
 	umask 077
@@ -295,6 +316,14 @@ main() {
 	managed_toolchain
 	stage sources
 	managed_sources "$OLCRTC_REPO" "$OLCRTC_REF" "$olcrtc_src"
+	if can_update_engine_only; then
+		build_engine "$olcrtc_src" "$work/olcrtc"
+		# Revalidate after the build. Do not retry with a full install after
+		# a failed partial deployment; the EXIT trap owns recovery.
+		can_update_engine_only
+		deploy_engine_only "$work/olcrtc"
+		return
+	fi
 	managed_sources "$PANEL_REPO" "$PANEL_REF" "$panel_src"
 	git -C "$panel_src" apply --check "$MANAGER_PATCH_PATH"
 	git -C "$panel_src" apply "$MANAGER_PATCH_PATH"

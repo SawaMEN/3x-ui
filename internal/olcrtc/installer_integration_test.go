@@ -637,3 +637,57 @@ deploy_engine_only "$work/olcrtc"
 		})
 	}
 }
+
+func TestAutomaticEngineUpdateSelection(t *testing.T) {
+	for _, scenario := range []string{"current-manager", "old-manager", "missing-record", "bad-record", "stopped", "current-engine"} {
+		t.Run(scenario, func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range []string{"bin", "config", "unit"} {
+				if err := os.Mkdir(filepath.Join(root, name), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := string(installerAdapter) + `
+old_engine=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+old_manager="$PANEL_REF"
+[ "$SCENARIO" != old-manager ] || old_manager="$old_engine"
+[ "$SCENARIO" != current-engine ] || old_engine="$OLCRTC_REF"
+printf '%s|%s|%s\n' "$old_manager" "$old_engine" "$MANAGER_PATCH_VERSION" > "$CONFIG_DIR/.3x-ui-revisions"
+printf 'old-engine' > "$MANAGED_BIN_DIR/olcrtc"
+printf 'old-manager' > "$MANAGED_BIN_DIR/olcrtc-manager"
+chmod 0755 "$MANAGED_BIN_DIR/olcrtc" "$MANAGED_BIN_DIR/olcrtc-manager"
+touch "$CONFIG_PATH" "$PANEL_ENV_PATH"
+printf 'ExecStart=%s/olcrtc-manager -config %s\n' "$MANAGED_BIN_DIR" "$CONFIG_PATH" > "$MANAGED_SERVICE_PATH"
+digest="$(sha256sum "$MANAGED_BIN_DIR/olcrtc")"
+if [ "$SCENARIO" != missing-record ]; then
+  printf '%s|%s\n' "$old_engine" "${digest%% *}" > "$CONFIG_DIR/.3x-ui-engine-revision"
+fi
+if [ "$SCENARIO" = bad-record ]; then
+  printf 'invalid' > "$CONFIG_DIR/.3x-ui-engine-revision"
+fi
+systemctl() { [ "$SCENARIO" != stopped ]; }
+if can_update_engine_only; then
+  printf 'engine-only\n'
+else
+  printf 'full\n'
+fi
+`
+			cmd := exec.Command("bash")
+			cmd.Env = append(os.Environ(),
+				"SCENARIO="+scenario, "CONFIG_DIR="+root+"/config",
+				"CONFIG_PATH="+root+"/config/config.json", "PANEL_ENV_PATH="+root+"/config/panel.env",
+				"MANAGED_BIN_DIR="+root+"/bin", "MANAGED_SERVICE_PATH="+root+"/unit/manager.service",
+				"OLCRTC_REF="+serverRevision, "PANEL_REF="+managerRevision,
+				"MANAGER_PATCH_VERSION="+managerPatchVersion)
+			cmd.Stdin = strings.NewReader(script)
+			out, err := cmd.CombinedOutput()
+			want := "full"
+			if scenario == "current-manager" {
+				want = "engine-only"
+			}
+			if err != nil || strings.TrimSpace(string(out)) != want {
+				t.Fatalf("unexpected update selection: %v: %s", err, out)
+			}
+		})
+	}
+}
