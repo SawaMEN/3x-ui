@@ -611,8 +611,6 @@
         "moreIssues": "{message}  (+{count} ещё)"
       },
       "olcrtc": {
-        "newConnection": "Новое подключение",
-        "connections": "Подключения",
         "defaults": "По умолчанию",
         "connectionCreated": "Подключение создано.",
         "connectionUpdated": "Подключение обновлено.",
@@ -633,7 +631,6 @@
         "notInstalled": "OlcRTC не установлен",
         "serviceStopped": "Служба OlcRTC остановлена",
         "serviceBusy": "Выполняется операция со службой OlcRTC",
-        "settingsUnavailable": "Не удалось загрузить настройки OlcRTC.",
         "migrationCheck": "Предварительная проверка переноса Manager (только чтение)",
         "migrationSummary": "Клиентов: {clients}; комнат: {rooms}; расширенных комнат: {advanced}; клиентов с квотами: {limited}; неактивных клиентов: {inactive}; некорректных записей: {invalid}.",
         "migrationUnavailable": "Не удалось проверить конфигурацию.",

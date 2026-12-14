@@ -611,8 +611,6 @@
         "moreIssues": "{message}  (+{count} more)"
       },
       "olcrtc": {
-        "newConnection": "New connection",
-        "connections": "Connections",
         "defaults": "Defaults",
         "connectionCreated": "Connection created.",
         "connectionUpdated": "Connection updated.",
@@ -633,7 +631,6 @@
         "notInstalled": "OlcRTC is not installed",
         "serviceStopped": "OlcRTC service stopped",
         "serviceBusy": "An OlcRTC service operation is in progress",
-        "settingsUnavailable": "Could not load OlcRTC settings.",
         "migrationCheck": "Manager migration preflight (read-only)",
         "migrationSummary": "Clients: {clients}; rooms: {rooms}; advanced rooms: {advanced}; clients with quotas: {limited}; inactive clients: {inactive}; invalid entries: {invalid}.",
         "migrationUnavailable": "Configuration could not be inspected.",
