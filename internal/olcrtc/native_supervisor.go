@@ -78,6 +78,25 @@ func nativeDesiredRooms(plans []nativeRoomPlan) (map[nativeRoomKey]nativeRoomPla
 	return desired, nil
 }
 
+// reconcileDocument validates the entire saved snapshot before changing any
+// process. A missing client list is not an instruction to stop every room.
+// The caller must coordinate storage mutations and final accounting before
+// applying a snapshot. This is not a production cutover entry point.
+func (s *nativeRoomSupervisor) reconcileDocument(ctx context.Context, doc *roomDocument, root string) error {
+	report, err := inspectNativeMigration(doc, time.Now())
+	if err != nil {
+		return err
+	}
+	if !report.ready() {
+		return errors.New("OlcRTC configuration is not compatible with native runtime")
+	}
+	plans, err := planNativeRooms(doc, root)
+	if err != nil {
+		return err
+	}
+	return s.reconcile(ctx, plans)
+}
+
 // reconcile applies a whole generation in deterministic order. Unchanged
 // running rooms are retained, and a failed replacement restores the prior
 // running generation. This is not yet attached to the live panel lifecycle.
@@ -114,7 +133,10 @@ func (s *nativeRoomSupervisor) reconcile(ctx context.Context, plans []nativeRoom
 		room := s.rooms[key]
 		plan, keep := desired[key]
 		if keep && room.ready && room.process.Running() &&
-			bytes.Equal(room.plan.config, plan.config) && room.plan.quota == plan.quota {
+			bytes.Equal(room.plan.config, plan.config) {
+			// Only unlimited plans pass nativeDesiredRooms. Recorded
+			// usage is accounting metadata, not a process setting.
+			room.plan.quota = plan.quota
 			continue
 		}
 		if err := s.stop(ctx, key); err != nil {

@@ -268,3 +268,58 @@ func TestNativeSupervisorDoesNotReuseIncompleteStart(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNativeSupervisorReconcileDocumentPreservesRoomsOnInvalidSnapshot(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	driver := &fakeNativeRoomDriver{}
+	s := newNativeRoomSupervisor(driver)
+	initial := testNativeRoomDocument(t)
+	loc := initial.config.Clients[0].Locations[0]
+	valid, err := initial.updateNativeClient("alice", loc, &Quota{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reconcileDocument(ctx, valid, root); err != nil {
+		t.Fatal(err)
+	}
+	key := nativeRoomKey{clientID: "alice"}
+	previous := s.rooms[key]
+	updated, err := valid.addNativeUsage("alice", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reconcileDocument(ctx, updated, root); err != nil {
+		t.Fatal(err)
+	}
+	if len(driver.starts) != 1 || s.rooms[key] != previous || previous.plan.quota.UsedBytes != 223 {
+		t.Fatal("accounting-only update restarted a room or lost metadata")
+	}
+	for _, raw := range []string{
+		`{}`,
+		`{"clients":null}`,
+		`{"clients":[{"client-id":"alice","locations":[]}]}`,
+		`{"clients":[],"locations":[{}]}`,
+	} {
+		doc, err := parseRoomDocument([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.reconcileDocument(ctx, doc, root); err == nil {
+			t.Fatal("incomplete snapshot accepted")
+		}
+	}
+	if err := s.reconcileDocument(ctx, initial, root); err == nil {
+		t.Fatal("unsupported limits accepted")
+	}
+	if len(driver.starts) != 1 || s.rooms[key] != previous || !previous.process.Running() {
+		t.Fatal("invalid configuration interrupted a running room")
+	}
+	empty, err := parseRoomDocument([]byte(`{"clients":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reconcileDocument(ctx, empty, root); err != nil || len(s.rooms) != 0 {
+		t.Fatal("explicit empty client list was not applied")
+	}
+}
