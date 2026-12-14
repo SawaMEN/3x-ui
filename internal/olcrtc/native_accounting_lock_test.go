@@ -103,3 +103,56 @@ func TestNativeAccountingRejectsLegacyDirectoryAndDescendants(t *testing.T) {
 		t.Fatal("unrelated directory was rejected")
 	}
 }
+
+func TestNativeRuntimeLeaseIsExclusiveAndIndependentOfAccounting(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "private")
+	first, err := openNativeAccountingStore(root, testNativeRoomDocument(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := openNativeAccountingStore(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := acquireNativeRuntimeLease(context.Background(), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if other, err := acquireNativeRuntimeLease(ctx, second); other != nil || !errors.Is(err, context.DeadlineExceeded) {
+		if other != nil {
+			other()
+		}
+		t.Fatalf("concurrent runtime lease was not rejected: %v", err)
+	}
+	if _, err := second.account([]nativeUsageSample{{ClientID: "alice", Generation: "run-1", Bytes: 20}}); err != nil {
+		t.Fatalf("runtime lease blocked accounting: %v", err)
+	}
+	path := filepath.Join(root, ".runtime.lock")
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	next, err := acquireNativeRuntimeLease(context.Background(), second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next()
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("runtime lease replaced its stable inode")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(first.path, path); err != nil {
+		t.Fatal(err)
+	}
+	if other, err := acquireNativeRuntimeLease(context.Background(), first); err == nil {
+		other()
+		t.Fatal("symbolic link accepted as runtime lock")
+	}
+}
