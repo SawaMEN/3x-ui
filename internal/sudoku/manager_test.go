@@ -19,7 +19,7 @@ if [ "$1" = "-test" ]; then
  case "$(cat "$3")" in *invalid*) exit 1;; esac
  exit 0
 fi
-case "$(cat "$2")" in *runtime-failure*) exit 1;; esac
+case "$(cat "$2")" in *runtime-failure*) sleep 0.25; exit 1;; esac
 exec sleep 60
 `
 	if err := os.WriteFile(GetBinaryPath(binDir), []byte(script), 0o700); err != nil {
@@ -48,7 +48,7 @@ exec sleep 60
 	instance.Config.AEAD = "runtime-failure"
 	manager.Reconcile(context.Background(), []Instance{instance})
 	if manager.procs[1] != original || !original.proc.IsRunning() {
-		t.Fatal("failed startup did not restore previous process")
+		t.Fatalf("failed startup did not restore previous process: %s", manager.lastErr[1])
 	}
 	restored, err := os.ReadFile(configPath(binDir, 1))
 	if err != nil || string(restored) != string(contents) {

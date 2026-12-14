@@ -20,7 +20,7 @@ import (
 
 const (
 	configTestTimeout     = 10 * time.Second
-	startupGrace          = 100 * time.Millisecond
+	startupGrace          = time.Second
 	maxSudokuLogLineBytes = 64 << 10
 )
 
@@ -84,16 +84,22 @@ func (p *Process) Start(binary string) error {
 	defer timer.Stop()
 	select {
 	case <-done:
-		p.mu.RLock()
-		err := p.exitErr
-		p.mu.RUnlock()
-		if err != nil {
-			return fmt.Errorf("Sudoku exited during startup: %w", err)
-		}
-		return errors.New("Sudoku exited during startup")
 	case <-timer.C:
-		return nil
+		// If the child exited concurrently with the timer, prefer the
+		// recorded exit rather than treating startup as successful.
+		select {
+		case <-done:
+		default:
+			return nil
+		}
 	}
+	p.mu.RLock()
+	err := p.exitErr
+	p.mu.RUnlock()
+	if err != nil {
+		return fmt.Errorf("Sudoku exited during startup: %w", err)
+	}
+	return errors.New("Sudoku exited during startup")
 }
 
 func validateConfig(binary, path string) error {
@@ -127,20 +133,23 @@ func validateConfig(binary, path string) error {
 }
 
 func (p *Process) wait(cmd *exec.Cmd, done chan struct{}) {
-	defer close(done)
 	err := cmd.Wait()
 	if p.intentionalStop.Load() {
+		close(done)
 		return
 	}
 	if err == nil {
 		err = errors.New("Sudoku exited without a stop request")
 	}
-	logger.Errorf("sudoku: %s exited: %v", p.label, err)
 	p.mu.Lock()
 	if p.cmd == cmd {
 		p.exitErr = err
 	}
 	p.mu.Unlock()
+	// Publish the exit before logging. Slow logging must not postpone
+	// startup failure detection or block a waiting rollback.
+	close(done)
+	logger.Errorf("sudoku: %s exited: %v", p.label, err)
 }
 
 func (p *Process) Stop() error {
