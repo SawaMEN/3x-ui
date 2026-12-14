@@ -560,3 +560,80 @@ func assertEngineArtifactRecord(t *testing.T, recordPath, binaryPath string) {
 		t.Fatal("engine revision record is not private")
 	}
 }
+
+func TestEngineOnlyDeploymentPreservesManagerAndRollsBack(t *testing.T) {
+	for _, scenario := range []string{"success", "health", "incompatible"} {
+		t.Run(scenario, func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range []string{"bin", "config", "unit", "work"} {
+				if err := os.Mkdir(filepath.Join(root, name), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			oldRevision := strings.Repeat("a", 40)
+			previous := managerRevision + "|" + oldRevision + "|" + managerPatchVersion
+			if scenario == "incompatible" {
+				previous = oldRevision + "|" + oldRevision + "|" + managerPatchVersion
+			}
+			files := map[string]string{
+				"bin/olcrtc": "old-engine", "bin/olcrtc-manager": "old-manager",
+				"config/config.json": "old-clients", "config/panel.env": "old-env",
+				"unit/manager.service": "old-unit",
+				"config/.3x-ui-revisions": previous + "\n",
+				"config/.3x-ui-engine-revision": "old-record",
+			}
+			for name, data := range files {
+				if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := string(installerAdapter) + `
+work="$TEST_ROOT/work"
+transaction="$CONFIG_DIR/.3x-ui-transaction"
+trap 'finish_install $?' EXIT
+systemctl() { printf '%s\n' "$*" >> "$TEST_ROOT/systemctl.log"; }
+manager_ready() { [ "$SCENARIO" != health ]; }
+printf '#!/bin/sh\nprintf "olcrtc %%s\\n" "$OLCRTC_VERSION"\n' > "$work/olcrtc"
+chmod 0755 "$work/olcrtc"
+deploy_engine_only "$work/olcrtc"
+`
+			cmd := exec.Command("bash")
+			cmd.Env = append(os.Environ(),
+				"TEST_ROOT="+root, "SCENARIO="+scenario,
+				"CONFIG_DIR="+root+"/config", "CONFIG_PATH="+root+"/config/config.json",
+				"PANEL_ENV_PATH="+root+"/config/panel.env", "MANAGED_BIN_DIR="+root+"/bin",
+				"MANAGED_SERVICE_PATH="+root+"/unit/manager.service",
+				"OLCRTC_VERSION="+serverVersion, "OLCRTC_REF="+serverRevision,
+				"PANEL_REF="+managerRevision, "MANAGER_PATCH_VERSION="+managerPatchVersion)
+			cmd.Stdin = strings.NewReader(script)
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != (scenario == "success") {
+				t.Fatalf("unexpected deployment result: %v: %s", err, out)
+			}
+			for name, data := range files {
+				if scenario == "success" && (name == "bin/olcrtc" || strings.HasPrefix(name, "config/.3x-ui-")) {
+					continue
+				}
+				got, err := os.ReadFile(filepath.Join(root, name))
+				if err != nil || string(got) != data {
+					t.Fatalf("unexpected change to %s: %v", name, err)
+				}
+			}
+			if scenario == "success" {
+				assertEngineArtifactRecord(t, root+"/config/.3x-ui-engine-revision", root+"/bin/olcrtc")
+				record, err := os.ReadFile(root + "/config/.3x-ui-revisions")
+				if err != nil || strings.TrimSpace(string(record)) != supportedRevision() {
+					t.Fatal("engine-only deployment did not update revision")
+				}
+			}
+			if scenario == "incompatible" {
+				if _, err := os.Stat(root + "/systemctl.log"); !os.IsNotExist(err) {
+					t.Fatal("incompatible installation touched the service")
+				}
+			}
+			if _, err := os.Stat(root + "/config/.3x-ui-transaction"); !os.IsNotExist(err) {
+				t.Fatal("transaction not cleaned")
+			}
+		})
+	}
+}

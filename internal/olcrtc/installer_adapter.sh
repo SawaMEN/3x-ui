@@ -239,6 +239,46 @@ manager_env_value() {
 	printf '%s' "${value#\"}"
 }
 
+# Engine-only deployment requires the already reviewed Manager and patch.
+# Never infer compatibility for an unknown or externally installed Manager.
+# Only a currently active service is supported by this preliminary path.
+# The caller owns the private workspace and existing recovery/EXIT trap.
+deploy_engine_only() {
+	local built="$1" previous manager engine patch
+	previous="$(cat "$CONFIG_DIR/.3x-ui-revisions")"
+	IFS='|' read -r manager engine patch <<< "$previous"
+	[ "$manager" = "$PANEL_REF" ] && [ "$patch" = "$MANAGER_PATCH_VERSION" ] || return 1
+	[[ "$engine" =~ ^[a-fA-F0-9]{40}$ ]] || return 1
+	[ "$previous" = "$manager|$engine|$patch" ] || return 1
+	[ -x "$MANAGED_BIN_DIR/olcrtc" ] && [ -x "$MANAGED_BIN_DIR/olcrtc-manager" ] || return 1
+	[ -f "$CONFIG_PATH" ] && [ -f "$PANEL_ENV_PATH" ] && [ -f "$MANAGED_SERVICE_PATH" ] || return 1
+	systemctl is-active --quiet olcrtc-manager
+	"$built" --version | grep -F -e "olcrtc $OLCRTC_VERSION" -e "${OLCRTC_REF:0:12}"
+	stage deploy
+	snapshot_install
+	[ -f "$transaction/active" ] || return 1
+	install -m 0755 "$built" "$MANAGED_BIN_DIR/olcrtc.new"
+	mv -f "$MANAGED_BIN_DIR/olcrtc.new" "$MANAGED_BIN_DIR/olcrtc"
+	stage config
+	write_engine_revision "$built"
+	printf '%s|%s|%s\n' "$manager" "$OLCRTC_REF" "$patch" > "$CONFIG_DIR/.3x-ui-revisions"
+	stage service
+	systemctl start olcrtc-manager
+	stage health
+	manager_ready
+	commit_install
+}
+
+commit_install() {
+	sync -f "$MANAGED_BIN_DIR"
+	sync -f "$(dirname "$MANAGED_SERVICE_PATH")"
+	sync -f "$CONFIG_DIR"
+	touch "$transaction/committed"
+	sync -f "$transaction"
+	cleanup_transaction
+	stage complete
+}
+
 main() {
 	need_root
 	umask 077
@@ -282,11 +322,5 @@ main() {
 	manager_ready
 	# The health check is part of the transaction. Failed starts restore both
 	# binaries, unit, clients, credentials, revision, active/enabled state.
-	sync -f "$MANAGED_BIN_DIR"
-	sync -f "$(dirname "$MANAGED_SERVICE_PATH")"
-	sync -f "$CONFIG_DIR"
-	touch "$transaction/committed"
-	sync -f "$transaction"
-	cleanup_transaction
-	stage complete
+	commit_install
 }
