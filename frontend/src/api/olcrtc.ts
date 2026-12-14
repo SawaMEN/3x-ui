@@ -18,6 +18,14 @@ export type OlcRTCStatus = {
   stage?: string;
   error?: string;
   engineVersion: string;
+  revisions?: {
+    engineRevision: string;
+    engineRecordedVersion: string;
+    engineUpdateAvailable: boolean;
+    managerRevision: string;
+    managerPatch?: string;
+    managerUpdateAvailable: boolean;
+  };
   clientVersion: string;
   needsMigration: boolean;
   migrationCheck?: {

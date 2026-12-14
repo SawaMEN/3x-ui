@@ -44,22 +44,23 @@ const (
 )
 
 type Status struct {
-	Installed         bool            `json:"installed"`
-	Managed           bool            `json:"managed"`
-	Running           bool            `json:"running"`
-	InstalledVersion  string          `json:"installedVersion"`
-	AvailableVersion  string          `json:"availableVersion"`
-	UpdateAvailable   bool            `json:"updateAvailable"`
-	Supported         bool            `json:"supported"`
-	UnsupportedReason string          `json:"unsupportedReason,omitempty"`
-	Busy              bool            `json:"busy"`
-	Operation         string          `json:"operation,omitempty"`
-	Stage             string          `json:"stage,omitempty"`
-	Error             string          `json:"error,omitempty"`
-	EngineVersion     string          `json:"engineVersion"`
-	ClientVersion     string          `json:"clientVersion"`
-	NeedsMigration    bool            `json:"needsMigration"`
-	MigrationCheck    *MigrationCheck `json:"migrationCheck,omitempty"`
+	Installed         bool                `json:"installed"`
+	Managed           bool                `json:"managed"`
+	Running           bool                `json:"running"`
+	InstalledVersion  string              `json:"installedVersion"`
+	AvailableVersion  string              `json:"availableVersion"`
+	UpdateAvailable   bool                `json:"updateAvailable"`
+	Supported         bool                `json:"supported"`
+	UnsupportedReason string              `json:"unsupportedReason,omitempty"`
+	Busy              bool                `json:"busy"`
+	Operation         string              `json:"operation,omitempty"`
+	Stage             string              `json:"stage,omitempty"`
+	Error             string              `json:"error,omitempty"`
+	EngineVersion     string              `json:"engineVersion"`
+	Revisions         *ComponentRevisions `json:"revisions,omitempty"`
+	ClientVersion     string              `json:"clientVersion"`
+	NeedsMigration    bool                `json:"needsMigration"`
+	MigrationCheck    *MigrationCheck     `json:"migrationCheck,omitempty"`
 }
 type SocksProxy struct {
 	Addr string `json:"addr,omitempty"`
@@ -220,6 +221,39 @@ func revisionLabel(value string) string {
 	return label
 }
 
+// ComponentRevisions describes recorded deployment revisions, not a probe of
+// the running binary. A missing or malformed legacy manifest is unknown.
+type ComponentRevisions struct {
+	EngineRevision         string `json:"engineRevision"`
+	EngineRecordedVersion  string `json:"engineRecordedVersion"`
+	EngineUpdateAvailable  bool   `json:"engineUpdateAvailable"`
+	ManagerRevision        string `json:"managerRevision"`
+	ManagerPatch           string `json:"managerPatch,omitempty"`
+	ManagerUpdateAvailable bool   `json:"managerUpdateAvailable"`
+}
+
+func componentRevisions(value string) *ComponentRevisions {
+	if !validRevisions(value) {
+		return nil
+	}
+	parts := strings.Split(value, "|")
+	result := &ComponentRevisions{
+		EngineRevision:         parts[1],
+		EngineRecordedVersion:  parts[1][:8],
+		EngineUpdateAvailable:  parts[1] != serverRevision,
+		ManagerRevision:        parts[0],
+		ManagerUpdateAvailable: parts[0] != managerRevision,
+	}
+	if !result.EngineUpdateAvailable {
+		result.EngineRecordedVersion = serverVersion
+	}
+	if len(parts) == 3 {
+		result.ManagerPatch = parts[2]
+	}
+	result.ManagerUpdateAvailable = result.ManagerUpdateAvailable || result.ManagerPatch != managerPatchVersion
+	return result
+}
+
 func GetStatus(ctx context.Context) Status {
 	yes, reason := Supported()
 	result := Status{
@@ -236,9 +270,12 @@ func GetStatus(ctx context.Context) Status {
 		result.Running = err == nil && output == "active"
 		current := readRevisions()
 		result.InstalledVersion = revisionLabel(current)
-		result.Managed = validRevisions(current)
-		result.UpdateAvailable = result.Managed && current != latest
-		result.NeedsMigration = result.UpdateAvailable && strings.Split(current, "|")[1] != serverRevision
+		result.Revisions = componentRevisions(current)
+		result.Managed = result.Revisions != nil
+		if result.Managed {
+			result.UpdateAvailable = result.Revisions.EngineUpdateAvailable || result.Revisions.ManagerUpdateAvailable
+			result.NeedsMigration = result.Revisions.EngineUpdateAvailable
+		}
 	}
 	state.Lock()
 	result.Busy = state.busy

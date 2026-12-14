@@ -287,3 +287,35 @@ func TestManagerReadinessRequiresValidStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestComponentRevisionsDistinguishEngineAndManagerUpdates(t *testing.T) {
+	old := strings.Repeat("a", 40)
+	for _, tc := range []struct {
+		name, manifest  string
+		engine, manager bool
+	}{
+		{"current", supportedRevision(), false, false},
+		{"engine", managerRevision + "|" + old + "|" + managerPatchVersion, true, false},
+		{"manager", old + "|" + serverRevision + "|" + managerPatchVersion, false, true},
+		{"patch", managerRevision + "|" + serverRevision + "|panel-v0", false, true},
+		{"legacy", managerRevision + "|" + serverRevision, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := componentRevisions(tc.manifest)
+			if got == nil || got.EngineUpdateAvailable != tc.engine || got.ManagerUpdateAvailable != tc.manager {
+				t.Fatalf("incorrect component revisions: %+v", got)
+			}
+			if !tc.engine && got.EngineRecordedVersion != serverVersion {
+				t.Fatal("known engine version was not reported")
+			}
+			if tc.engine && got.EngineRecordedVersion != old[:8] {
+				t.Fatal("unknown engine release was presented as a known version")
+			}
+		})
+	}
+	for _, invalid := range []string{"", "unknown|unknown", supportedRevision() + "|extra"} {
+		if componentRevisions(invalid) != nil {
+			t.Fatal("invalid manifest advertised component versions")
+		}
+	}
+}
