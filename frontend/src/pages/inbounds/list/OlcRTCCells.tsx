@@ -17,7 +17,8 @@ export function OlcRTCStatusTag({ record }: { record: OlcRTCInboundRecord }) {
   const { t } = useTranslation();
   const live = record.live;
   if (record.busy) return <Tag color="processing">{t('pages.inbounds.olcrtc.serviceBusy')}</Tag>;
-  if (!live && record.canEdit) return <Tag>{t('pages.inbounds.olcrtc.statusUnavailable')}</Tag>;
+  if (record.statusUnknown || (!live && record.canEdit))
+    return <Tag>{t('pages.inbounds.olcrtc.statusUnavailable')}</Tag>;
   if (live && live.peerCount > 0) {
     return (
       <Tag color="success">{t('pages.inbounds.olcrtc.sessions', { count: live.peerCount })}</Tag>

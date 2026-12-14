@@ -303,3 +303,27 @@ test('does not present cached OlcRTC sessions as current after a failed metrics 
   expect(await row.findByText('Status unavailable')).toBeTruthy();
   expect(row.queryByText('Active sessions: 2')).toBeNull();
 });
+
+test('keeps saved OlcRTC connections visible but disables edits when service status is unknown', async () => {
+  const original = vi.mocked(HttpUtil.get).getMockImplementation()!;
+  let unavailable = false;
+  vi.mocked(HttpUtil.get).mockImplementation(async (url, ...args) => {
+    if (String(url) === '/panel/api/olcrtc/status' && unavailable) {
+      throw new Error('service status unavailable');
+    }
+    return original(url, ...args);
+  });
+  const queryClient = makeTestQueryClient();
+  renderInboundsPage(queryClient);
+  const row = within((await screen.findByText('alice')).closest('tr')!);
+  expect(row.getByRole<HTMLButtonElement>('button', { name: 'Edit' }).disabled).toBe(false);
+  unavailable = true;
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: ['olcrtc', 'status'] });
+  });
+  await waitFor(() =>
+    expect(row.getByRole<HTMLButtonElement>('button', { name: 'Edit' }).disabled).toBe(true),
+  );
+  expect(row.getByText('Status unavailable')).toBeTruthy();
+  expect(row.queryByText('Stopped')).toBeNull();
+});

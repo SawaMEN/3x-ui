@@ -122,8 +122,9 @@ export default function InboundsPage() {
 
   const olcRTCStatus = useOlcRTCStatus(true);
   const installed = olcRTCStatus.data?.installed === true;
-  const olcRTCBusy = olcRTCStatus.data?.busy === true;
-  const olcRTCRunning = installed && olcRTCStatus.data?.running === true;
+  const olcRTCStatusUnknown = olcRTCStatus.isError;
+  const olcRTCBusy = !olcRTCStatusUnknown && olcRTCStatus.data?.busy === true;
+  const olcRTCRunning = installed && !olcRTCStatusUnknown && olcRTCStatus.data?.running === true;
   const olcRTCClients = useOlcRTCClients(installed && !olcRTCBusy);
   const olcRTCLive = useOlcRTCLive(olcRTCRunning && !olcRTCBusy);
   const refetchOlcRTCClients = olcRTCClients.refetch;
@@ -161,6 +162,7 @@ export default function InboundsPage() {
         settings: null,
         streamSettings: null,
         busy: olcRTCBusy,
+        statusUnknown: olcRTCStatusUnknown,
         canEdit: olcRTCRunning && !olcRTCBusy,
         olcRTC: client,
         live,
@@ -173,6 +175,7 @@ export default function InboundsPage() {
     olcRTCLive.isError,
     olcRTCRunning,
     olcRTCBusy,
+    olcRTCStatusUnknown,
   ]);
   const selectedOlcRTC = olcRTCInbounds.find((record) => record.id === olcRTCDialog?.id);
   const olcRTCUsage = olcRTCInbounds.reduce((sum, record) => sum + record.up, 0);

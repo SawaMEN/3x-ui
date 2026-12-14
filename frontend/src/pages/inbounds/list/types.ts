@@ -44,6 +44,7 @@ export interface OlcRTCInboundRecord extends Omit<DBInboundRecord, 'id'> {
   olcRTC: Client;
   live?: LiveClient;
   busy: boolean;
+  statusUnknown?: boolean;
   canEdit: boolean;
 }
 
