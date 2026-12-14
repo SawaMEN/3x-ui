@@ -209,8 +209,29 @@ func (s *nativeAccountingStore) updateClientInput(ctx context.Context, id string
 // It neither stops nor starts processes. The lifecycle owner must coordinate
 // runtime reconciliation and recovery before using it in production.
 func (s *nativeAccountingStore) commitPreparedDocument(ctx context.Context, expected, candidate *roomDocument) (*roomDocument, error) {
+	next, err := validatePreparedDocument(expected, candidate)
+	if err != nil {
+		return nil, err
+	}
+	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
+		if !bytes.Equal(current.source, expected.source) {
+			return nil, errors.New("OlcRTC configuration changed after preparation")
+		}
+		return validatePreparedDocument(current, next)
+	})
+}
+
+// validatePreparedDocument is a side-effect-free check shared by storage and
+// future configuration preparation. Reparse both snapshots so validation is
+// based on the serialized data, not mutable decoded fields. Publication must
+// still compare the expected snapshot with current storage under its lock.
+func validatePreparedDocument(expected, candidate *roomDocument) (*roomDocument, error) {
 	if expected == nil || candidate == nil {
 		return nil, errors.New("missing OlcRTC configuration snapshot")
+	}
+	current, err := parseRoomDocument(expected.source)
+	if err != nil {
+		return nil, err
 	}
 	next, err := parseRoomDocument(candidate.source)
 	if err != nil {
@@ -223,15 +244,10 @@ func (s *nativeAccountingStore) commitPreparedDocument(ctx context.Context, expe
 	if !report.ready() {
 		return nil, errors.New("OlcRTC candidate is not compatible with native runtime")
 	}
-	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
-		if !bytes.Equal(current.source, expected.source) {
-			return nil, errors.New("OlcRTC configuration changed after preparation")
-		}
-		if err := validatePreparedAccounting(current, next); err != nil {
-			return nil, err
-		}
-		return next, nil
-	})
+	if err := validatePreparedAccounting(current, next); err != nil {
+		return nil, err
+	}
+	return next, nil
 }
 
 // A configuration edit is not an accounting transaction. Retain the

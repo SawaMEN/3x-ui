@@ -386,3 +386,32 @@ func TestNativeAccountingPublicationDistinguishesUncertainDurability(t *testing.
 		t.Fatal(err)
 	}
 }
+
+func TestValidatePreparedDocumentUsesSerializedSnapshots(t *testing.T) {
+	current := testNativeRoomDocument(t)
+	loc := current.config.Clients[0].Locations[0]
+	next, err := current.updateNativeClient("alice", loc, &Quota{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mutating the decoded data must not change the prepared snapshot.
+	next.config.Clients[0].Quota.UsedBytes = 9999
+	validated, err := validatePreparedDocument(current, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if validated.config.Clients[0].Quota.UsedBytes != current.config.Clients[0].Quota.UsedBytes {
+		t.Fatal("validation trusted modified decoded fields")
+	}
+	forged, err := next.addNativeUsage("alice", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged.config.Clients[0].Quota.UsedBytes = current.config.Clients[0].Quota.UsedBytes
+	if _, err := validatePreparedDocument(current, forged); err == nil {
+		t.Fatal("validation accepted altered serialized usage")
+	}
+	if _, err := validatePreparedDocument(nil, next); err == nil {
+		t.Fatal("validation accepted missing source snapshot")
+	}
+}
