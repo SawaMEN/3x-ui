@@ -189,3 +189,41 @@ func TestNativeExecDriverRejectsEarlyExit(t *testing.T) {
 		t.Fatal("early exit was treated as successful startup")
 	}
 }
+
+// Shutdown is not an ordinary reconciliation to an empty desired state:
+// a failed stop must not cause another process to be restarted.
+func TestNativeSupervisorShutdownDoesNotRestartStoppedRooms(t *testing.T) {
+	driver := &fakeNativeRoomDriver{}
+	s := newNativeRoomSupervisor(driver)
+	ctx := context.Background()
+	plans := []nativeRoomPlan{
+		nativeTestPlan("alice", "first"),
+		nativeTestPlan("bob", "second"),
+		nativeTestPlan("carol", "third"),
+	}
+	if err := s.reconcile(ctx, plans); err != nil {
+		t.Fatal(err)
+	}
+	key := nativeRoomKey{clientID: "bob"}
+	failed := s.rooms[key].process.(*fakeNativeRoomProcess)
+	failed.stopFail = true
+	if err := s.shutdown(ctx); err == nil {
+		t.Fatal("shutdown ignored a stop failure")
+	}
+	if len(s.rooms) != 1 || s.rooms[key] == nil || len(driver.starts) != 3 {
+		t.Fatal("shutdown restarted a process or failed to clean other rooms")
+	}
+	if err := s.reconcile(ctx, plans); err == nil || len(driver.starts) != 3 {
+		t.Fatal("closed supervisor admitted new rooms")
+	}
+	failed.stopFail = false
+	if err := s.shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if running, stopped := s.processCounts(); running != 0 || stopped != 0 {
+		t.Fatal("shutdown retry left rooms tracked")
+	}
+	if err := s.shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -35,6 +35,7 @@ type nativeRoomSupervisor struct {
 	mu     sync.Mutex
 	driver nativeRoomDriver
 	rooms  map[nativeRoomKey]*nativeRoomEntry
+	closed bool
 }
 
 func newNativeRoomSupervisor(driver nativeRoomDriver) *nativeRoomSupervisor {
@@ -86,6 +87,9 @@ func (s *nativeRoomSupervisor) reconcile(ctx context.Context, plans []nativeRoom
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("native OlcRTC supervisor is shutting down")
+	}
 	if s.driver == nil {
 		return errors.New("native OlcRTC driver is unavailable")
 	}
@@ -188,6 +192,24 @@ func (s *nativeRoomSupervisor) restore(ctx context.Context, previous map[nativeR
 		return fmt.Errorf("native OlcRTC rollback incomplete: %w", errors.Join(failures...))
 	}
 	return nil
+}
+
+// shutdown permanently closes admission to this supervisor. Unlike a
+// configuration reconciliation, shutdown never restores a stopped room.
+// Attempt every owned process even if another fails to stop, retaining
+// remaining entries for a later cleanup retry. No global process lookup
+// or service changes are performed.
+func (s *nativeRoomSupervisor) shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	var failures []error
+	for _, key := range orderedNativeKeys(s.rooms) {
+		if err := s.stop(ctx, key); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
 }
 
 // processCounts reports only local process state, never connection counts.

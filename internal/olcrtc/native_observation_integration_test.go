@@ -43,7 +43,7 @@ func TestNativeSupervisorObservationWithInterfaceLedger(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	t.Cleanup(func() {
-		if err := supervisor.reconcile(context.Background(), nil); err != nil {
+		if err := supervisor.shutdown(context.Background()); err != nil {
 			t.Error(err)
 		}
 	})
@@ -68,7 +68,7 @@ func TestNativeSupervisorObservationWithInterfaceLedger(t *testing.T) {
 	if err != nil || reloaded.config.Clients[0].Quota.UsedBytes != 223 {
 		t.Fatal("authoritative usage changed")
 	}
-	if err := supervisor.reconcile(ctx, nil); err != nil {
+	if err := supervisor.shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if running, stopped := supervisor.processCounts(); running != 0 || stopped != 0 {
