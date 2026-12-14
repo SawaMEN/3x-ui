@@ -1041,6 +1041,10 @@
             "stream": "UDP streaming"
           },
           "http3TransportHint": "Open the UDP port for HTTP/3.",
+          "h3Fallback": "HTTP/3 fallback",
+          "h3FallbackHint": "Optional; requires a Go TLS HTTP/3 profile and a server with TCP and UDP on the same port.",
+          "quicHandshakeTimeout": "QUIC handshake timeout",
+          "quicHandshakeTimeoutHint": "Leave empty for the core default. Allowed: 100ms–10s.",
           "transportNames": {
             "h2-connect": "HTTP/2 CONNECT (recommended)",
             "h2-post": "HTTP/2 POST",
