@@ -141,3 +141,58 @@ func TestNativeAccountingConfirmsPublicationWithoutRewriting(t *testing.T) {
 		t.Fatal("confirmation lost accounting checkpoint")
 	}
 }
+
+func TestNativeSupervisorConfirmsMatchingPublishedConfiguration(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "private")
+	initial := testNativeRoomDocument(t)
+	loc := initial.config.Clients[0].Locations[0]
+	current, err := initial.updateNativeClient("alice", loc, &Quota{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := openNativeAccountingStore(root, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver := &fakeNativeRoomDriver{}
+	s := newNativeRoomSupervisor(driver)
+	if err := s.reconcileDocument(ctx, current, root); err != nil {
+		t.Fatal(err)
+	}
+	next, err := current.rotateNativeClientKey("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, err := planNativeRooms(next, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.reconcileWithCommit(ctx, plans, func() error {
+		return store.publishWithDirSync(next, func(string) error {
+			return errors.New("injected sync failure")
+		})
+	})
+	if !errors.Is(err, errNativePublicationUncertain) {
+		t.Fatal("expected uncertain publication")
+	}
+	key := nativeRoomKey{clientID: "alice"}
+	room := s.rooms[key]
+	if err := s.confirmPublication(ctx, store, current, root); err == nil || !s.publicationUncertain {
+		t.Fatal("stale recovery cleared fault")
+	}
+	room.process.(*fakeNativeRoomProcess).running = false
+	if err := s.confirmPublication(ctx, store, next, root); err == nil || !s.publicationUncertain {
+		t.Fatal("stopped room cleared fault")
+	}
+	room.process.(*fakeNativeRoomProcess).running = true
+	if err := s.confirmPublication(ctx, store, next, root); err != nil {
+		t.Fatal(err)
+	}
+	if s.publicationUncertain || s.rooms[key] != room || len(driver.starts) != 2 {
+		t.Fatal("confirmation restarted processes or retained fault")
+	}
+	if err := s.reconcileDocument(ctx, next, root); err != nil || len(driver.starts) != 2 {
+		t.Fatal("confirmed supervisor did not resume reconciliation")
+	}
+}

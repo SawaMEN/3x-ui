@@ -100,6 +100,58 @@ func (s *nativeRoomSupervisor) reconcileDocument(ctx context.Context, doc *roomD
 	return s.reconcile(ctx, plans)
 }
 
+// confirmPublication clears a durability fault only if the confirmed store
+// matches all owned running rooms. The caller must quiesce configuration
+// writers during recovery. Lock order is supervisor then accounting store,
+// as in observation and reconciliation. No processes are started or stopped.
+func (s *nativeRoomSupervisor) confirmPublication(ctx context.Context, store *nativeAccountingStore, expected *roomDocument, root string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("native OlcRTC supervisor is shutting down")
+	}
+	if !s.publicationUncertain {
+		return errors.New("native OlcRTC supervisor has no pending durability fault")
+	}
+	if store == nil {
+		return errors.New("native OlcRTC accounting is unavailable")
+	}
+	confirmed, err := store.confirmNativePublication(ctx, expected)
+	if err != nil {
+		return errors.New("native OlcRTC storage confirmation failed")
+	}
+	report, err := inspectNativeMigration(confirmed, time.Now())
+	if err != nil || !report.ready() {
+		return errors.New("confirmed OlcRTC configuration is incompatible")
+	}
+	plans, err := planNativeRooms(confirmed, root)
+	if err != nil {
+		return err
+	}
+	desired, err := nativeDesiredRooms(plans)
+	if err != nil {
+		return err
+	}
+	if len(desired) != len(s.rooms) {
+		return errors.New("confirmed OlcRTC configuration differs from running rooms")
+	}
+	for key, plan := range desired {
+		room := s.rooms[key]
+		if room == nil || !room.ready || !room.process.Running() ||
+			!bytes.Equal(room.plan.config, plan.config) {
+			return errors.New("confirmed OlcRTC configuration differs from running rooms")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for key, plan := range desired {
+		s.rooms[key].plan.quota = plan.quota
+	}
+	s.publicationUncertain = false
+	return nil
+}
+
 // reconcile applies a whole generation in deterministic order. Unchanged
 // running rooms are retained, and a failed replacement restores the prior
 // running generation. This is not yet attached to the live panel lifecycle.
