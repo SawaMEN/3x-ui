@@ -578,8 +578,8 @@ func TestEngineOnlyDeploymentPreservesManagerAndRollsBack(t *testing.T) {
 			files := map[string]string{
 				"bin/olcrtc": "old-engine", "bin/olcrtc-manager": "old-manager",
 				"config/config.json": "old-clients", "config/panel.env": "old-env",
-				"unit/manager.service": "old-unit",
-				"config/.3x-ui-revisions": previous + "\n",
+				"unit/manager.service":          "old-unit",
+				"config/.3x-ui-revisions":       previous + "\n",
 				"config/.3x-ui-engine-revision": "old-record",
 			}
 			for name, data := range files {

@@ -47,7 +47,9 @@ describe('Vetroff automatic settings', () => {
     });
     const manual = { ...defaults, vetroff: { ...defaults.vetroff, autoTLS: false } };
     expect(VetroffInboundSettingsSchema.safeParse(manual).success).toBe(true);
-    expect(VetroffInboundSettingsSchema.safeParse({ ...defaults, certificate: '/cert.pem' }).success).toBe(false);
+    expect(
+      VetroffInboundSettingsSchema.safeParse({ ...defaults, certificate: '/cert.pem' }).success,
+    ).toBe(false);
     expect(
       VetroffInboundSettingsSchema.safeParse({
         ...manual,
