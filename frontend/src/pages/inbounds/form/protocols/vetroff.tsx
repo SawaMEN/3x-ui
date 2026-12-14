@@ -153,6 +153,9 @@ export function VetroffFields() {
           </FormField>
         </>
       )}
+      {toggle('enableUDP')}
+      {toggle('autoPin')}
+      {(options?.autoPin === false || Boolean(options?.pin)) && text('pin', 'sha256/...')}
       <Collapse
         ghost
         items={[
@@ -162,10 +165,18 @@ export function VetroffFields() {
             children: (
               <>
                 {!isH3 && toggle('http3')}
-                {toggle('enableUDP')}
-                {(isH3 || options?.http3 || options?.h3Listen) && text('h3Listen', '0.0.0.0:8443')}
+                {(isH3 || options?.http3 || options?.h3Listen) && text('h3Listen', label('automatic'))}
                 {number('maxConnections', 1, 65536)}
                 {number('maxTunnels', 1, 65536)}
+                <Button
+                  onClick={() => {
+                    const defaults = VetroffOptionsSchema.parse({});
+                    set('maxConnections', defaults.maxConnections);
+                    set('maxTunnels', defaults.maxTunnels);
+                  }}
+                >
+                  {t('reset')}
+                </Button>
                 {(isXHTTP || options?.xhttpPath || options?.xhttpHost) && (
                   <>
                     {text('xhttpPath', '/.well-known/vetroff-xhttp/')}
@@ -199,8 +210,6 @@ export function VetroffFields() {
                     ).map((value) => ({ value, label: value }))}
                   />
                 </FormField>
-                {toggle('autoPin')}
-                {text('pin', 'sha256/...')}
                 <FormField
                   name={`${prefix}.padding`}
                   label={label('padding')}
