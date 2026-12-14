@@ -39,6 +39,38 @@ func vetroffOutboundBinary(full string, s OutboundSettings) string {
 	return full
 }
 
+// The new QUIC options are local to the client and are not part of the link.
+func vetroffQUICOptions(s OutboundSettings) []string {
+	var args []string
+	if s.H3Fallback == "h2" {
+		args = append(args, "--engine", "builtin", "--quic-backend", "quic-go", "--h3-fallback", "h2")
+	}
+	if s.QUICHandshakeTimeout != "" {
+		args = append(args, "--quic-handshake-timeout", s.QUICHandshakeTimeout)
+	}
+	return args
+}
+
+func validateVetroffQUICOptions(s OutboundSettings, transport, tlsBackend string) error {
+	if s.H3Fallback != "" && s.H3Fallback != "none" && s.H3Fallback != "h2" {
+		return fmt.Errorf("invalid VetroffProxy HTTP/3 fallback option")
+	}
+	if s.H3Fallback != "h2" && s.QUICHandshakeTimeout == "" {
+		return nil
+	}
+	if (transport != "h3-connect" && transport != "h3-post") || tlsBackend != "go" ||
+		(s.BrowserProfile != "" && s.BrowserProfile != "none") {
+		return fmt.Errorf("VetroffProxy QUIC options require an HTTP/3 profile with explicit Go TLS and no browser profile")
+	}
+	if s.QUICHandshakeTimeout != "" {
+		d, err := time.ParseDuration(s.QUICHandshakeTimeout)
+		if err != nil || d < 100*time.Millisecond || d > 10*time.Second {
+			return fmt.Errorf("VetroffProxy QUIC handshake timeout must be 100ms..10s")
+		}
+	}
+	return nil
+}
+
 // The upstream CLI is the source of truth for full profile validation. This
 // preflight rejects malformed/untrusted links without logging credentials or
 // requiring a downloaded sidecar just to save an outbound configuration.
@@ -185,6 +217,9 @@ func validateVetroffOutbound(s OutboundSettings) error {
 		(profile.Discover && (!profile.Bond || len(profile.Servers) != 1)) ||
 		(profile.Bond && (!profile.Discover && len(profile.Servers) < 2 || profile.Padding || profile.AdaptivePadding || profile.Balance == "adaptive" || s.EnableUDP)) {
 		return fmt.Errorf("%s", bad)
+	}
+	if err := validateVetroffQUICOptions(s, profile.Transport, profile.TLSBackend); err != nil {
+		return err
 	}
 	if !vetroffPin(profile.Pin) || (profile.SNI != "" && !vetroffSNI(profile.SNI)) {
 		return fmt.Errorf("%s", bad)
