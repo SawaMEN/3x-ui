@@ -399,3 +399,93 @@ func TestManagedMigrationDataSmoke(t *testing.T) {
 		t.Fatal("migration rehearsal interrupted the installed service")
 	}
 }
+
+// Exercise the real Manager's serialization of a limited, expired client.
+// The fixture is loopback-only and must remain inactive throughout. This
+// is a data migration rehearsal, not a cutover or a live traffic test.
+func TestManagedMigrationLimitedClientSmoke(t *testing.T) {
+	if os.Getenv("OLCRTC_RUN_INSTALL_SMOKE") != "1" {
+		t.Skip("requires disposable root systemd VM with installed Manager")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	status := GetStatus(ctx)
+	check := status.MigrationCheck
+	if !status.Running || !status.Managed || status.Busy || check == nil || !check.Available ||
+		check.Clients != 0 || check.Locations != 0 {
+		t.Fatal("limited-client rehearsal requires a clean disposable installation")
+	}
+	const id = "migration-smoke-expired"
+	quota := Quota{SpeedMbps: 3, TrafficGB: 2, ExpiresAt: "2000-01-01"}
+	input := ClientInput{
+		ClientID: id, Carrier: "jitsi", Transport: "datachannel",
+		RoomID: "https://127.0.0.1:1/migration-smoke", DNS: "127.0.0.1:53",
+		Quota: &quota, Options: &RoomOptions{},
+	}
+	created, err := CreateClient(ctx, input)
+	if err != nil {
+		t.Fatal("cannot create inactive migration fixture")
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanupCancel()
+		if err := DeleteClient(cleanupCtx, id); err != nil {
+			t.Error("cannot remove inactive migration fixture")
+		}
+	})
+	before, err := loadRoomDocument(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.config.Clients) != 1 {
+		t.Fatal("unexpected saved client count")
+	}
+	client := before.config.Clients[0]
+	if client.ID != id || client.Quota != quota || len(client.Locations) != 1 ||
+		client.Locations[0].Endpoint.Key != created.Key {
+		t.Fatal("Manager did not retain the fixture identity or quota")
+	}
+	status = GetStatus(ctx)
+	check = status.MigrationCheck
+	if check == nil || !check.Available || check.ConfigCompatible ||
+		check.Clients != 1 || check.Locations != 1 || check.Limited != 1 ||
+		check.Inactive != 1 || check.Invalid != 0 {
+		t.Fatal("preflight failed to identify an inactive limited client")
+	}
+	live, err := Live(ctx)
+	if err != nil || live.RunningCount != 0 || live.PeerCount != 0 {
+		t.Fatal("expired migration fixture must not have a running room")
+	}
+	root := t.TempDir()
+	store, report, err := prepareNativeMigrationCopy(ctx, configPath, filepath.Join(root, "staged"), before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.ready() || report.limited != 1 || report.inactive != 1 {
+		t.Fatal("staging must not authorize activation of the limited client")
+	}
+	recoveryDir := filepath.Join(root, "backup")
+	if err := os.Mkdir(recoveryDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(recoveryDir, "recovery.json")
+	unchanged, err := store.prepareNativeRollbackSnapshot(ctx, before, backup)
+	if err != nil || !unchanged {
+		t.Fatal("failed to snapshot limited client")
+	}
+	restored, err := recoverNativeAccounting(ctx, backup, filepath.Join(root, "restored"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := before.verifySnapshot(restored.path); err != nil {
+		t.Fatal(err)
+	}
+	after, err := loadRoomDocument(configPath)
+	if err != nil || string(after.source) != string(before.source) {
+		t.Fatal("migration rehearsal changed the original limited client")
+	}
+	live, err = Live(ctx)
+	if err != nil || live.RunningCount != 0 || live.PeerCount != 0 {
+		t.Fatal("migration rehearsal activated an expired room")
+	}
+}
