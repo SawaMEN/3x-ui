@@ -51,6 +51,9 @@ jobs:
           sudo env -u HOME -u GOPATH -u GOCACHE -u GOMODCACHE PATH="$PATH" \
             GOPATH=/tmp/olcrtc-smoke-go GOCACHE=/tmp/olcrtc-smoke-cache \
             OLCRTC_RUN_INSTALL_SMOKE=1 go test -count=1 ./internal/olcrtc -run '^TestManagedInstallationSmoke$' -timeout 28m
+      - name: Rehearse migration and recovery against installed Manager data
+        run: |
+          sudo env PATH="$PATH" OLCRTC_RUN_INSTALL_SMOKE=1 go test -count=1 ./internal/olcrtc -run '^TestManagedMigrationDataSmoke$'
       - name: Validate manager configuration with the installed engine
         working-directory: /tmp/olcrtc-reviewed-manager
         run: OLCRTC_SMOKE_ENGINE=/usr/local/bin/olcrtc go test -count=1 ./cmd/olcrtc-manager -run '^TestPanelRoomConfigStartsPinnedEngine$'

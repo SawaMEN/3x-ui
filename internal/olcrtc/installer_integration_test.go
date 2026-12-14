@@ -334,3 +334,68 @@ managed_dependencies "$TEST_ROOT"
 		}
 	}
 }
+
+// Exercise the installed Manager's actual configuration and authenticated
+// status API on a disposable CI VM. Rehearse data migration and recovery
+// in isolated temporary directories; never switch services or start rooms.
+func TestManagedMigrationDataSmoke(t *testing.T) {
+	if os.Getenv("OLCRTC_RUN_INSTALL_SMOKE") != "1" {
+		t.Skip("requires disposable root systemd VM with installed Manager")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	before, err := loadRoomDocument(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := GetStatus(ctx)
+	if !status.Installed || !status.Managed || !status.Running || status.Busy {
+		t.Fatal("installed Manager is not ready for the migration rehearsal")
+	}
+	check := status.MigrationCheck
+	if check == nil || !check.Available || !check.ConfigCompatible || check.Clients != 0 || check.Locations != 0 {
+		t.Fatal("expected a compatible empty configuration on the disposable VM")
+	}
+	live, err := Live(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live.Clients == nil || len(live.Clients) != 0 || live.RunningCount != 0 || live.PeerCount != 0 {
+		t.Fatal("unexpected initial live status on the disposable VM")
+	}
+	root := t.TempDir()
+	store, report, err := prepareNativeMigrationCopy(ctx, configPath, filepath.Join(root, "staged"), before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.ready() || report.clients != check.Clients || report.locations != check.Locations {
+		t.Fatal("staged migration and live preflight disagree")
+	}
+	recoveryDir := filepath.Join(root, "backup")
+	if err := os.Mkdir(recoveryDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(recoveryDir, "recovery.json")
+	unchanged, err := store.prepareNativeRollbackSnapshot(ctx, before, backup)
+	if err != nil || !unchanged {
+		t.Fatalf("migration recovery snapshot failed: %v", err)
+	}
+	recovered, err := recoverNativeAccounting(ctx, backup, filepath.Join(root, "restored"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := before.verifySnapshot(recovered.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := before.verifySnapshot(store.path); err != nil {
+		t.Fatal(err)
+	}
+	after, err := loadRoomDocument(configPath)
+	if err != nil || string(after.source) != string(before.source) {
+		t.Fatal("migration rehearsal modified the installed Manager configuration")
+	}
+	status = GetStatus(ctx)
+	if !status.Running || !status.Managed {
+		t.Fatal("migration rehearsal interrupted the installed service")
+	}
+}
