@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync"
 	"time"
 )
 
@@ -15,6 +16,9 @@ type nativeConfigurationService struct {
 	store      *nativeAccountingStore
 	supervisor *nativeRoomSupervisor
 	root       string
+
+	lifecycleMu      sync.Mutex
+	lifecycleStarted bool
 }
 
 // applyMetadataEdit accepts a prepared snapshot only when every desired
