@@ -1,6 +1,7 @@
 package olcrtc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -199,6 +200,34 @@ func (s *nativeAccountingStore) updateClientInput(ctx context.Context, id string
 			return nil, err
 		}
 		return current.updateNativeClient(id, loc, merged.Quota)
+	})
+}
+
+// commitPreparedDocument is a storage-only compare-and-publish operation for
+// a future lifecycle transaction. It rejects stale snapshots, including
+// changes made by accounting while a candidate was being prepared.
+// It neither stops nor starts processes. The lifecycle owner must coordinate
+// runtime reconciliation and recovery before using it in production.
+func (s *nativeAccountingStore) commitPreparedDocument(ctx context.Context, expected, candidate *roomDocument) (*roomDocument, error) {
+	if expected == nil || candidate == nil {
+		return nil, errors.New("missing OlcRTC configuration snapshot")
+	}
+	next, err := parseRoomDocument(candidate.source)
+	if err != nil {
+		return nil, err
+	}
+	report, err := inspectNativeMigration(next, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	if !report.ready() {
+		return nil, errors.New("OlcRTC candidate is not compatible with native runtime")
+	}
+	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
+		if !bytes.Equal(current.source, expected.source) {
+			return nil, errors.New("OlcRTC configuration changed after preparation")
+		}
+		return next, nil
 	})
 }
 

@@ -241,3 +241,57 @@ func TestNativeAccountingStorePanelInput(t *testing.T) {
 		t.Fatal("invalid request changed stored state")
 	}
 }
+
+func TestNativeAccountingStorePreparedDocumentRejectsStaleState(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "private")
+	initial := testNativeRoomDocument(t)
+	store, err := openNativeAccountingStore(root, initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := openNativeAccountingStore(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc := initial.config.Clients[0].Locations[0]
+	loc.Name = "Edited"
+	candidate, err := initial.updateNativeClient("alice", loc, &Quota{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample := nativeUsageSample{ClientID: "alice", Generation: "run-1", Bytes: 100}
+	current, err := second.account([]nativeUsageSample{sample})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.commitPreparedDocument(ctx, initial, candidate); err == nil {
+		t.Fatal("stale candidate accepted")
+	}
+	saved, err := store.read()
+	if err != nil || !bytes.Equal(saved.source, current.source) {
+		t.Fatal("stale candidate modified stored state")
+	}
+	if _, err := store.commitPreparedDocument(ctx, current, current); err == nil {
+		t.Fatal("unsupported limits accepted for runtime candidate")
+	}
+	fresh, err := current.updateNativeClient("alice", loc, &Quota{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, err := store.commitPreparedDocument(ctx, current, fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if committed.config.Clients[0].Quota.UsedBytes != 223 ||
+		committed.config.Clients[0].Locations[0].Name != "Edited" {
+		t.Fatal("fresh candidate lost usage or settings")
+	}
+	replayed, err := second.account([]nativeUsageSample{sample})
+	if err != nil || replayed.config.Clients[0].Quota.UsedBytes != 223 {
+		t.Fatal("prepared commit lost accounting checkpoint")
+	}
+}
