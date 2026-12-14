@@ -1,9 +1,10 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Flex, Spin, Collapse, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
-import { olcRTCSettingsKey, useOlcRTCSettings, type OlcRTCStatus } from '@/api/olcrtc';
+import { OLCRTC_API, olcRTCSettingsKey, useOlcRTCSettings, type OlcRTCStatus } from '@/api/olcrtc';
+import { HttpUtil } from '@/utils';
 import OlcRTCClientForm from './OlcRTCClientForm';
 import OlcRTCDefaults from './OlcRTCDefaults';
 
@@ -16,32 +17,48 @@ export default function OlcRTCProtocol({
 }: {
   status?: OlcRTCStatus;
   statusError?: Error | null;
-  refreshStatus: () => void;
+  refreshStatus: () => Promise<unknown>;
   onSaved: () => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const settings = useOlcRTCSettings(status?.installed === true);
+  const startService = useMutation({
+    mutationFn: async () => {
+      const response = await HttpUtil.post(`${OLCRTC_API}/restart`, undefined, { silent: true });
+      if (!response.success) {
+        throw new Error(response.msg || t('pages.settings.olcrtc.restartFailed'));
+      }
+    },
+    onSettled: async () => { await refreshStatus(); },
+  });
+  const busy = Boolean(status?.busy || startService.isPending);
+  const canStart = Boolean(status?.installed && status.managed && status.supported && !status.running && !statusError);
   const componentsLink = (
     <Link to="/settings#advanced/components">{t('pages.settings.advanced.components')}</Link>
   );
   const serviceNotice = (
     <Alert
-      type="info"
+      type={statusError ? 'error' : 'info'}
       showIcon
-      title={t(
-        status?.busy
+      title={statusError?.message || t(
+        busy
           ? 'pages.inbounds.olcrtc.serviceBusy'
           : status?.installed
             ? 'pages.inbounds.olcrtc.serviceStopped'
             : 'pages.inbounds.olcrtc.notInstalled',
       )}
       action={
-        status?.busy ? undefined : (
+        busy ? undefined : (
           <Flex gap={8} wrap align="center">
+            {canStart && (
+              <Button type="primary" size="small" onClick={() => startService.mutate()}>
+                {t('pages.settings.olcrtc.start')}
+              </Button>
+            )}
             {componentsLink}
-            <Button size="small" onClick={refreshStatus}>
+            <Button size="small" onClick={() => void refreshStatus()}>
               {t('refresh')}
             </Button>
           </Flex>
@@ -50,6 +67,7 @@ export default function OlcRTCProtocol({
     />
   );
 
+  if (!status && !statusError) return <Spin />;
   if (!status?.installed) return serviceNotice;
   const data = settings.data;
   if (!data) {
@@ -68,16 +86,15 @@ export default function OlcRTCProtocol({
   const selectedProvider = data.providers.find((item) => item.id === data.defaults.carrier);
   const legacyEngine = status.updateAvailable || !status.managed;
   const useSavedProvider = selectedProvider && (!legacyEngine || !selectedProvider.requiresUpdate);
-  const ready = status.running && !status.busy;
+  const ready = status.running && !busy && !statusError;
 
   return (
     <Flex vertical gap={12}>
-      {statusError && (
+      {(startService.error || status.error) && (
         <Alert
-          type="warning"
+          type="error"
           showIcon
-          title={statusError.message}
-          action={<Button onClick={refreshStatus}>{t('refresh')}</Button>}
+          title={startService.error?.message || status.error}
         />
       )}
       {status.migrationCheck && (
@@ -105,7 +122,7 @@ export default function OlcRTCProtocol({
             </Flex>
           }
           action={
-            <Button size="small" onClick={refreshStatus}>
+            <Button size="small" onClick={() => void refreshStatus()}>
               {t('refresh')}
             </Button>
           }

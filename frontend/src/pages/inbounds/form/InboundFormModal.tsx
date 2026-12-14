@@ -1556,7 +1556,7 @@ export default function InboundFormModal({
               <OlcRTCProtocol
                 status={olcRTC.data}
                 statusError={olcRTC.error}
-                refreshStatus={() => void olcRTC.refetch()}
+                refreshStatus={() => olcRTC.refetch()}
                 onCancel={onClose}
                 onSaved={() => {
                   messageApi.success(t('pages.inbounds.olcrtc.connectionCreated'));

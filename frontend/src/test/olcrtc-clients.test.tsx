@@ -44,7 +44,7 @@ beforeEach(() => {
   vi.spyOn(HttpUtil, 'get').mockImplementation(async (url) => {
     const path = String(url);
     if (path === '/panel/api/olcrtc/status') {
-      return { success: true, obj: { installed, running, managed: true, busy: false } } as never;
+      return { success: true, obj: { installed, running, managed: true, supported: true, busy: false } } as never;
     }
     if (path === '/panel/api/hosts/list' || path === '/panel/api/nodes/list')
       return { success: true, obj: [] } as never;
@@ -207,6 +207,36 @@ test('keeps OlcRTC defaults available when the installed service is stopped', as
       expect.objectContaining({ carrier: 'ktalk', dns: '9.9.9.9:53' }),
     ),
   );
+});
+
+test('starts a stopped managed OlcRTC service without leaving the inbound editor', async () => {
+  running = false;
+  const post = vi.spyOn(HttpUtil, 'post').mockImplementation(async () => {
+    running = true;
+    return { success: true } as never;
+  });
+  renderInboundEditor();
+  searchProtocols();
+  fireEvent.click(await screen.findByTitle('OlcRTC'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Start service' }));
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith('/panel/api/olcrtc/restart', undefined, { silent: true }),
+  );
+  expect(await screen.findByPlaceholderText('https://team.ktalk.ru/room')).toBeTruthy();
+});
+
+test('shows a service start failure without enabling client creation', async () => {
+  running = false;
+  vi.spyOn(HttpUtil, 'post').mockResolvedValue({
+    success: false,
+    msg: 'Service start failed',
+  } as never);
+  renderInboundEditor();
+  searchProtocols();
+  fireEvent.click(await screen.findByTitle('OlcRTC'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Start service' }));
+  expect(await screen.findByText('Service start failed')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Создать' })).toBeNull();
 });
 
 test('hides OlcRTC in the inbound protocol picker until the component is installed', async () => {
