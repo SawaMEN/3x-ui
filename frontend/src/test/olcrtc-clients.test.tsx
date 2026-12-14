@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
@@ -75,8 +75,7 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-function renderInboundsPage() {
-  const queryClient = makeTestQueryClient();
+function renderInboundsPage(queryClient = makeTestQueryClient()) {
   queryClient.setQueryData(keys.inbounds.slim(), []);
   queryClient.setQueryData(keys.settings.defaults(), {});
   queryClient.setQueryData(keys.clients.onlines(), []);
@@ -275,4 +274,32 @@ test('lists saved OlcRTC connections while the service is stopped', async () => 
     undefined,
     expect.anything(),
   );
+});
+
+test('does not present cached OlcRTC sessions as current after a failed metrics refresh', async () => {
+  const original = vi.mocked(HttpUtil.get).getMockImplementation()!;
+  let unavailable = false;
+  vi.mocked(HttpUtil.get).mockImplementation(async (url, ...args) => {
+    if (String(url) === '/panel/api/olcrtc/live' && !unavailable) {
+      return {
+        success: true,
+        obj: {
+          runningCount: 1,
+          peerCount: 2,
+          clients: [{ id: 'alice', running: true, peerCount: 2, failedCount: 0 }],
+        },
+      } as never;
+    }
+    return original(url, ...args);
+  });
+  const queryClient = makeTestQueryClient();
+  renderInboundsPage(queryClient);
+  const row = within((await screen.findByText('alice')).closest('tr')!);
+  expect(await row.findByText('Active sessions: 2')).toBeTruthy();
+  unavailable = true;
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: ['olcrtc', 'live'] });
+  });
+  expect(await row.findByText('Status unavailable')).toBeTruthy();
+  expect(row.queryByText('Active sessions: 2')).toBeNull();
 });

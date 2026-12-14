@@ -137,7 +137,9 @@ export default function InboundsPage() {
   const olcRTCInbounds = useMemo<OlcRTCInboundRecord[]>(() => {
     if (!installed) return [];
     const liveById = new Map(
-      olcRTCRunning ? olcRTCLive.data?.clients.map((client) => [client.id, client]) : [],
+      olcRTCRunning && !olcRTCLive.isError
+        ? olcRTCLive.data?.clients.map((client) => [client.id, client])
+        : [],
     );
     return (olcRTCClients.data ?? []).map((client) => {
       const live = liveById.get(client.id);
@@ -164,7 +166,14 @@ export default function InboundsPage() {
         live,
       };
     });
-  }, [installed, olcRTCClients.data, olcRTCLive.data, olcRTCRunning, olcRTCBusy]);
+  }, [
+    installed,
+    olcRTCClients.data,
+    olcRTCLive.data,
+    olcRTCLive.isError,
+    olcRTCRunning,
+    olcRTCBusy,
+  ]);
   const selectedOlcRTC = olcRTCInbounds.find((record) => record.id === olcRTCDialog?.id);
   const olcRTCUsage = olcRTCInbounds.reduce((sum, record) => sum + record.up, 0);
 
