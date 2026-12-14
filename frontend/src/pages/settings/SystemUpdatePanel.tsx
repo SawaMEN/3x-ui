@@ -1201,6 +1201,43 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                     <Typography.Text strong>{dependency.availableVersion || '—'}</Typography.Text>
                   </div>
                 </div>
+                {olcRTCState?.revisions && !olcRTCError && !olcRTCState.busy && (
+                  <div className="system-component-meta">
+                    <div>
+                      <Typography.Text type="secondary">OlcRTC Engine</Typography.Text>
+                      <Typography.Text strong title={olcRTCState.revisions.engineRevision}>
+                        {olcRTCState.revisions.engineRecordedVersion}
+                      </Typography.Text>
+                      <Tag
+                        color={olcRTCState.revisions.engineUpdateAvailable ? 'warning' : 'success'}
+                      >
+                        {t(
+                          olcRTCState.revisions.engineUpdateAvailable
+                            ? 'pages.settings.swap.updatesAvailable'
+                            : 'pages.settings.swap.upToDate',
+                        )}
+                      </Tag>
+                    </div>
+                    <div>
+                      <Typography.Text type="secondary">Manager</Typography.Text>
+                      <Typography.Text strong title={olcRTCState.revisions.managerRevision}>
+                        {olcRTCState.revisions.managerRevision.slice(0, 8)}
+                        {olcRTCState.revisions.managerPatch
+                          ? ` / ${olcRTCState.revisions.managerPatch}`
+                          : ''}
+                      </Typography.Text>
+                      <Tag
+                        color={olcRTCState.revisions.managerUpdateAvailable ? 'warning' : 'success'}
+                      >
+                        {t(
+                          olcRTCState.revisions.managerUpdateAvailable
+                            ? 'pages.settings.swap.updatesAvailable'
+                            : 'pages.settings.swap.upToDate',
+                        )}
+                      </Tag>
+                    </div>
+                  </div>
+                )}
                 {standalone &&
                   !standalone.installed &&
                   !standalone.statusPending &&

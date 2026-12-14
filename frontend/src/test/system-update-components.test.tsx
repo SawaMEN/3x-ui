@@ -572,3 +572,30 @@ it('shows configuration migration assessment without starting a migration', asyn
   expect(component.getByRole('alert').className).toContain('ant-alert-warning');
   expect(HttpUtil.post).not.toHaveBeenCalled();
 });
+
+it('shows separate recorded engine and Manager versions without launching an update', async () => {
+  olcRTC = {
+    installed: true,
+    managed: true,
+    running: true,
+    supported: true,
+    updateAvailable: true,
+    revisions: {
+      engineRevision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      engineRecordedVersion: 'aaaaaaaa',
+      engineUpdateAvailable: true,
+      managerRevision: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      managerPatch: 'panel-v5',
+      managerUpdateAvailable: false,
+    },
+  };
+  await openComponents();
+  const component = card('OlcRTC');
+  const engine = await component.findByText('OlcRTC Engine');
+  const manager = component.getByText('Manager', { exact: true });
+  expect(engine.parentElement?.textContent).toContain('aaaaaaaa');
+  expect(engine.parentElement?.textContent).toContain('Updates available');
+  expect(manager.parentElement?.textContent).toContain('bbbbbbbb / panel-v5');
+  expect(manager.parentElement?.querySelector('.ant-tag-success')).toBeTruthy();
+  expect(HttpUtil.post).not.toHaveBeenCalled();
+});
