@@ -1041,6 +1041,10 @@
             "stream": "Потоковый UDP"
           },
           "http3TransportHint": "Откройте UDP-порт для HTTP/3.",
+          "h3Fallback": "Резервный транспорт HTTP/3",
+          "h3FallbackHint": "Необязательно. Требуется профиль HTTP/3 с Go TLS и сервер с TCP и UDP на одном порту.",
+          "quicHandshakeTimeout": "Тайм-аут рукопожатия QUIC",
+          "quicHandshakeTimeoutHint": "Пустое поле — значение ядра по умолчанию. Допустимо: 100ms–10s.",
           "transportNames": {
             "h2-connect": "HTTP/2 CONNECT (рекомендуется)",
             "h2-post": "HTTP/2 POST",
