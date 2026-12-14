@@ -306,7 +306,16 @@ func (s *nativeAccountingStore) mutate(ctx context.Context, edit func(*roomDocum
 
 // Publish counters and checkpoints together. If directory synchronization
 // fails after the rename, retrying the same cumulative sample is idempotent.
+// errNativePublicationUncertain means the new document is visible, but
+// durability has not been confirmed. A caller must not assume the previous
+// configuration is authoritative or blindly roll back running processes.
+var errNativePublicationUncertain = errors.New("native OlcRTC configuration published without confirmed durability")
+
 func (s *nativeAccountingStore) publish(doc *roomDocument) error {
+	return s.publishWithDirSync(doc, syncNativeAccountingDir)
+}
+
+func (s *nativeAccountingStore) publishWithDirSync(doc *roomDocument, syncDir func(string) error) error {
 	dir := filepath.Dir(s.path)
 	f, err := os.CreateTemp(dir, ".native-accounting-*")
 	if err != nil {
@@ -329,7 +338,10 @@ func (s *nativeAccountingStore) publish(doc *roomDocument) error {
 	if err := os.Rename(f.Name(), s.path); err != nil {
 		return err
 	}
-	return syncNativeAccountingDir(dir)
+	if err := syncDir(dir); err != nil {
+		return errors.Join(errNativePublicationUncertain, err)
+	}
+	return nil
 }
 
 func syncNativeAccountingDir(path string) error {

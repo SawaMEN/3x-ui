@@ -3,6 +3,7 @@ package olcrtc
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -347,5 +348,41 @@ func TestNativeAccountingStorePreparedDocumentPreservesLedger(t *testing.T) {
 	}
 	if _, err := store.commitPreparedDocument(ctx, deleted, reused); err == nil {
 		t.Fatal("retained accounting identity reused")
+	}
+}
+
+func TestNativeAccountingPublicationDistinguishesUncertainDurability(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	initial := testNativeRoomDocument(t)
+	store, err := openNativeAccountingStore(filepath.Join(t.TempDir(), "private"), initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := initial.addNativeUsage("alice", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	injected := errors.New("directory sync failed")
+	err = store.publishWithDirSync(next, func(string) error { return injected })
+	if !errors.Is(err, errNativePublicationUncertain) || !errors.Is(err, injected) {
+		t.Fatal("post-publication failure was not classified")
+	}
+	saved, err := store.read()
+	if err != nil || !bytes.Equal(saved.source, next.source) {
+		t.Fatal("published document not visible after failed directory sync")
+	}
+	missing := &nativeAccountingStore{path: filepath.Join(t.TempDir(), "missing", "accounting.json")}
+	called := false
+	err = missing.publishWithDirSync(next, func(string) error {
+		called = true
+		return injected
+	})
+	if err == nil || errors.Is(err, errNativePublicationUncertain) || called {
+		t.Fatal("failure before publication classified as uncertain")
+	}
+	if err := store.publish(next); err != nil {
+		t.Fatal(err)
 	}
 }
