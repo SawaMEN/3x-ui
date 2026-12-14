@@ -227,8 +227,57 @@ func (s *nativeAccountingStore) commitPreparedDocument(ctx context.Context, expe
 		if !bytes.Equal(current.source, expected.source) {
 			return nil, errors.New("OlcRTC configuration changed after preparation")
 		}
+		if err := validatePreparedAccounting(current, next); err != nil {
+			return nil, err
+		}
 		return next, nil
 	})
+}
+
+// A configuration edit is not an accounting transaction. Retain the
+// checkpoints and measurement unit, even for deleted clients. Only the
+// accounting collector may change counters on existing client identities.
+func validatePreparedAccounting(current, next *roomDocument) error {
+	for _, field := range []string{nativeUsageField, nativeUsageSourceField} {
+		before, oldExists := current.fields[field]
+		after, newExists := next.fields[field]
+		if oldExists != newExists {
+			return errors.New("prepared OlcRTC configuration changed accounting metadata")
+		}
+		if !oldExists {
+			continue
+		}
+		var oldJSON, newJSON bytes.Buffer
+		if json.Compact(&oldJSON, before) != nil || json.Compact(&newJSON, after) != nil ||
+			!bytes.Equal(oldJSON.Bytes(), newJSON.Bytes()) {
+			return errors.New("prepared OlcRTC configuration changed accounting metadata")
+		}
+	}
+	_, indices, err := current.clientRows()
+	if err != nil {
+		return err
+	}
+	var checkpoints []nativeUsageCheckpoint
+	if raw := current.fields[nativeUsageField]; len(raw) != 0 {
+		if err := json.Unmarshal(raw, &checkpoints); err != nil {
+			return errors.New("invalid OlcRTC usage checkpoints")
+		}
+	}
+	retained := make(map[string]bool, len(checkpoints))
+	for _, checkpoint := range checkpoints {
+		retained[checkpoint.ClientID] = true
+	}
+	for _, client := range next.config.Clients {
+		if i, ok := indices[client.ID]; ok {
+			quota := current.config.Clients[i].Quota
+			if client.Quota.UsedBytes != quota.UsedBytes || client.Quota.UsedGB != quota.UsedGB {
+				return errors.New("prepared OlcRTC configuration changed recorded usage")
+			}
+		} else if retained[client.ID] || client.Quota.UsedBytes != 0 || client.Quota.UsedGB != 0 {
+			return errors.New("prepared OlcRTC configuration reused accounting history")
+		}
+	}
+	return nil
 }
 
 // Every native document mutation reads the latest state under the same lock.

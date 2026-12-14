@@ -295,3 +295,57 @@ func TestNativeAccountingStorePreparedDocumentRejectsStaleState(t *testing.T) {
 		t.Fatal("prepared commit lost accounting checkpoint")
 	}
 }
+
+func TestNativeAccountingStorePreparedDocumentPreservesLedger(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	ctx := context.Background()
+	initial := testNativeRoomDocument(t)
+	store, err := openNativeAccountingStore(filepath.Join(t.TempDir(), "private"), initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample := nativeUsageSample{ClientID: "alice", Generation: "run-1", Bytes: 100}
+	current, err := store.account([]nativeUsageSample{sample})
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid, err := current.updateNativeClient("alice", current.config.Clients[0].Locations[0], &Quota{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedUsage, err := valid.addNativeUsage("alice", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutLedger, err := parseRoomDocument([]byte(`{"clients":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range []*roomDocument{changedUsage, withoutLedger} {
+		if _, err := store.commitPreparedDocument(ctx, current, candidate); err == nil {
+			t.Fatal("accounting change accepted as configuration edit")
+		}
+	}
+	saved, err := store.read()
+	if err != nil || !bytes.Equal(saved.source, current.source) {
+		t.Fatal("rejected candidate changed stored document")
+	}
+	deleted, err := valid.deleteNativeClient("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.commitPreparedDocument(ctx, current, deleted); err != nil {
+		t.Fatal(err)
+	}
+	client := valid.config.Clients[0]
+	client.Quota = Quota{}
+	reused, err := deleted.createNativeClient(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.commitPreparedDocument(ctx, deleted, reused); err == nil {
+		t.Fatal("retained accounting identity reused")
+	}
+}
