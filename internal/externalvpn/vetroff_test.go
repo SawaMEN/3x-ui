@@ -302,7 +302,7 @@ func TestVetroffCompactStaging(t *testing.T) {
 	tw := tar.NewWriter(gz)
 	for _, entry := range []struct {
 		name, data string
-		mode int64
+		mode       int64
 	}{
 		{"vetroff", "#!/bin/sh\nprintf 'VetroffProxy v0.1.4\\n'\n", 0o755},
 		{"licenses/Go-LICENSE", "test license", 0o644},
