@@ -7,6 +7,7 @@ import { OLCRTC_API, olcRTCSettingsKey, useOlcRTCSettings, type OlcRTCStatus } f
 import { HttpUtil } from '@/utils';
 import OlcRTCClientForm from './OlcRTCClientForm';
 import OlcRTCDefaults from './OlcRTCDefaults';
+import OlcRTCMigrationNotice from './OlcRTCMigrationNotice';
 
 export default function OlcRTCProtocol({
   status,
@@ -100,36 +101,8 @@ export default function OlcRTCProtocol({
       {(startService.error || status.error) && (
         <Alert type="error" showIcon title={startService.error?.message || status.error} />
       )}
-      {status.migrationCheck && (
-        <Alert
-          type="warning"
-          showIcon
-          title={t('pages.inbounds.olcrtc.migrationCheck')}
-          description={
-            <Flex vertical gap={4}>
-              <Typography.Text>
-                {status.migrationCheck.available
-                  ? t('pages.inbounds.olcrtc.migrationSummary', {
-                      clients: status.migrationCheck.clients,
-                      rooms: status.migrationCheck.locations,
-                      advanced: status.migrationCheck.advanced,
-                      limited: status.migrationCheck.limited,
-                      inactive: status.migrationCheck.inactive,
-                      invalid: status.migrationCheck.invalid,
-                    })
-                  : t('pages.inbounds.olcrtc.migrationUnavailable')}
-              </Typography.Text>
-              <Typography.Text>
-                {t('pages.inbounds.olcrtc.migrationRuntimePending')}
-              </Typography.Text>
-            </Flex>
-          }
-          action={
-            <Button size="small" onClick={() => void refreshStatus()}>
-              {t('refresh')}
-            </Button>
-          }
-        />
+      {status.migrationCheck && !statusError && (
+        <OlcRTCMigrationNotice check={status.migrationCheck} refresh={refreshStatus} />
       )}
       {status.clientVersion && (
         <Typography.Link

@@ -1,0 +1,44 @@
+import { Alert, Button, Flex, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
+
+import type { OlcRTCStatus } from '@/api/olcrtc';
+
+export default function OlcRTCMigrationNotice({
+  check,
+  refresh,
+}: {
+  check: NonNullable<OlcRTCStatus['migrationCheck']>;
+  refresh: () => Promise<unknown>;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <Alert
+      type={check.available && check.configCompatible ? 'info' : 'warning'}
+      showIcon
+      title={t('pages.inbounds.olcrtc.migrationCheck')}
+      description={
+        <Flex vertical gap={4}>
+          <Typography.Text>
+            {check.available
+              ? t('pages.inbounds.olcrtc.migrationSummary', {
+                  clients: check.clients,
+                  rooms: check.locations,
+                  advanced: check.advanced,
+                  limited: check.limited,
+                  inactive: check.inactive,
+                  invalid: check.invalid,
+                })
+              : t('pages.inbounds.olcrtc.migrationUnavailable')}
+          </Typography.Text>
+          <Typography.Text>{t('pages.inbounds.olcrtc.migrationRuntimePending')}</Typography.Text>
+        </Flex>
+      }
+      action={
+        <Button size="small" onClick={() => void refresh()}>
+          {t('refresh')}
+        </Button>
+      }
+    />
+  );
+}

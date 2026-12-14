@@ -548,3 +548,27 @@ it('keeps other cards usable if one status request rejects', async () => {
   expect(card('Pingtunnel').getByText('Status unavailable')).toBeTruthy();
   expect(document.querySelectorAll('.system-component-card')).toHaveLength(12);
 });
+
+it('shows configuration migration assessment without starting a migration', async () => {
+  olcRTC = {
+    installed: true,
+    managed: true,
+    running: true,
+    supported: true,
+    migrationCheck: {
+      available: true,
+      configCompatible: false,
+      clients: 1234,
+      locations: 1234,
+      advanced: 0,
+      limited: 1,
+      inactive: 0,
+      invalid: 0,
+    },
+  };
+  await openComponents();
+  const component = card('OlcRTC');
+  expect(await component.findByText(/1234/)).toBeTruthy();
+  expect(component.getByRole('alert').className).toContain('ant-alert-warning');
+  expect(HttpUtil.post).not.toHaveBeenCalled();
+});
