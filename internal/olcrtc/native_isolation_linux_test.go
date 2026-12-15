@@ -214,6 +214,9 @@ func TestNativeLinuxIsolatedDriverKernel(t *testing.T) {
 	}
 	defer func() { _ = server.Process.Kill(); _ = server.Wait() }()
 	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	loc := testNativeRoomDocument(t).config.Clients[0].Locations[0]
 	loc.Endpoint.RoomID = "https://192.0.2.2:18090/fixture"
 	cfg, err := renderNativeRoom(loc, root)
