@@ -466,8 +466,7 @@ ensure_pg_client() {
 install_acme() {
     echo -e "${green}Installing acme.sh for SSL certificate management...${plain}"
     cd ~ || return 1
-    curl -s https://get.acme.sh | sh > /dev/null 2>&1
-    if [ $? -ne 0 ]; then
+    if ! (set -o pipefail; curl -fsSL https://get.acme.sh | sh > /dev/null 2>&1); then
         echo -e "${red}Failed to install acme.sh${plain}"
         return 1
     else
@@ -556,7 +555,10 @@ setup_ssl_certificate() {
     local webKeyFile="/root/cert/${domain}/privkey.pem"
 
     if [[ -f "$webCertFile" && -f "$webKeyFile" ]]; then
-        "${xui_folder}"/x-ui cert -webCert "$webCertFile" -webCertKey "$webKeyFile" > /dev/null 2>&1
+        if ! "${xui_folder}"/x-ui cert -webCert "$webCertFile" -webCertKey "$webKeyFile" > /dev/null 2>&1; then
+            echo -e "${yellow}Failed to configure panel SSL certificate${plain}" >&2
+            return 1
+        fi
         echo -e "${green}SSL certificate installed and configured successfully!${plain}"
         return 0
     else
