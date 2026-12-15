@@ -711,7 +711,9 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
   const migrateOlcRTC = async () => {
     setDependencyBusy('olcrtc');
     try {
-      const response = await HttpUtil.post(`${OLCRTC_API}/migration/activate`, undefined, { silent: true });
+      const response = await HttpUtil.post(`${OLCRTC_API}/migration/activate`, undefined, {
+        silent: true,
+      });
       if (!response.success) {
         throw new Error(response.msg || t('pages.settings.olcrtc.migrationActivateFailed'));
       }
@@ -1120,8 +1122,11 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                           size="small"
                           loading={olcRTCState.busy || dependencyBusy === 'olcrtc'}
                           disabled={
-                            componentBusy || !olcRTCState.managed || !olcRTCState.supported ||
-                            (!olcRTCState.migrationPending && !olcRTCState.migrationCheck?.configCompatible)
+                            componentBusy ||
+                            !olcRTCState.managed ||
+                            !olcRTCState.supported ||
+                            (!olcRTCState.migrationPending &&
+                              !olcRTCState.migrationCheck?.configCompatible)
                           }
                         >
                           {t('pages.settings.olcrtc.migrationActivate')}
@@ -1263,24 +1268,28 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                         )}
                       </Tag>
                     </div>
-                    {!olcRTCState.native && <div>
-                      <Typography.Text type="secondary">Manager</Typography.Text>
-                      <Typography.Text strong title={olcRTCState.revisions.managerRevision}>
-                        {olcRTCState.revisions.managerRevision.slice(0, 8)}
-                        {olcRTCState.revisions.managerPatch
-                          ? ` / ${olcRTCState.revisions.managerPatch}`
-                          : ''}
-                      </Typography.Text>
-                      <Tag
-                        color={olcRTCState.revisions.managerUpdateAvailable ? 'warning' : 'success'}
-                      >
-                        {t(
-                          olcRTCState.revisions.managerUpdateAvailable
-                            ? 'pages.settings.swap.updatesAvailable'
-                            : 'pages.settings.swap.upToDate',
-                        )}
-                      </Tag>
-                    </div>}
+                    {!olcRTCState.native && (
+                      <div>
+                        <Typography.Text type="secondary">Manager</Typography.Text>
+                        <Typography.Text strong title={olcRTCState.revisions.managerRevision}>
+                          {olcRTCState.revisions.managerRevision.slice(0, 8)}
+                          {olcRTCState.revisions.managerPatch
+                            ? ` / ${olcRTCState.revisions.managerPatch}`
+                            : ''}
+                        </Typography.Text>
+                        <Tag
+                          color={
+                            olcRTCState.revisions.managerUpdateAvailable ? 'warning' : 'success'
+                          }
+                        >
+                          {t(
+                            olcRTCState.revisions.managerUpdateAvailable
+                              ? 'pages.settings.swap.updatesAvailable'
+                              : 'pages.settings.swap.upToDate',
+                          )}
+                        </Tag>
+                      </div>
+                    )}
                   </div>
                 )}
                 {standalone &&
@@ -1305,20 +1314,23 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                   </Tooltip>
                 )}
                 <Space wrap className="system-component-actions">
-                  {olcRTCState?.installed && olcRTCState.managed && olcRTCState.supported && !olcRTCState.migrationPending && (
-                    <Button
-                      size="small"
-                      icon={<ReloadOutlined aria-hidden />}
-                      disabled={componentBusy || olcRTCState.busy}
-                      onClick={() => void restartOlcRTC()}
-                    >
-                      {t(
-                        olcRTCState.running
-                          ? 'pages.settings.olcrtc.restart'
-                          : 'pages.settings.olcrtc.start',
-                      )}
-                    </Button>
-                  )}
+                  {olcRTCState?.installed &&
+                    olcRTCState.managed &&
+                    olcRTCState.supported &&
+                    !olcRTCState.migrationPending && (
+                      <Button
+                        size="small"
+                        icon={<ReloadOutlined aria-hidden />}
+                        disabled={componentBusy || olcRTCState.busy}
+                        onClick={() => void restartOlcRTC()}
+                      >
+                        {t(
+                          olcRTCState.running
+                            ? 'pages.settings.olcrtc.restart'
+                            : 'pages.settings.olcrtc.start',
+                        )}
+                      </Button>
+                    )}
                   {dependency.key === 'zapret2' && dependency.installed && (
                     <Button size="small" onClick={() => navigate('/outbound')}>
                       Настроить
