@@ -30,6 +30,8 @@ type nativeCheckpointCapacity struct {
 	Remaining               int `json:"remaining"`
 	ConfiguredClientRecords int `json:"configuredClientRecords"`
 	DeletedClientRecords    int `json:"deletedClientRecords"`
+	ArchivedRecords         int `json:"archivedRecords"`
+	ArchiveLimit            int `json:"archiveLimit"`
 }
 
 type nativeQuotaSnapshot struct {
@@ -69,9 +71,14 @@ func summarizeNativeQuotas(doc *roomDocument, now time.Time) (nativeQuotaSnapsho
 			return result, errors.New("invalid OlcRTC usage checkpoints")
 		}
 	}
+	archive, err := current.archivedNativeCheckpoints()
+	if err != nil {
+		return result, err
+	}
 	result.Capacity = nativeCheckpointCapacity{
 		Used: len(checkpoints), Limit: maxNativeUsageCheckpoints,
 		Remaining: maxNativeUsageCheckpoints - len(checkpoints),
+		ArchivedRecords: len(archive), ArchiveLimit: maxNativeArchivedCheckpoints,
 	}
 	// Historical records remain necessary for replay protection, even
 	// when their client no longer exists. These counts do not authorize

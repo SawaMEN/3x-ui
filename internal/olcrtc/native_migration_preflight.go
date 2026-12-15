@@ -95,6 +95,9 @@ func inspectLegacyMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 	if _, ok := d.fields[nativeUsageField]; ok {
 		return report, errors.New("migration source already contains native checkpoints")
 	}
+	if _, ok := d.fields[nativeUsageArchiveField]; ok {
+		return report, errors.New("migration source already contains native usage archive")
+	}
 	if _, ok := d.fields[nativeUsageSourceField]; ok {
 		return report, errors.New("migration source already contains native accounting metadata")
 	}

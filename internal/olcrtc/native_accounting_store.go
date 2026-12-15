@@ -254,7 +254,7 @@ func validatePreparedDocument(expected, candidate *roomDocument) (*roomDocument,
 // checkpoints and measurement unit, even for deleted clients. Only the
 // accounting collector may change counters on existing client identities.
 func validatePreparedAccounting(current, next *roomDocument) error {
-	for _, field := range []string{nativeUsageField, nativeUsageSourceField} {
+	for _, field := range []string{nativeUsageField, nativeUsageSourceField, nativeUsageArchiveField} {
 		before, oldExists := current.fields[field]
 		after, newExists := next.fields[field]
 		if oldExists != newExists {
@@ -279,6 +279,11 @@ func validatePreparedAccounting(current, next *roomDocument) error {
 			return errors.New("invalid OlcRTC usage checkpoints")
 		}
 	}
+	archive, err := current.archivedNativeCheckpoints()
+	if err != nil {
+		return err
+	}
+	checkpoints = append(checkpoints, archive...)
 	retained := make(map[string]bool, len(checkpoints))
 	for _, checkpoint := range checkpoints {
 		retained[checkpoint.ClientID] = true

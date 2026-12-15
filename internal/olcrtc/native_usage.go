@@ -177,6 +177,14 @@ func (d *roomDocument) nativeAccountingSource() (nativeUsageSource, error) {
 	if d == nil {
 		return "", errors.New("missing OlcRTC accounting document")
 	}
+	if _, exists := d.fields[nativeUsageArchiveField]; exists {
+		if _, err := d.archivedNativeCheckpoints(); err != nil {
+			return "", err
+		}
+		if _, exists := d.fields[nativeUsageSourceField]; !exists {
+			return "", errors.New("OlcRTC usage archive has no accounting source")
+		}
+	}
 	if raw, exists := d.fields[nativeUsageSourceField]; exists {
 		var source nativeUsageSource
 		if err := json.Unmarshal(raw, &source); err != nil ||

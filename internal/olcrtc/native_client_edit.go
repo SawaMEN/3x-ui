@@ -83,6 +83,15 @@ func (d *roomDocument) createNativeClient(client Client) (*roomDocument, error) 
 	if _, exists := indices[client.ID]; exists {
 		return nil, errors.New("OlcRTC client already exists")
 	}
+	archive, err := d.archivedNativeCheckpoints()
+	if err != nil {
+		return nil, err
+	}
+	for _, checkpoint := range archive {
+		if checkpoint.ClientID == client.ID {
+			return nil, errors.New("OlcRTC client ID has archived usage history")
+		}
+	}
 	data, err := json.Marshal(client)
 	if err != nil {
 		return nil, err
