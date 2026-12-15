@@ -38,8 +38,9 @@ jobs:
           sudo env OLCRTC_NATIVE_KERNEL_TEST=1 unshare --net -- /tmp/olcrtc-native-tests -test.v -test.run '^TestNativeLinuxInterfaceGuardKernel$'
       - name: Verify the native isolated room driver with real Linux networking
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nftables iproute2 util-linux curl
+          # Only Ubuntu packages are needed; unrelated third-party mirrors must not block this test.
+          sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y --no-install-recommends nftables iproute2 util-linux curl
           go build -o /tmp/olcrtc-isolated-fixture ./internal/olcrtc/testdata/native-isolated-fixture
           sudo env OLCRTC_NATIVE_KERNEL_TEST=1 OLCRTC_NATIVE_ISOLATED_FIXTURE=/tmp/olcrtc-isolated-fixture \
             unshare --mount --net --propagation private -- sh -ec '
