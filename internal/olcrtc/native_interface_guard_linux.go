@@ -106,19 +106,23 @@ func (g *nativeLinuxInterfaceGuard) quiesce(ctx context.Context) error {
 // A verified shaper is optional for unlimited rooms. No requested speed is
 // ever reported as enforced without checking both kernel qdiscs.
 type nativeGuardedRoomProcess struct {
-	engine  nativeRoomProcess
-	guard   *nativeLinuxInterfaceGuard
-	cleanup func(context.Context) error
-	shaper  *nativeLinuxRoomShaper
-	retired bool
+	engine          nativeRoomProcess
+	guard           *nativeLinuxInterfaceGuard
+	cleanup         func(context.Context) error
+	shaper          *nativeLinuxRoomShaper
+	networkVerified func() bool
+	retired         bool
 }
 
-func (p *nativeGuardedRoomProcess) Running() bool { return p.engine.Running() }
+func (p *nativeGuardedRoomProcess) Running() bool { return p.engine != nil && p.engine.Running() }
 func (p *nativeGuardedRoomProcess) quotaInterface() (string, string, uint64) {
+	if p.guard == nil {
+		return "", "", 0
+	}
 	return p.guard.generation, p.guard.name, p.guard.index
 }
 func (p *nativeGuardedRoomProcess) ownsQuotaInterface() bool {
-	return !p.retired && p.guard.owns()
+	return !p.retired && p.guard != nil && p.guard.owns() && (p.networkVerified == nil || p.networkVerified())
 }
 func (p *nativeGuardedRoomProcess) quiesceQuotaInterface(ctx context.Context) error {
 	return p.guard.quiesce(ctx)
@@ -133,8 +137,14 @@ func (p *nativeGuardedRoomProcess) Stop(ctx context.Context) error {
 	if p.retired {
 		return nil
 	}
-	if err := p.engine.Stop(ctx); err != nil || p.engine.Running() {
-		return errors.New("native OlcRTC isolated engine stop failed")
+	if p.guard != nil {
+		// Block the network before termination, even if firewall verification failed.
+		_ = p.guard.quiesce(ctx)
+	}
+	if p.engine != nil {
+		if err := p.engine.Stop(ctx); err != nil || p.engine.Running() {
+			return errors.New("native OlcRTC isolated engine stop failed")
+		}
 	}
 	// Never release ownership simply because the child exited. Cleanup may
 	// fail independently, in which case the supervisor retains this entry.

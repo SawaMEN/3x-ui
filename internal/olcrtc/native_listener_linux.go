@@ -13,7 +13,7 @@ func nativeProcessOwnsLoopbackListener(pid, port int) bool {
 	if pid < 1 || port < 1 || port > 65535 {
 		return false
 	}
-	data, err := os.ReadFile("/proc/net/tcp")
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "net", "tcp"))
 	if err != nil {
 		return false
 	}

@@ -10,8 +10,12 @@ import (
 // must establish a durable migration decision and exclude the legacy
 // Manager and any orphaned children before starting rooms.
 type nativePreparedService struct {
-	service *nativeConfigurationService
-	release func()
+	service         *nativeConfigurationService
+	release         func()
+	interfaceDriver nativeIsolatedRoomDriver
+	legacyStopped   func(context.Context) (bool, error)
+	engineRecord    string
+	enginePath      string
 }
 
 // prepareNativeService performs validation while holding the runtime lease.

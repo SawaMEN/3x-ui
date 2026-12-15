@@ -8,11 +8,11 @@ stage() {
 
 install_packages() {
 	case "$OLCRTC_PACKAGE_MANAGER" in
-		pacman) pacman -S --noconfirm --needed ca-certificates curl git tar xz iproute2 iptables procps-ng coreutils grep sed ;;
+		pacman) pacman -S --noconfirm --needed ca-certificates curl git tar xz iproute2 iptables nftables util-linux procps-ng coreutils grep sed ;;
 		apt)
 			apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 update
 			DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends \
-				ca-certificates curl git tar xz-utils iproute2 iptables procps coreutils grep sed
+				ca-certificates curl git tar xz-utils iproute2 iptables nftables util-linux procps coreutils grep sed
 			;;
 		*) printf '%s\n' 'Unsupported package manager' >&2; return 1 ;;
 	esac
