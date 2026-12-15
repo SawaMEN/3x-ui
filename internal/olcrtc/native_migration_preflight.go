@@ -14,6 +14,9 @@ type nativeMigrationReport struct {
 	locations int
 	advanced  int
 	limited   int
+	speed     int
+	traffic   int
+	expiry    int
 	inactive  int
 	invalid   int
 }
@@ -52,6 +55,15 @@ func inspectNativeMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 			report.invalid++
 		} else if !q.active() {
 			report.inactive++
+		}
+		if client.Quota.SpeedMbps != 0 {
+			report.speed++
+		}
+		if client.Quota.TrafficGB != 0 {
+			report.traffic++
+		}
+		if client.Quota.ExpiresAt != "" {
+			report.expiry++
 		}
 		if client.Quota.SpeedMbps != 0 || client.Quota.TrafficGB != 0 || client.Quota.ExpiresAt != "" {
 			report.limited++
@@ -98,6 +110,9 @@ type MigrationCheck struct {
 	Locations        int  `json:"locations"`
 	Advanced         int  `json:"advanced"`
 	Limited          int  `json:"limited"`
+	Speed            int  `json:"speed"`
+	Traffic          int  `json:"traffic"`
+	Expiry           int  `json:"expiry"`
 	Inactive         int  `json:"inactive"`
 	Invalid          int  `json:"invalid"`
 }
@@ -119,6 +134,7 @@ func readMigrationCheck() *MigrationCheck {
 		Available: true, ConfigCompatible: report.ready(),
 		Clients: report.clients, Locations: report.locations,
 		Advanced: report.advanced, Limited: report.limited,
+		Speed: report.speed, Traffic: report.traffic, Expiry: report.expiry,
 		Inactive: report.inactive, Invalid: report.invalid,
 	}
 }

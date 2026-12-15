@@ -148,3 +148,21 @@ func TestLegacyMigrationAssessmentRejectsNativeAccountingMetadata(t *testing.T) 
 		})
 	}
 }
+
+func TestNativeMigrationQuotaBreakdownCountsOverlappingLimits(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	doc.config.Clients[0].Quota.SpeedMbps = 10
+	bob := doc.config.Clients[0]
+	bob.ID = "bob"
+	bob.Quota = Quota{SpeedMbps: 5}
+	doc.config.Clients = append(doc.config.Clients, bob)
+	report, err := inspectNativeMigration(doc, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.clients != 2 || report.limited != 2 || report.speed != 2 ||
+		report.traffic != 1 || report.expiry != 1 || report.ready() {
+		t.Fatalf("incorrect quota breakdown: %+v", report)
+	}
+}

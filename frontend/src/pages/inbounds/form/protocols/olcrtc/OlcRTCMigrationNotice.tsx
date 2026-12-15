@@ -31,6 +31,19 @@ export default function OlcRTCMigrationNotice({
                 })
               : t('pages.inbounds.olcrtc.migrationUnavailable')}
           </Typography.Text>
+          {check.available &&
+            check.limited > 0 &&
+            check.speed !== undefined &&
+            check.traffic !== undefined &&
+            check.expiry !== undefined && (
+              <Typography.Text>
+                {t('pages.inbounds.olcrtc.migrationQuotaBreakdown', {
+                  speed: check.speed,
+                  traffic: check.traffic,
+                  expiry: check.expiry,
+                })}
+              </Typography.Text>
+            )}
           <Typography.Text>{t('pages.inbounds.olcrtc.migrationRuntimePending')}</Typography.Text>
         </Flex>
       }

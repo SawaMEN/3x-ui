@@ -35,6 +35,9 @@ export type OlcRTCStatus = {
     locations: number;
     advanced: number;
     limited: number;
+    speed?: number;
+    traffic?: number;
+    expiry?: number;
     inactive: number;
     invalid: number;
   };
