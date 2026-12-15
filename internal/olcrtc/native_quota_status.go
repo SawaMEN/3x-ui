@@ -1,6 +1,7 @@
 package olcrtc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -102,6 +103,9 @@ type nativeClientRuntimeQuotaStatus struct {
 	ConfiguredRooms int `json:"configuredRooms"`
 	RunningRooms    int `json:"runningRooms"`
 	ReadyRooms      int `json:"readyRooms"`
+	// MismatchedRooms counts running rooms whose saved settings cannot be
+	// rendered or differ from the configuration owned by the supervisor.
+	MismatchedRooms int `json:"mismatchedRooms"`
 }
 
 type nativeRuntimeQuotaSnapshot struct {
@@ -111,6 +115,7 @@ type nativeRuntimeQuotaSnapshot struct {
 	PublicationUncertain bool                             `json:"publicationUncertain"`
 	Closed               bool                             `json:"closed"`
 	UnexpectedRooms      int                              `json:"unexpectedRooms"`
+	InactiveRunning      int                              `json:"inactiveRunning"`
 	Clients              []nativeClientRuntimeQuotaStatus `json:"clients"`
 }
 
@@ -167,6 +172,16 @@ func (s *nativeConfigurationService) runtimeQuotaSnapshot(ctx context.Context, n
 			if room.ready {
 				result.Clients[i].ReadyRooms++
 			}
+			loc := doc.config.Clients[i].Locations[key.location]
+			expected, err := renderNativeRoom(loc, s.root)
+			if err != nil || !bytes.Equal(room.plan.config, expected) {
+				result.Clients[i].MismatchedRooms++
+			}
+		}
+	}
+	for _, client := range result.Clients {
+		if !client.Eligible && client.RunningRooms > 0 {
+			result.InactiveRunning++
 		}
 	}
 	if err := ctx.Err(); err != nil {

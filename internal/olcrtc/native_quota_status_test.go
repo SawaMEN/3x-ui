@@ -93,7 +93,11 @@ func TestNativeRuntimeQuotaSnapshotDistinguishesEligibilityFromProcesses(t *test
 	}
 	supervisor := newNativeRoomSupervisor(nil)
 	aliceKey := nativeRoomKey{clientID: "alice"}
-	aliceRoom := &nativeRoomEntry{process: &fakeNativeRoomProcess{running: true}, ready: true}
+	plans, err := planNativeRooms(doc, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceRoom := &nativeRoomEntry{plan: plans[0], process: &fakeNativeRoomProcess{running: true}, ready: true}
 	supervisor.rooms[aliceKey] = aliceRoom
 	supervisor.rooms[nativeRoomKey{clientID: "bob"}] = &nativeRoomEntry{process: &fakeNativeRoomProcess{running: true}}
 	supervisor.rooms[nativeRoomKey{clientID: "unknown"}] = &nativeRoomEntry{process: &fakeNativeRoomProcess{running: true}}
@@ -111,7 +115,8 @@ func TestNativeRuntimeQuotaSnapshotDistinguishesEligibilityFromProcesses(t *test
 	if !unlimited.Eligible || unlimited.RunningRooms != 1 || unlimited.ReadyRooms != 0 {
 		t.Fatal("incomplete startup was treated as ready")
 	}
-	if snapshot.EnforcementAvailable || !snapshot.PublicationUncertain || snapshot.UnexpectedRooms != 1 {
+	if snapshot.EnforcementAvailable || !snapshot.PublicationUncertain || snapshot.UnexpectedRooms != 1 ||
+		snapshot.InactiveRunning != 1 || alice.MismatchedRooms != 0 || unlimited.MismatchedRooms != 1 {
 		t.Fatal("runtime quota status hid an unsupported limit or registry fault")
 	}
 	encoded, err := json.Marshal(snapshot)
