@@ -640,7 +640,6 @@
         "migrationNativeMetadata": "Источник содержит нативную историю учёта и не может считаться конфигурацией Manager.",
         "migrationInvalidConfiguration": "Некорректная структура конфигурации или идентификаторы клиентов.",
         "migrationCheckRooms": "Совместимость настроек комнат",
-        "migrationCheckQuotas": "Квоты клиентов",
         "migrationCheckEntries": "Целостность конфигурации",
         "migrationCheckPassed": "Пройдено",
         "migrationCheckBlocked": "Проблем: {count}",
