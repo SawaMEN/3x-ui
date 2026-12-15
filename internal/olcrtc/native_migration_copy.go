@@ -34,17 +34,7 @@ func prepareNativeMigrationCopy(ctx context.Context, sourcePath, root string, ex
 	if report.invalid != 0 {
 		return nil, report, errors.New("invalid OlcRTC migration configuration")
 	}
-	checkSource := func() error {
-		current, err := loadRoomDocument(sourcePath)
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(current.source, doc.source) {
-			return errors.New("OlcRTC migration source changed after inspection")
-		}
-		return nil
-	}
-	if err := checkSource(); err != nil {
+	if err := doc.checkLiveMigrationSource(sourcePath); err != nil {
 		return nil, report, err
 	}
 	// Reject an alias of the source before opening the destination. An
@@ -86,7 +76,7 @@ func prepareNativeMigrationCopy(ctx context.Context, sourcePath, root string, ex
 	if err := doc.confirmSnapshot(store.path); err != nil {
 		return nil, report, errors.New("existing OlcRTC migration copy differs from inspected source")
 	}
-	if err := checkSource(); err != nil {
+	if err := doc.checkLiveMigrationSource(sourcePath); err != nil {
 		// Retain the unmodified copy for inspection; do not activate or
 		// delete data when the source has changed.
 		return nil, report, err
@@ -95,4 +85,17 @@ func prepareNativeMigrationCopy(ctx context.Context, sourcePath, root string, ex
 		return nil, report, err
 	}
 	return store, report, nil
+}
+
+// Verify the source again after reading or preparing a copy. The Manager
+// owns this file, so a successful check is only a point-in-time observation.
+func (d *roomDocument) checkLiveMigrationSource(path string) error {
+	current, err := loadRoomDocument(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(current.source, d.source) {
+		return errors.New("OlcRTC migration source changed after inspection")
+	}
+	return nil
 }

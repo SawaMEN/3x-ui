@@ -52,3 +52,20 @@ test('distinguishes blocked checks and unavailable diagnostics', () => {
   expect(screen.getByText('pages.inbounds.olcrtc.migrationNativeMetadata')).toBeTruthy();
   expect(screen.getByText('pages.inbounds.olcrtc.migrationCheckPending')).toBeTruthy();
 });
+
+test('distinguishes a current copy from runtime migration readiness', () => {
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const { rerender } = render(
+    <OlcRTCMigrationNotice check={{ ...compatible, copyState: 'current' }} refresh={refresh} />,
+  );
+  expect(screen.getByText('pages.inbounds.olcrtc.migrationCopy_current')).toBeTruthy();
+  expect(screen.getByText('pages.inbounds.olcrtc.migrationCheckPending')).toBeTruthy();
+  rerender(
+    <OlcRTCMigrationNotice check={{ ...compatible, copyState: 'required' }} refresh={refresh} />,
+  );
+  expect(screen.getByText('pages.inbounds.olcrtc.migrationCopy_required')).toBeTruthy();
+  rerender(
+    <OlcRTCMigrationNotice check={{ ...compatible, copyState: 'unavailable' }} refresh={refresh} />,
+  );
+  expect(screen.getByText('pages.inbounds.olcrtc.migrationCopy_unavailable')).toBeTruthy();
+});

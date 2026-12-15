@@ -41,6 +41,7 @@ export type OlcRTCStatus = {
     expiry?: number;
     inactive: number;
     invalid: number;
+    copyState?: 'required' | 'current' | 'unavailable';
   };
 };
 

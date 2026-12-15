@@ -1101,6 +1101,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                 {olcRTCState?.migrationCheck?.available && !olcRTCError && (
                   <OlcRTCMigrationPreparation
                     disabled={olcRTCState.busy || olcRTCState.migrationCheck.invalid !== 0}
+                    refresh={refetchOlcRTC}
                   />
                 )}
                 {job && (

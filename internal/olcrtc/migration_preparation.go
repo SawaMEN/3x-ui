@@ -45,7 +45,21 @@ func prepareMigrationSnapshot(ctx context.Context, source, root, engine, record 
 	if err != nil {
 		return nil, errors.New("OlcRTC migration source could not be read")
 	}
-	_, report, err := prepareNativeMigrationCopy(ctx, source, root, doc)
+	// Inspect before creating any snapshot directories. Every generation is
+	// independent; older snapshots (including the original fixed path) stay
+	// untouched even after clients or counters change.
+	report, err := inspectLegacyMigration(doc, time.Now())
+	if err != nil || report.invalid != 0 {
+		return nil, errors.New("OlcRTC migration source is incompatible or invalid")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	destination, err := ensureMigrationSnapshotRoot(root, doc)
+	if err != nil {
+		return nil, errors.New("OlcRTC migration copy directory is unavailable")
+	}
+	_, report, err = prepareNativeMigrationCopy(ctx, source, destination, doc)
 	if err != nil {
 		// Avoid returning file contents, paths or secret-bearing parse errors.
 		return nil, errors.New("OlcRTC migration copy could not be verified; check configuration and any existing copy")

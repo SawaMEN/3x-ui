@@ -12,7 +12,13 @@ type PreparationResult = {
   locations: number;
 };
 
-export default function OlcRTCMigrationPreparation({ disabled }: { disabled: boolean }) {
+export default function OlcRTCMigrationPreparation({
+  disabled,
+  refresh,
+}: {
+  disabled: boolean;
+  refresh: () => Promise<unknown>;
+}) {
   const { t } = useTranslation();
   const preparation = useMutation({
     mutationFn: async () => {
@@ -25,6 +31,11 @@ export default function OlcRTCMigrationPreparation({ disabled }: { disabled: boo
         throw new Error(response.msg || t('pages.inbounds.olcrtc.migrationPreparationFailed'));
       }
       return response.obj;
+    },
+    // Keep the persistent copy indicator in sync, even if preparation failed
+    // because the Manager changed the source while it was being copied.
+    onSettled: async () => {
+      await refresh();
     },
   });
 
@@ -43,7 +54,7 @@ export default function OlcRTCMigrationPreparation({ disabled }: { disabled: boo
       </Popconfirm>
       {preparation.data && (
         <Alert
-          type="success"
+          type={preparation.data.configCompatible ? 'success' : 'warning'}
           showIcon
           title={t('pages.inbounds.olcrtc.migrationPrepared', {
             clients: preparation.data.clients,

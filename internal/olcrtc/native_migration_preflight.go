@@ -113,18 +113,19 @@ func inspectLegacyMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 // MigrationCheck is a sanitized configuration-only assessment. It never
 // reports that an automatic cutover is available.
 type MigrationCheck struct {
-	Reason           string `json:"reason,omitempty"`
-	Available        bool   `json:"available"`
-	ConfigCompatible bool   `json:"configCompatible"`
-	Clients          int    `json:"clients"`
-	Locations        int    `json:"locations"`
-	Advanced         int    `json:"advanced"`
-	Limited          int    `json:"limited"`
-	Speed            int    `json:"speed"`
-	Traffic          int    `json:"traffic"`
-	Expiry           int    `json:"expiry"`
-	Inactive         int    `json:"inactive"`
-	Invalid          int    `json:"invalid"`
+	Reason           string             `json:"reason,omitempty"`
+	Available        bool               `json:"available"`
+	ConfigCompatible bool               `json:"configCompatible"`
+	Clients          int                `json:"clients"`
+	Locations        int                `json:"locations"`
+	Advanced         int                `json:"advanced"`
+	Limited          int                `json:"limited"`
+	Speed            int                `json:"speed"`
+	Traffic          int                `json:"traffic"`
+	Expiry           int                `json:"expiry"`
+	Inactive         int                `json:"inactive"`
+	Invalid          int                `json:"invalid"`
+	CopyState        MigrationCopyState `json:"copyState,omitempty"`
 }
 
 func readMigrationCheck() *MigrationCheck {
@@ -136,7 +137,11 @@ func readMigrationCheck() *MigrationCheck {
 	if err != nil {
 		return &MigrationCheck{Reason: "sourceUnavailable"}
 	}
-	return migrationCheckForDocument(doc, time.Now())
+	result := migrationCheckForDocument(doc, time.Now())
+	if result.Available && result.Invalid == 0 {
+		result.CopyState = readMigrationCopyState(configPath, migrationPreparationRoot, doc)
+	}
+	return result
 }
 
 // Return only stable diagnostic codes, never raw errors or file contents.

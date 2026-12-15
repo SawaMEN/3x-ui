@@ -73,6 +73,14 @@ export default function OlcRTCMigrationNotice({
               ))}
             </Flex>
           )}
+          {check.copyState && (
+            <Flex justify="space-between" align="center" gap={8} wrap>
+              <Typography.Text>{t('pages.inbounds.olcrtc.migrationCopyCheck')}</Typography.Text>
+              <Tag color={check.copyState === 'current' ? 'success' : 'warning'}>
+                {t(`pages.inbounds.olcrtc.migrationCopy_${check.copyState}`)}
+              </Tag>
+            </Flex>
+          )}
           <Flex justify="space-between" align="center" gap={8} wrap>
             <Typography.Text>{t('pages.inbounds.olcrtc.migrationCheckRuntime')}</Typography.Text>
             <Tag color="warning">{t('pages.inbounds.olcrtc.migrationCheckPending')}</Tag>
