@@ -26,7 +26,11 @@ func (s *nativeConfigurationService) runAccountingLoop(ctx context.Context, inte
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	return runNativeAccountingCycles(ctx, ticker.C, timeout, func(cycleCtx context.Context) error {
-		if _, err := s.supervisor.checkpointRunningRooms(cycleCtx, s.store); err != nil {
+		if s.interfaceRoot != "" {
+			if err := s.supervisor.enforceInterfaceQuotas(cycleCtx, s.store, s.interfaceRoot, time.Now()); err != nil {
+				return err
+			}
+		} else if _, err := s.supervisor.checkpointRunningRooms(cycleCtx, s.store); err != nil {
 			return err
 		}
 		// Maintenance follows a successful checkpoint. It independently
@@ -61,6 +65,9 @@ func runNativeAccountingCycles(ctx context.Context, ticks <-chan time.Time, time
 		}
 		if errors.Is(err, errNativePublicationUncertain) {
 			return errNativePublicationUncertain
+		}
+		if errors.Is(err, errNativeInterfaceQuotaUnsafe) {
+			return errNativeInterfaceQuotaUnsafe
 		}
 		select {
 		case <-ctx.Done():

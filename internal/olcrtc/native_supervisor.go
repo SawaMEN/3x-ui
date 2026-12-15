@@ -30,6 +30,8 @@ type nativeRoomEntry struct {
 	plan    nativeRoomPlan
 	process nativeRoomProcess
 	ready   bool
+	// A quota retirement has permanently closed this process's data path.
+	quiesced bool
 }
 
 type nativeRoomSupervisor struct {
@@ -186,11 +188,18 @@ func (s *nativeRoomSupervisor) reconcileWithCommit(ctx context.Context, plans []
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// The engine-payload transaction cannot retire an isolated interface:
+	// it would destroy the final counters before they are persisted.
+	for _, room := range s.rooms {
+		if _, isolated := room.process.(nativeIsolatedRoomProcess); isolated {
+			return errors.New("native OlcRTC interface runtime requires coordinated reconciliation")
+		}
+	}
 	previous := make(map[nativeRoomKey]*nativeRoomEntry)
 	for key, room := range s.rooms {
 		if !room.process.Running() {
 			delete(s.rooms, key)
-		} else if room.ready {
+		} else if room.ready && !room.quiesced {
 			previous[key] = room
 		}
 	}
@@ -202,7 +211,7 @@ func (s *nativeRoomSupervisor) reconcileWithCommit(ctx context.Context, plans []
 	for _, key := range orderedNativeKeys(s.rooms) {
 		room := s.rooms[key]
 		plan, keep := desired[key]
-		if keep && room.ready && room.process.Running() &&
+		if keep && room.ready && !room.quiesced && room.process.Running() &&
 			bytes.Equal(room.plan.config, plan.config) {
 			// Only unlimited plans pass nativeDesiredRooms. Recorded
 			// usage is accounting metadata, not a process setting.
@@ -269,7 +278,7 @@ func (s *nativeRoomSupervisor) stop(ctx context.Context, key nativeRoomKey) erro
 	}
 	err := room.process.Stop(ctx)
 	running := room.process.Running()
-	if !running {
+	if err == nil && !running {
 		delete(s.rooms, key)
 	}
 	if err != nil || running {

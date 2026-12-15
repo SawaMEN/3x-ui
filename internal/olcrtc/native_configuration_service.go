@@ -16,6 +16,9 @@ type nativeConfigurationService struct {
 	store      *nativeAccountingStore
 	supervisor *nativeRoomSupervisor
 	root       string
+	// Non-empty only for a verified isolated driver using wire counters.
+	// The engine-payload lifecycle remains the default until cutover.
+	interfaceRoot string
 
 	lifecycleMu      sync.Mutex
 	lifecycleStarted bool
@@ -28,6 +31,9 @@ type nativeConfigurationService struct {
 func (s *nativeConfigurationService) applyMetadataEdit(ctx context.Context, expected, candidate *roomDocument) (*roomDocument, error) {
 	if s == nil || s.store == nil || s.supervisor == nil {
 		return nil, errors.New("native OlcRTC configuration service is unavailable")
+	}
+	if s.interfaceRoot != "" {
+		return nil, errors.New("native OlcRTC interface runtime requires coordinated configuration edits")
 	}
 	next, err := validatePreparedDocument(expected, candidate)
 	if err != nil {
@@ -89,6 +95,9 @@ func (s *nativeConfigurationService) shutdownWithCheckpoint(ctx context.Context,
 	supervisor := s.supervisor
 	supervisor.mu.Lock()
 	defer supervisor.mu.Unlock()
+	if s.interfaceRoot != "" {
+		return supervisor.shutdownInterfacesLocked(ctx, s.store, s.interfaceRoot, checkpointTimeout)
+	}
 	var checkpointErr error
 	if !supervisor.closed && len(supervisor.rooms) != 0 {
 		checkpointCtx, cancel := context.WithTimeout(ctx, checkpointTimeout)

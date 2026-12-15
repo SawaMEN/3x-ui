@@ -16,6 +16,8 @@ type nativeRoomPlan struct {
 	location int
 	config   []byte
 	quota    Quota
+	// Allocated only by interface admission; zero is unlimited.
+	wireSpeedMbps int
 }
 
 // renderNativeRoom builds the pinned engine's documented configuration

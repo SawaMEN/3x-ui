@@ -16,6 +16,9 @@ func (s *nativeConfigurationService) applyAdditiveEdit(ctx context.Context, expe
 	if s == nil || s.store == nil || s.supervisor == nil {
 		return nil, errors.New("native OlcRTC configuration service is unavailable")
 	}
+	if s.interfaceRoot != "" {
+		return nil, errors.New("native OlcRTC interface runtime requires coordinated configuration edits")
+	}
 	next, err := validatePreparedDocument(expected, candidate)
 	if err != nil {
 		return nil, err
@@ -75,7 +78,7 @@ func (s *nativeConfigurationService) applyAdditiveEdit(ctx context.Context, expe
 			if !keep || !bytes.Equal(plan.config, updated.config) {
 				return errors.New("OlcRTC change requires final process accounting")
 			}
-			if room == nil || room.process == nil || !room.ready || !room.process.Running() || !bytes.Equal(room.plan.config, plan.config) {
+			if room == nil || room.process == nil || !room.ready || room.quiesced || !room.process.Running() || !bytes.Equal(room.plan.config, plan.config) {
 				return errors.New("OlcRTC runtime differs from committed configuration")
 			}
 		}
@@ -118,7 +121,7 @@ func (s *nativeConfigurationService) applyAdditiveEdit(ctx context.Context, expe
 		return nil, rollback(err)
 	}
 	for _, key := range newKeys {
-		if room := supervisor.rooms[key]; room == nil || room.process == nil || !room.ready || !room.process.Running() {
+		if room := supervisor.rooms[key]; room == nil || room.process == nil || !room.ready || room.quiesced || !room.process.Running() {
 			return nil, rollback(errors.New("native OlcRTC new process exited before publication"))
 		}
 	}

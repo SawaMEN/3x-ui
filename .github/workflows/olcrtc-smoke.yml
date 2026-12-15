@@ -32,6 +32,10 @@ jobs:
           cache: true
       - name: Go unit tests for the integration
         run: go test -count=1 ./internal/olcrtc
+      - name: Verify native interface ownership and quiescing in private Linux namespace
+        run: |
+          go test -c -o /tmp/olcrtc-native-tests ./internal/olcrtc
+          sudo env OLCRTC_NATIVE_KERNEL_TEST=1 unshare --net -- /tmp/olcrtc-native-tests -test.v -test.run '^TestNativeLinuxInterfaceGuardKernel$'
       - name: Test the patched manager, real Linux network namespace and quotas
         run: |
           git init -q /tmp/olcrtc-reviewed-manager

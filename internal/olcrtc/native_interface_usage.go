@@ -34,6 +34,19 @@ func (s *nativeAccountingStore) collectInterfaceUsage(ctx context.Context, root 
 	if err != nil {
 		return nil, err
 	}
+	return s.collectInterfaceUsageLocked(ctx, current, root, assignments, now)
+}
+
+// Caller holds the store lock across ownership validation and publication.
+// An empty registry returns stored quota state without creating a ledger.
+func (s *nativeAccountingStore) collectInterfaceUsageLocked(ctx context.Context, current *roomDocument, root string, assignments []nativeInterfaceAssignment, now time.Time) (map[string]nativeQuotaState, error) {
+	if len(assignments) > maxNativeUsageCheckpoints {
+		return nil, errors.New("invalid OlcRTC interface accounting batch")
+	}
+	source, err := current.nativeAccountingSource()
+	if err != nil || (source != "" && source != nativeUsageInterface) {
+		return nil, errors.New("OlcRTC interface accounting source is incompatible")
+	}
 	samples := make([]nativeUsageSample, 0, len(assignments))
 	interfaces := make(map[string]bool)
 	rooms := make(map[nativeRoomKey]bool)
@@ -60,9 +73,12 @@ func (s *nativeAccountingStore) collectInterfaceUsage(ctx context.Context, root 
 			Generation: a.generation, Bytes: total,
 		})
 	}
-	next, err := current.accountNativeUsageFrom(nativeUsageInterface, samples)
-	if err != nil {
-		return nil, err
+	next := current
+	if len(samples) != 0 || source != "" {
+		next, err = current.accountNativeUsageFrom(nativeUsageInterface, samples)
+		if err != nil {
+			return nil, err
+		}
 	}
 	states := make(map[string]nativeQuotaState, len(next.config.Clients))
 	for _, client := range next.config.Clients {
@@ -80,8 +96,10 @@ func (s *nativeAccountingStore) collectInterfaceUsage(ctx context.Context, root 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := s.publish(next); err != nil {
-		return nil, err
+	if len(samples) != 0 {
+		if err := s.publish(next); err != nil {
+			return nil, err
+		}
 	}
 	// The returned states describe stored quota usage only. No process
 	// is stopped and no hard quota or bandwidth enforcement is implied.
