@@ -125,8 +125,14 @@ func inspectNativeStartup(ctx context.Context, store *nativeAccountingStore, roo
 	if err != nil || !report.ready() {
 		return errors.New("native OlcRTC startup configuration is incompatible")
 	}
-	if _, err := summarizeNativeQuotas(doc, now); err != nil {
+	quotas, err := summarizeNativeQuotas(doc, now)
+	if err != nil {
 		return err
+	}
+	// The current lifecycle consumes engine payload checkpoints only.
+	// An interface ledger requires a separate verified accounting path.
+	if quotas.Source != "" && quotas.Source != nativeUsageEngine {
+		return errors.New("native OlcRTC startup accounting source is incompatible")
 	}
 	plans, err := planNativeRooms(doc, root)
 	if err != nil {
@@ -134,6 +140,12 @@ func inspectNativeStartup(ctx context.Context, store *nativeAccountingStore, roo
 	}
 	if _, err := nativeDesiredRooms(plans); err != nil {
 		return err
+	}
+	// Each newly started room requires a fresh measurement generation.
+	// Do not count unarchived history as free capacity or mutate the
+	// ledger during this read-only check.
+	if len(plans) > quotas.Capacity.Remaining {
+		return errors.New("native OlcRTC startup has insufficient accounting checkpoint capacity")
 	}
 	return ctx.Err()
 }

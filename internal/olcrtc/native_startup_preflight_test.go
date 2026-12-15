@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -117,5 +119,77 @@ func TestNativeArtifactVerificationRejectsUnsafeRecords(t *testing.T) {
 	}
 	if nativeArtifactUnchanged(record, info, opened) {
 		t.Fatal("replaced record accepted")
+	}
+}
+
+func TestNativeStartupRejectsIncompatibleAccountingAndFullLedger(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	ctx := context.Background()
+	root := t.TempDir()
+	engine := filepath.Join(root, "engine")
+	record := filepath.Join(root, "record")
+	runtimeRoot := filepath.Join(root, "runtime")
+	binary := []byte("fixture")
+	if err := os.WriteFile(engine, binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(record, []byte(fmt.Sprintf("%s|%x\n", serverRevision, sha256.Sum256(binary))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc := testNativeRoomDocument(t)
+	doc, err := doc.updateNativeClient("alice", doc.config.Clients[0].Locations[0], &Quota{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	interfaceDoc, err := doc.accountNativeUsageFrom(nativeUsageInterface, []nativeUsageSample{
+		{ClientID: "alice", Generation: "wire-1", Bytes: 75},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples := make([]nativeUsageSample, maxNativeUsageCheckpoints)
+	for i := range samples {
+		samples[i] = nativeUsageSample{ClientID: "alice", Generation: "run-" + strconv.Itoa(i)}
+	}
+	full, err := doc.accountNativeUsage(samples)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oneFree, err := doc.accountNativeUsage(samples[:len(samples)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		doc  *roomDocument
+		want string
+	}{
+		{name: "interface", doc: interfaceDoc, want: "accounting source"},
+		{name: "full", doc: full, want: "checkpoint capacity"},
+		{name: "one-free", doc: oneFree},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := openNativeAccountingStore(filepath.Join(root, tc.name), tc.doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = inspectNativeStartup(ctx, store, runtimeRoot, engine, record, true)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("unexpected accounting preflight result: %v", err)
+			}
+			current, err := store.read()
+			if err != nil || !bytes.Equal(current.source, tc.doc.source) {
+				t.Fatal("accounting preflight modified saved data")
+			}
+			if _, err := os.Stat(runtimeRoot); !os.IsNotExist(err) {
+				t.Fatal("accounting preflight created runtime files")
+			}
+		})
 	}
 }
