@@ -640,7 +640,6 @@
         "migrationNativeMetadata": "The source contains native accounting history and cannot be treated as a legacy configuration.",
         "migrationInvalidConfiguration": "The configuration structure or client identifiers are invalid.",
         "migrationCheckRooms": "Room configuration compatibility",
-        "migrationCheckQuotas": "Client quotas",
         "migrationCheckEntries": "Configuration integrity",
         "migrationCheckPassed": "Passed",
         "migrationCheckBlocked": "Issues: {count}",
