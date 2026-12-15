@@ -162,3 +162,42 @@ func TestNativeQuotaSnapshotReportsCheckpointCapacity(t *testing.T) {
 		t.Fatal("full ledger rejected an existing checkpoint replay")
 	}
 }
+
+func TestNativeQuotaSnapshotDistinguishesDeletedClientHistory(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	bob := doc.config.Clients[0]
+	bob.ID = "bob"
+	bob.Quota = Quota{}
+	doc, err := doc.createNativeClient(bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err = doc.accountNativeUsage([]nativeUsageSample{
+		{ClientID: "alice", Generation: "run-1", Bytes: 75},
+		{ClientID: "alice", Generation: "run-2", Bytes: 25},
+		{ClientID: "bob", Generation: "run-3", Bytes: 10},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err = doc.deleteNativeClient("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := summarizeNativeQuotas(doc, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	capacity := snapshot.Capacity
+	if capacity.Used != 3 || capacity.ConfiguredClientRecords != 1 ||
+		capacity.DeletedClientRecords != 2 || capacity.Remaining != maxNativeUsageCheckpoints-3 {
+		t.Fatal("historical checkpoints were omitted or misclassified")
+	}
+	if len(snapshot.Clients) != 1 || snapshot.Clients[0].UsedBytes != 10 {
+		t.Fatal("deleted client history changed another client's usage")
+	}
+	replayed, err := doc.accountNativeUsage([]nativeUsageSample{{ClientID: "bob", Generation: "run-3", Bytes: 10}})
+	if err != nil || !bytes.Equal(replayed.source, doc.source) {
+		t.Fatal("capacity reporting changed replay protection")
+	}
+}

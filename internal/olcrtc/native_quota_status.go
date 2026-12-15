@@ -25,15 +25,17 @@ type nativeClientQuotaStatus struct {
 // Capacity is a diagnostic only. Retiring checkpoints without verified
 // process retirement could cause old cumulative counters to be counted twice.
 type nativeCheckpointCapacity struct {
-	Used      int `json:"used"`
-	Limit     int `json:"limit"`
-	Remaining int `json:"remaining"`
+	Used                    int `json:"used"`
+	Limit                   int `json:"limit"`
+	Remaining               int `json:"remaining"`
+	ConfiguredClientRecords int `json:"configuredClientRecords"`
+	DeletedClientRecords    int `json:"deletedClientRecords"`
 }
 
 type nativeQuotaSnapshot struct {
 	CheckedAt time.Time                 `json:"checkedAt"`
 	Source    nativeUsageSource         `json:"source"`
-	Capacity  nativeCheckpointCapacity `json:"checkpointCapacity"`
+	Capacity  nativeCheckpointCapacity  `json:"checkpointCapacity"`
 	Clients   []nativeClientQuotaStatus `json:"clients"`
 }
 
@@ -70,6 +72,20 @@ func summarizeNativeQuotas(doc *roomDocument, now time.Time) (nativeQuotaSnapsho
 	result.Capacity = nativeCheckpointCapacity{
 		Used: len(checkpoints), Limit: maxNativeUsageCheckpoints,
 		Remaining: maxNativeUsageCheckpoints - len(checkpoints),
+	}
+	// Historical records remain necessary for replay protection, even
+	// when their client no longer exists. These counts do not authorize
+	// deleting a checkpoint or reusing a deleted client ID.
+	configured := make(map[string]bool, len(current.config.Clients))
+	for _, client := range current.config.Clients {
+		configured[client.ID] = true
+	}
+	for _, checkpoint := range checkpoints {
+		if configured[checkpoint.ClientID] {
+			result.Capacity.ConfiguredClientRecords++
+		} else {
+			result.Capacity.DeletedClientRecords++
+		}
 	}
 	result.CheckedAt = now.UTC()
 	result.Source = source
