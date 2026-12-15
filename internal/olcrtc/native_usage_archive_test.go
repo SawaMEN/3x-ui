@@ -148,3 +148,70 @@ func TestNativeUsageArchiveRecoversUncertainPublication(t *testing.T) {
 		t.Fatal("recovery lost archived identity protection")
 	}
 }
+
+func TestNativeArchiveMaintenanceRequiresCompletedRoomCleanup(t *testing.T) {
+	ctx := context.Background()
+	doc := testNativeRoomDocument(t)
+	store, err := openNativeAccountingStore(filepath.Join(t.TempDir(), "store"), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.account([]nativeUsageSample{{ClientID: "alice", Generation: "run-1", Bytes: 75}}); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := store.deleteClient(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := newNativeRoomSupervisor(nil)
+	service := &nativeConfigurationService{store: store, supervisor: supervisor}
+	key := nativeRoomKey{clientID: "alice"}
+	process := &fakeNativeRoomProcess{running: true}
+	supervisor.rooms[key] = &nativeRoomEntry{process: process}
+	if _, err := service.archiveRetiredClientHistory(ctx); err == nil {
+		t.Fatal("archive accepted a deleted client with an owned process")
+	}
+	process.running = false
+	if _, err := service.archiveRetiredClientHistory(ctx); err == nil {
+		t.Fatal("archive accepted a retained stopped room")
+	}
+	delete(supervisor.rooms, key)
+	supervisor.publicationUncertain = true
+	if _, err := service.archiveRetiredClientHistory(ctx); !errors.Is(err, errNativePublicationUncertain) {
+		t.Fatal("archive accepted uncertain publication state")
+	}
+	supervisor.publicationUncertain = false
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := service.archiveRetiredClientHistory(cancelled); err == nil {
+		t.Fatal("cancelled archive operation succeeded")
+	}
+	current, err := store.read()
+	if err != nil || !bytes.Equal(current.source, deleted.source) {
+		t.Fatal("rejected archive operation modified history")
+	}
+	archived, err := service.archiveRetiredClientHistory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := archived.archivedNativeCheckpoints()
+	if err != nil || len(history) != 1 || history[0].Bytes != 75 {
+		t.Fatal("completed room cleanup did not permit archive")
+	}
+	before, err := os.Stat(store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retried, err := service.archiveRetiredClientHistory(ctx)
+	if err != nil || !bytes.Equal(retried.source, archived.source) {
+		t.Fatal("idle archive maintenance modified history")
+	}
+	after, err := os.Stat(store.path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("idle archive maintenance replaced the file")
+	}
+	supervisor.closed = true
+	if _, err := service.archiveRetiredClientHistory(ctx); err == nil {
+		t.Fatal("archive maintenance accepted a closed supervisor")
+	}
+}
