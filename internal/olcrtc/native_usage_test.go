@@ -142,3 +142,47 @@ func TestNativeUsageRejectsInconsistentCheckpointTotals(t *testing.T) {
 		t.Fatal("valid retained history for deleted client rejected")
 	}
 }
+
+func TestNativeUsageBatchMatchesSequentialAccounting(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	bob := doc.config.Clients[0]
+	bob.ID = "bob"
+	bob.Quota = Quota{UsedGB: 1}
+	doc, err := doc.createNativeClient(bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples := []nativeUsageSample{
+		{ClientID: "alice", Generation: "run-1", Bytes: 100},
+		{ClientID: "bob", Generation: "run-2", Bytes: 20},
+		{ClientID: "alice", Generation: "run-1", Bytes: 150},
+		{ClientID: "alice", Generation: "run-3", Bytes: 0},
+	}
+	batch, err := doc.accountNativeUsage(samples)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sequential := doc
+	for _, sample := range samples {
+		sequential, err = sequential.accountNativeUsage([]nativeUsageSample{sample})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !bytes.Equal(batch.source, sequential.source) ||
+		batch.config.Clients[0].Quota.UsedBytes != 273 ||
+		batch.config.Clients[1].Quota.UsedBytes != nativeBytesPerGiB+20 {
+		t.Fatal("batch accounting differs from sequential accounting")
+	}
+	if doc.config.Clients[0].Quota.UsedBytes != 123 || doc.config.Clients[1].Quota.UsedBytes != 0 {
+		t.Fatal("batch changed the original document")
+	}
+	if _, err := doc.accountNativeUsage(append(samples, nativeUsageSample{
+		ClientID: "bob", Generation: "overflow", Bytes: ^uint64(0),
+	})); err == nil {
+		t.Fatal("overflowing batch accepted")
+	}
+	if doc.config.Clients[0].Quota.UsedBytes != 123 || doc.config.Clients[1].Quota.UsedBytes != 0 {
+		t.Fatal("failed batch changed original usage")
+	}
+}

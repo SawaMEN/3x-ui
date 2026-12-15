@@ -70,30 +70,36 @@ func (d *roomDocument) addNativeUsage(id string, delta uint64) (*roomDocument, e
 	if !ok {
 		return nil, errors.New("OlcRTC client not found")
 	}
+	if err := addNativeUsageToRow(rows[i], delta); err != nil {
+		return nil, err
+	}
+	return d.withRows(rows)
+}
+
+// Update a locally decoded row. Callers must not publish the document until
+// the entire accounting transaction has passed validation.
+func addNativeUsageToRow(row nativeClientRow, delta uint64) error {
 	var q Quota
-	if raw := rows[i]["quota"]; len(raw) != 0 {
+	if raw := row["quota"]; len(raw) != 0 {
 		if err := json.Unmarshal(raw, &q); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	state, err := evaluateNativeQuota(q, time.Time{})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if delta > ^uint64(0)-state.usedBytes {
-		return nil, errors.New("OlcRTC traffic counter overflow")
+		return errors.New("OlcRTC traffic counter overflow")
 	}
 	used := state.usedBytes + delta
 	wholeGiB := used / nativeBytesPerGiB
 	if wholeGiB > uint64(^uint(0)>>1) {
-		return nil, errors.New("OlcRTC legacy traffic counter overflow")
+		return errors.New("OlcRTC legacy traffic counter overflow")
 	}
-	rows[i]["quota"], err = mergeKnownFields(rows[i]["quota"], map[string]any{
+	row["quota"], err = mergeKnownFields(row["quota"], map[string]any{
 		"used_bytes": used,
 		"used_gb":    int(wholeGiB),
 	})
-	if err != nil {
-		return nil, err
-	}
-	return d.withRows(rows)
+	return err
 }

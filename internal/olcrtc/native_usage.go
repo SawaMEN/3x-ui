@@ -53,7 +53,7 @@ func (d *roomDocument) accountNativeUsageFrom(source nativeUsageSource, samples 
 	if len(samples) > maxNativeUsageCheckpoints {
 		return nil, errors.New("too many OlcRTC usage samples")
 	}
-	_, indices, err := d.clientRows()
+	rows, indices, err := d.clientRows()
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (d *roomDocument) accountNativeUsageFrom(source nativeUsageSource, samples 
 			return nil, errors.New("OlcRTC usage checkpoints exceed recorded client usage")
 		}
 	}
-	candidate := d
+	changed := false
 	for _, sample := range samples {
 		clientIndex, exists := indices[sample.ClientID]
 		if !exists || sample.Location < 0 || sample.Location >= len(d.config.Clients[clientIndex].Locations) ||
@@ -139,10 +139,10 @@ func (d *roomDocument) accountNativeUsageFrom(source nativeUsageSource, samples 
 			})
 		}
 		if delta := sample.Bytes - previous; delta != 0 {
-			candidate, err = candidate.addNativeUsage(sample.ClientID, delta)
-			if err != nil {
+			if err := addNativeUsageToRow(rows[clientIndex], delta); err != nil {
 				return nil, err
 			}
+			changed = true
 		}
 		checkpoints[i].Bytes = sample.Bytes
 	}
@@ -150,7 +150,14 @@ func (d *roomDocument) accountNativeUsageFrom(source nativeUsageSource, samples 
 	if err != nil {
 		return nil, err
 	}
-	fields := maps.Clone(candidate.fields)
+	fields := maps.Clone(d.fields)
+	if changed {
+		clients, err := json.Marshal(rows)
+		if err != nil {
+			return nil, err
+		}
+		fields["clients"] = clients
+	}
 	fields[nativeUsageField] = raw
 	sourceJSON, err := json.Marshal(source)
 	if err != nil {
