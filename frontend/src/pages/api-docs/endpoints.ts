@@ -361,6 +361,11 @@ export const sections: readonly Section[] = [
           'Verify the installed engine and save a private migration copy without switching services.',
       },
       {
+        method: 'POST',
+        path: '/panel/api/olcrtc/migration/activate',
+        summary: 'Start asynchronous migration to the panel-managed OlcRTC runtime.',
+      },
+      {
         method: 'GET',
         path: '/panel/api/olcrtc/settings',
         summary: 'Read room defaults, supported providers and their Ghostlane transport.',
