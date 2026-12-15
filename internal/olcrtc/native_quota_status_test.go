@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -64,7 +65,8 @@ func TestNativeQuotaSnapshotDoesNotModifyStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot, err := store.quotaSnapshot(ctx, time.Now())
-	if err != nil || snapshot.Source != nativeUsageEngine || snapshot.Clients[0].UsedBytes != 198 {
+	if err != nil || snapshot.Source != nativeUsageEngine || snapshot.Clients[0].UsedBytes != 198 ||
+		snapshot.Capacity.Used != 1 || snapshot.Capacity.Remaining != maxNativeUsageCheckpoints-1 {
 		t.Fatal("snapshot did not read latest saved usage")
 	}
 	after, err := store.read()
@@ -128,5 +130,35 @@ func TestNativeRuntimeQuotaSnapshotDistinguishesEligibilityFromProcesses(t *test
 	if err != nil || !bytes.Equal(after.source, doc.source) ||
 		supervisor.rooms[aliceKey] != aliceRoom || !aliceRoom.process.Running() {
 		t.Fatal("status read modified configuration or stopped a process")
+	}
+}
+
+func TestNativeQuotaSnapshotReportsCheckpointCapacity(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	now := time.Now()
+	empty, err := summarizeNativeQuotas(doc, now)
+	if err != nil || empty.Capacity.Used != 0 || empty.Capacity.Limit != maxNativeUsageCheckpoints ||
+		empty.Capacity.Remaining != maxNativeUsageCheckpoints {
+		t.Fatal("incorrect empty checkpoint capacity")
+	}
+	samples := make([]nativeUsageSample, maxNativeUsageCheckpoints)
+	for i := range samples {
+		samples[i] = nativeUsageSample{ClientID: "alice", Generation: "run-" + strconv.Itoa(i)}
+	}
+	full, err := doc.accountNativeUsage(samples)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := summarizeNativeQuotas(full, now)
+	if err != nil || snapshot.Capacity.Used != maxNativeUsageCheckpoints ||
+		snapshot.Capacity.Remaining != 0 || snapshot.Clients[0].UsedBytes != 123 {
+		t.Fatal("full checkpoint ledger was not correctly reported")
+	}
+	if _, err := full.accountNativeUsage([]nativeUsageSample{{ClientID: "alice", Generation: "new-run"}}); err == nil {
+		t.Fatal("ledger accepted a new generation beyond capacity")
+	}
+	replayed, err := full.accountNativeUsage(samples[:1])
+	if err != nil || !bytes.Equal(replayed.source, full.source) {
+		t.Fatal("full ledger rejected an existing checkpoint replay")
 	}
 }

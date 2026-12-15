@@ -3,6 +3,7 @@ package olcrtc
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -21,9 +22,18 @@ type nativeClientQuotaStatus struct {
 	Eligible       bool    `json:"eligible"`
 }
 
+// Capacity is a diagnostic only. Retiring checkpoints without verified
+// process retirement could cause old cumulative counters to be counted twice.
+type nativeCheckpointCapacity struct {
+	Used      int `json:"used"`
+	Limit     int `json:"limit"`
+	Remaining int `json:"remaining"`
+}
+
 type nativeQuotaSnapshot struct {
 	CheckedAt time.Time                 `json:"checkedAt"`
 	Source    nativeUsageSource         `json:"source"`
+	Capacity  nativeCheckpointCapacity `json:"checkpointCapacity"`
 	Clients   []nativeClientQuotaStatus `json:"clients"`
 }
 
@@ -50,6 +60,16 @@ func summarizeNativeQuotas(doc *roomDocument, now time.Time) (nativeQuotaSnapsho
 		if _, err := current.accountNativeUsageFrom(source, nil); err != nil {
 			return result, err
 		}
+	}
+	var checkpoints []nativeUsageCheckpoint
+	if raw := current.fields[nativeUsageField]; len(raw) != 0 {
+		if err := json.Unmarshal(raw, &checkpoints); err != nil {
+			return result, errors.New("invalid OlcRTC usage checkpoints")
+		}
+	}
+	result.Capacity = nativeCheckpointCapacity{
+		Used: len(checkpoints), Limit: maxNativeUsageCheckpoints,
+		Remaining: maxNativeUsageCheckpoints - len(checkpoints),
 	}
 	result.CheckedAt = now.UTC()
 	result.Source = source
@@ -111,6 +131,7 @@ type nativeClientRuntimeQuotaStatus struct {
 type nativeRuntimeQuotaSnapshot struct {
 	CheckedAt            time.Time                        `json:"checkedAt"`
 	Source               nativeUsageSource                `json:"source"`
+	Capacity             nativeCheckpointCapacity         `json:"checkpointCapacity"`
 	EnforcementAvailable bool                             `json:"enforcementAvailable"`
 	PublicationUncertain bool                             `json:"publicationUncertain"`
 	Closed               bool                             `json:"closed"`
@@ -145,6 +166,7 @@ func (s *nativeConfigurationService) runtimeQuotaSnapshot(ctx context.Context, n
 	}
 	result.CheckedAt = quotas.CheckedAt
 	result.Source = quotas.Source
+	result.Capacity = quotas.Capacity
 	result.PublicationUncertain = supervisor.publicationUncertain
 	result.Closed = supervisor.closed
 	// This is deliberately false until all native enforcement is verified.
