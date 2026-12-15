@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"time"
 )
 
 const (
@@ -81,6 +82,7 @@ func (d *roomDocument) accountNativeUsageFrom(source nativeUsageSource, samples 
 		generation string
 	}
 	index := make(map[checkpointKey]int, len(checkpoints))
+	totals := make(map[string]uint64)
 	for i, cp := range checkpoints {
 		key := checkpointKey{cp.ClientID, cp.Location, cp.Generation}
 		if !idPattern.MatchString(cp.ClientID) || !idPattern.MatchString(cp.Generation) || cp.Location < 0 {
@@ -90,6 +92,26 @@ func (d *roomDocument) accountNativeUsageFrom(source nativeUsageSource, samples 
 			return nil, errors.New("duplicate OlcRTC usage checkpoint")
 		}
 		index[key] = i
+		if cp.Bytes > ^uint64(0)-totals[cp.ClientID] {
+			return nil, errors.New("OlcRTC usage checkpoint total overflow")
+		}
+		totals[cp.ClientID] += cp.Bytes
+	}
+	// Checkpoints are cumulative contributions already included in the
+	// saved usage. Legacy usage may make the total larger, but never
+	// smaller. Deleted identities retain their history without a quota row.
+	for id, total := range totals {
+		i, exists := indices[id]
+		if !exists {
+			continue
+		}
+		state, err := evaluateNativeQuota(d.config.Clients[i].Quota, time.Time{})
+		if err != nil {
+			return nil, err
+		}
+		if total > state.usedBytes {
+			return nil, errors.New("OlcRTC usage checkpoints exceed recorded client usage")
+		}
 	}
 	candidate := d
 	for _, sample := range samples {

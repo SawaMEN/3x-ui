@@ -2,6 +2,7 @@ package olcrtc
 
 import (
 	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -79,5 +80,65 @@ func TestNativeMigrationPreflightBlocksUnsupportedLimits(t *testing.T) {
 	report, err = inspectNativeMigration(doc, time.Now())
 	if err != nil || report.advanced != 1 || report.ready() {
 		t.Fatalf("advanced location not blocked: %+v, %v", report, err)
+	}
+}
+
+func TestNativeUsageRejectsInconsistentCheckpointTotals(t *testing.T) {
+	initial := testNativeRoomDocument(t)
+	for _, checkpoints := range [][]nativeUsageCheckpoint{
+		{{ClientID: "alice", Generation: "run-1", Bytes: 124}},
+		{
+			{ClientID: "alice", Generation: "run-1", Bytes: 100},
+			{ClientID: "alice", Generation: "run-2", Bytes: 24},
+		},
+		{
+			{ClientID: "alice", Generation: "run-1", Bytes: ^uint64(0)},
+			{ClientID: "alice", Generation: "run-2", Bytes: 1},
+		},
+	} {
+		raw, err := json.Marshal(checkpoints)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := make(map[string]json.RawMessage)
+		for key, value := range initial.fields {
+			fields[key] = value
+		}
+		fields[nativeUsageField] = raw
+		encoded, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := parseRoomDocument(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := doc.accountNativeUsage(nil); err == nil {
+			t.Fatal("inconsistent checkpoint totals accepted")
+		}
+		if _, err := summarizeNativeQuotas(doc, time.Now()); err == nil {
+			t.Fatal("inconsistent ledger accepted for quota reporting")
+		}
+		if !bytes.Equal(doc.source, encoded) {
+			t.Fatal("validation modified the original document")
+		}
+	}
+	// Valid native contributions coexist with the original legacy usage.
+	doc, err := initial.accountNativeUsage([]nativeUsageSample{
+		{ClientID: "alice", Generation: "run-1", Bytes: 100},
+		{ClientID: "alice", Generation: "run-2", Bytes: 200},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doc.accountNativeUsage(nil); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := doc.deleteNativeClient("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deleted.accountNativeUsage(nil); err != nil {
+		t.Fatal("valid retained history for deleted client rejected")
 	}
 }
