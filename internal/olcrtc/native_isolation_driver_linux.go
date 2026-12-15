@@ -151,8 +151,11 @@ func nativeIsolationLink(host *netlink.Handle, r nativeIsolationRecord) (netlink
 	if errors.As(err, &absent) {
 		return nil, false, nil
 	}
-	if err != nil || link.Type() != "veth" || link.Attrs().Alias != nativeInterfaceAliasPrefix+r.Generation {
-		return nil, false, errors.New("native OlcRTC isolation interface ownership is uncertain")
+	if err != nil {
+		return nil, false, fmt.Errorf("cannot inspect OlcRTC isolation interface: %w", err)
+	}
+	if link.Type() != "veth" || link.Attrs().Alias != nativeInterfaceAliasPrefix+r.Generation {
+		return nil, false, fmt.Errorf("native OlcRTC isolation interface ownership is uncertain: type=%s alias_length=%d expected_alias_length=%d", link.Type(), len(link.Attrs().Alias), len(nativeInterfaceAliasPrefix+r.Generation))
 	}
 	return link, true, nil
 }
@@ -284,8 +287,11 @@ func (r *nativeLinuxIsolationResources) configure(ctx context.Context, speed int
 		return nil, nil, errors.New("cannot create dedicated OlcRTC veth pair")
 	}
 	host, exists, err := nativeIsolationLink(r.host, record)
-	if err != nil || !exists {
-		return nil, nil, errors.New("cannot verify new OlcRTC host interface")
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot verify new OlcRTC host interface: %w", err)
+	}
+	if !exists {
+		return nil, nil, errors.New("new OlcRTC host interface is missing")
 	}
 	r.peer, err = netlink.NewHandleAt(netns.NsHandle(r.ns.Fd()), unix.NETLINK_ROUTE)
 	if err != nil {
