@@ -114,8 +114,8 @@ func inspectLegacyMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 // reports that an automatic cutover is available.
 type MigrationCheck struct {
 	Reason           string `json:"reason,omitempty"`
-	Available        bool    json:"available"`
-	ConfigCompatible bool    json:"configCompatible"`
+	Available        bool   `json:"available"`
+	ConfigCompatible bool   `json:"configCompatible"`
 	Clients          int    `json:"clients"`
 	Locations        int    `json:"locations"`
 	Advanced         int    `json:"advanced"`
