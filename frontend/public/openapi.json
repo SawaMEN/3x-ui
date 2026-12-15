@@ -7389,6 +7389,36 @@
         }
       }
     },
+    "/panel/api/olcrtc/migration/activate": {
+      "post": {
+        "tags": [
+          "OlcRTC"
+        ],
+        "summary": "Start asynchronous migration to the panel-managed OlcRTC runtime.",
+        "operationId": "post_panel_api_olcrtc_migration_activate",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/olcrtc/settings": {
       "get": {
         "tags": [
