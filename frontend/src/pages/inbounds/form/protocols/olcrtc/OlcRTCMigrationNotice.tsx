@@ -83,7 +83,11 @@ export default function OlcRTCMigrationNotice({
           <Flex justify="space-between" align="center" gap={8} wrap>
             <Typography.Text>{t('pages.inbounds.olcrtc.migrationCheckRuntime')}</Typography.Text>
             <Tag color={check.configCompatible ? 'blue' : 'warning'}>
-              {t(check.configCompatible ? 'pages.inbounds.olcrtc.migrationCheckAvailable' : 'pages.inbounds.olcrtc.migrationCheckPending')}
+              {t(
+                check.configCompatible
+                  ? 'pages.inbounds.olcrtc.migrationCheckAvailable'
+                  : 'pages.inbounds.olcrtc.migrationCheckPending',
+              )}
             </Tag>
           </Flex>
           <Typography.Text>{t('pages.inbounds.olcrtc.migrationRuntimePending')}</Typography.Text>
