@@ -11,6 +11,10 @@ import (
 func NewOlcRTCController(g *gin.RouterGroup) {
 	group := g.Group("/olcrtc")
 	group.GET("/status", func(c *gin.Context) { jsonObj(c, olcrtc.GetStatus(c.Request.Context()), nil) })
+	group.POST("/migration/prepare", func(c *gin.Context) {
+		result, err := olcrtc.PrepareMigration(c.Request.Context())
+		jsonObj(c, result, err)
+	})
 	group.GET("/settings", func(c *gin.Context) {
 		settings, err := olcrtc.GetSettings()
 		jsonObj(c, settings, err)

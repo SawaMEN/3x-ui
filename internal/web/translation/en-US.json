@@ -646,6 +646,12 @@
         "migrationCheckBlocked": "Issues: {count}",
         "migrationCheckRuntime": "Native service migration",
         "migrationCheckPending": "Not available",
+        "migrationPrepare": "Verify engine and prepare migration copy",
+        "migrationPreparationHint": "Creates a private, point-in-time copy. No services are stopped. An existing different copy is never overwritten.",
+        "migrationPrepareConfirm": "Verify OlcRTC and save a protected migration copy?",
+        "migrationPreparationFailed": "Migration preparation failed.",
+        "migrationPrepared": "Engine verified; copy prepared: {clients} clients, {rooms} rooms.",
+        "migrationPreparedHint": "Copy: /var/lib/3x-ui/olcrtc-migration/native-accounting.json. The live configuration may have changed since preparation. Manager remains active.",
         "migrationRuntimePending": "Configuration compatibility does not authorize cutover. Native runtime isolation, quota enforcement and service migration are incomplete. Manager is still required."
       },
       "form": {

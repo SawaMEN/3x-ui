@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router';
 import { OLCRTC_API, useOlcRTCStatus } from '@/api/olcrtc';
 import OlcRTCMigrationNotice from '@/pages/inbounds/form/protocols/olcrtc/OlcRTCMigrationNotice';
+import OlcRTCMigrationPreparation from '@/pages/inbounds/form/protocols/olcrtc/OlcRTCMigrationPreparation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -1095,6 +1096,11 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                   <OlcRTCMigrationNotice
                     check={olcRTCState.migrationCheck}
                     refresh={refetchOlcRTC}
+                  />
+                )}
+                {olcRTCState?.migrationCheck?.available && !olcRTCError && (
+                  <OlcRTCMigrationPreparation
+                    disabled={olcRTCState.busy || olcRTCState.migrationCheck.invalid !== 0}
                   />
                 )}
                 {job && (
