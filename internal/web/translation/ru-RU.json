@@ -639,6 +639,13 @@
         "migrationLegacyLayout": "Конфигурация использует устаревшую структуру, для которой требуется поддержка переноса.",
         "migrationNativeMetadata": "Источник содержит нативную историю учёта и не может считаться конфигурацией Manager.",
         "migrationInvalidConfiguration": "Некорректная структура конфигурации или идентификаторы клиентов.",
+        "migrationCheckRooms": "Совместимость настроек комнат",
+        "migrationCheckQuotas": "Квоты клиентов",
+        "migrationCheckEntries": "Целостность конфигурации",
+        "migrationCheckPassed": "Пройдено",
+        "migrationCheckBlocked": "Проблем: {count}",
+        "migrationCheckRuntime": "Переход на нативный сервис",
+        "migrationCheckPending": "Недоступно",
         "migrationRuntimePending": "Совместимость конфигурации не означает готовность к переключению. Изоляция комнат, применение квот и перенос сервисов не завершены. Manager всё ещё необходим."
       },
       "form": {

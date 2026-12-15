@@ -639,6 +639,13 @@
         "migrationLegacyLayout": "The configuration uses an older layout that needs migration support.",
         "migrationNativeMetadata": "The source contains native accounting history and cannot be treated as a legacy configuration.",
         "migrationInvalidConfiguration": "The configuration structure or client identifiers are invalid.",
+        "migrationCheckRooms": "Room configuration compatibility",
+        "migrationCheckQuotas": "Client quotas",
+        "migrationCheckEntries": "Configuration integrity",
+        "migrationCheckPassed": "Passed",
+        "migrationCheckBlocked": "Issues: {count}",
+        "migrationCheckRuntime": "Native service migration",
+        "migrationCheckPending": "Not available",
         "migrationRuntimePending": "Configuration compatibility does not authorize cutover. Native runtime isolation, quota enforcement and service migration are incomplete. Manager is still required."
       },
       "form": {

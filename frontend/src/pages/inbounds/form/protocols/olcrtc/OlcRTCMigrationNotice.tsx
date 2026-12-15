@@ -1,4 +1,4 @@
-import { Alert, Button, Flex, Typography } from 'antd';
+import { Alert, Button, Flex, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import type { OlcRTCStatus } from '@/api/olcrtc';
@@ -17,6 +17,12 @@ export default function OlcRTCMigrationNotice({
     nativeMetadata: 'pages.inbounds.olcrtc.migrationNativeMetadata',
     invalidConfiguration: 'pages.inbounds.olcrtc.migrationInvalidConfiguration',
   } as const;
+
+  const checks = [
+    { label: 'pages.inbounds.olcrtc.migrationCheckRooms', count: check.advanced },
+    { label: 'pages.inbounds.olcrtc.migrationCheckQuotas', count: check.limited },
+    { label: 'pages.inbounds.olcrtc.migrationCheckEntries', count: check.invalid },
+  ] as const;
 
   return (
     <Alert
@@ -53,6 +59,24 @@ export default function OlcRTCMigrationNotice({
                 })}
               </Typography.Text>
             )}
+          {check.available && (
+            <Flex vertical gap={4}>
+              {checks.map(({ label, count }) => (
+                <Flex key={label} justify="space-between" align="center" gap={8} wrap>
+                  <Typography.Text>{t(label)}</Typography.Text>
+                  <Tag color={count === 0 ? 'success' : 'warning'}>
+                    {count === 0
+                      ? t('pages.inbounds.olcrtc.migrationCheckPassed')
+                      : t('pages.inbounds.olcrtc.migrationCheckBlocked', { count })}
+                  </Tag>
+                </Flex>
+              ))}
+            </Flex>
+          )}
+          <Flex justify="space-between" align="center" gap={8} wrap>
+            <Typography.Text>{t('pages.inbounds.olcrtc.migrationCheckRuntime')}</Typography.Text>
+            <Tag color="warning">{t('pages.inbounds.olcrtc.migrationCheckPending')}</Tag>
+          </Flex>
           <Typography.Text>{t('pages.inbounds.olcrtc.migrationRuntimePending')}</Typography.Text>
         </Flex>
       }
