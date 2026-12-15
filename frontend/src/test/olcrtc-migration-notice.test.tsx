@@ -22,12 +22,12 @@ const compatible: NonNullable<OlcRTCStatus['migrationCheck']> = {
   invalid: 0,
 };
 
-test('shows passed configuration checks without claiming runtime migration is available', () => {
+test('shows passed configuration checks and reports compatible runtime migration', () => {
   const refresh = vi.fn().mockResolvedValue(undefined);
   render(<OlcRTCMigrationNotice check={compatible} refresh={refresh} />);
   const notice = within(screen.getByRole('alert'));
-  expect(notice.getAllByText('pages.inbounds.olcrtc.migrationCheckPassed')).toHaveLength(3);
-  expect(notice.getByText('pages.inbounds.olcrtc.migrationCheckPending')).toBeTruthy();
+  expect(notice.getAllByText('pages.inbounds.olcrtc.migrationCheckPassed')).toHaveLength(2);
+  expect(notice.getByText('pages.inbounds.olcrtc.migrationCheckAvailable')).toBeTruthy();
   fireEvent.click(notice.getByRole('button', { name: 'refresh' }));
   expect(refresh).toHaveBeenCalledOnce();
 });
@@ -36,11 +36,11 @@ test('distinguishes blocked checks and unavailable diagnostics', () => {
   const refresh = vi.fn().mockResolvedValue(undefined);
   const { rerender } = render(
     <OlcRTCMigrationNotice
-      check={{ ...compatible, configCompatible: false, limited: 2 }}
+      check={{ ...compatible, configCompatible: false, advanced: 2 }}
       refresh={refresh}
     />,
   );
-  expect(screen.getAllByText('pages.inbounds.olcrtc.migrationCheckPassed')).toHaveLength(2);
+  expect(screen.getAllByText('pages.inbounds.olcrtc.migrationCheckPassed')).toHaveLength(1);
   expect(screen.getByText('pages.inbounds.olcrtc.migrationCheckBlocked: 2')).toBeTruthy();
   rerender(
     <OlcRTCMigrationNotice
