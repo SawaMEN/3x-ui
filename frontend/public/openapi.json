@@ -7359,6 +7359,36 @@
         }
       }
     },
+    "/panel/api/olcrtc/migration/prepare": {
+      "post": {
+        "tags": [
+          "OlcRTC"
+        ],
+        "summary": "Verify the installed engine and save a private migration copy without switching services.",
+        "operationId": "post_panel_api_olcrtc_migration_prepare",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/olcrtc/settings": {
       "get": {
         "tags": [

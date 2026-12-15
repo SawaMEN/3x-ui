@@ -355,6 +355,12 @@ export const sections: readonly Section[] = [
         summary: 'Return OlcRTC engine and client versions, installation stage and service status.',
       },
       {
+        method: 'POST',
+        path: '/panel/api/olcrtc/migration/prepare',
+        summary:
+          'Verify the installed engine and save a private migration copy without switching services.',
+      },
+      {
         method: 'GET',
         path: '/panel/api/olcrtc/settings',
         summary: 'Read room defaults, supported providers and their Ghostlane transport.',
