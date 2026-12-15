@@ -77,7 +77,7 @@ func summarizeNativeQuotas(doc *roomDocument, now time.Time) (nativeQuotaSnapsho
 	}
 	result.Capacity = nativeCheckpointCapacity{
 		Used: len(checkpoints), Limit: maxNativeUsageCheckpoints,
-		Remaining: maxNativeUsageCheckpoints - len(checkpoints),
+		Remaining:       maxNativeUsageCheckpoints - len(checkpoints),
 		ArchivedRecords: len(archive), ArchiveLimit: maxNativeArchivedCheckpoints,
 	}
 	// Historical records remain necessary for replay protection, even

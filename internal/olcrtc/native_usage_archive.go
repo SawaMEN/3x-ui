@@ -66,71 +66,75 @@ func (d *roomDocument) archivedNativeCheckpoints() ([]nativeUsageCheckpoint, err
 // The caller must establish that deleted clients have no remaining owned
 // processes. This storage-only operation is not wired to production.
 func (s *nativeAccountingStore) archiveDeletedClientCheckpoints(ctx context.Context) (*roomDocument, error) {
-	return s.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
-		source, err := current.nativeAccountingSource()
-		if err != nil {
+	return s.mutate(ctx, prepareNativeUsageArchive)
+}
+
+// Prepare an immutable archive candidate independently of publication.
+// This permits recovery checks without replaying the transaction.
+func prepareNativeUsageArchive(current *roomDocument) (*roomDocument, error) {
+	source, err := current.nativeAccountingSource()
+	if err != nil {
+		return nil, err
+	}
+	if source == "" {
+		return current, nil
+	}
+	if _, err := current.accountNativeUsageFrom(source, nil); err != nil {
+		return nil, err
+	}
+	archive, err := current.archivedNativeCheckpoints()
+	if err != nil {
+		return nil, err
+	}
+	_, indices, err := current.clientRows()
+	if err != nil {
+		return nil, err
+	}
+	var checkpoints []nativeUsageCheckpoint
+	if raw := current.fields[nativeUsageField]; len(raw) != 0 {
+		if err := json.Unmarshal(raw, &checkpoints); err != nil {
 			return nil, err
 		}
-		if source == "" {
-			return current, nil
+	}
+	active := make([]nativeUsageCheckpoint, 0, len(checkpoints))
+	before := len(archive)
+	for _, cp := range checkpoints {
+		if _, configured := indices[cp.ClientID]; configured {
+			active = append(active, cp)
+		} else {
+			archive = append(archive, cp)
 		}
-		if _, err := current.accountNativeUsageFrom(source, nil); err != nil {
-			return nil, err
-		}
-		archive, err := current.archivedNativeCheckpoints()
-		if err != nil {
-			return nil, err
-		}
-		_, indices, err := current.clientRows()
-		if err != nil {
-			return nil, err
-		}
-		var checkpoints []nativeUsageCheckpoint
-		if raw := current.fields[nativeUsageField]; len(raw) != 0 {
-			if err := json.Unmarshal(raw, &checkpoints); err != nil {
-				return nil, err
-			}
-		}
-		active := make([]nativeUsageCheckpoint, 0, len(checkpoints))
-		before := len(archive)
-		for _, cp := range checkpoints {
-			if _, configured := indices[cp.ClientID]; configured {
-				active = append(active, cp)
-			} else {
-				archive = append(archive, cp)
-			}
-		}
-		if len(archive) == before {
-			return current, nil
-		}
-		if len(archive) > maxNativeArchivedCheckpoints {
-			return nil, errors.New("OlcRTC usage archive capacity exceeded")
-		}
-		fields := maps.Clone(current.fields)
-		fields[nativeUsageField], err = json.Marshal(active)
-		if err != nil {
-			return nil, err
-		}
-		fields[nativeUsageArchiveField], err = json.Marshal(archive)
-		if err != nil {
-			return nil, err
-		}
-		// Older ledgers may have inferred the source from live checkpoints.
-		fields[nativeUsageSourceField], err = json.Marshal(source)
-		if err != nil {
-			return nil, err
-		}
-		encoded, err := json.MarshalIndent(fields, "", "  ")
-		if err != nil {
-			return nil, err
-		}
-		next, err := parseRoomDocument(encoded)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := next.accountNativeUsageFrom(source, nil); err != nil {
-			return nil, err
-		}
-		return next, nil
-	})
+	}
+	if len(archive) == before {
+		return current, nil
+	}
+	if len(archive) > maxNativeArchivedCheckpoints {
+		return nil, errors.New("OlcRTC usage archive capacity exceeded")
+	}
+	fields := maps.Clone(current.fields)
+	fields[nativeUsageField], err = json.Marshal(active)
+	if err != nil {
+		return nil, err
+	}
+	fields[nativeUsageArchiveField], err = json.Marshal(archive)
+	if err != nil {
+		return nil, err
+	}
+	// Older ledgers may have inferred the source from live checkpoints.
+	fields[nativeUsageSourceField], err = json.Marshal(source)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	next, err := parseRoomDocument(encoded)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := next.accountNativeUsageFrom(source, nil); err != nil {
+		return nil, err
+	}
+	return next, nil
 }
