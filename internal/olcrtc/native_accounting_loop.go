@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// nativeAccountingCycle reports sanitized collection health. A successful
-// checkpoint is not a guarantee of final usage or hard quota enforcement.
+// nativeAccountingCycle reports sanitized accounting and maintenance health.
+// A successful cycle is not a guarantee of final usage or hard quota enforcement.
 type nativeAccountingCycle struct {
 	CheckedAt time.Time
 	Available bool
@@ -26,7 +26,13 @@ func (s *nativeConfigurationService) runAccountingLoop(ctx context.Context, inte
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	return runNativeAccountingCycles(ctx, ticker.C, timeout, func(cycleCtx context.Context) error {
-		_, err := s.supervisor.checkpointRunningRooms(cycleCtx, s.store)
+		if _, err := s.supervisor.checkpointRunningRooms(cycleCtx, s.store); err != nil {
+			return err
+		}
+		// Maintenance follows a successful checkpoint. It independently
+		// validates the latest configuration and process registry. A failed
+		// archive cannot undo a checkpoint that was already committed.
+		_, err := s.archiveRetiredClientHistory(cycleCtx)
 		return err
 	}, report)
 }

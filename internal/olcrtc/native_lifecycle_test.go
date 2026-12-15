@@ -65,3 +65,46 @@ func TestNativeLifecycleRetainsDurabilityFault(t *testing.T) {
 		t.Fatal("durability fault did not terminate lifecycle safely")
 	}
 }
+
+func TestNativeLifecycleArchivesRetiredHistoryAfterCheckpoint(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux directory durability")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store, err := openNativeAccountingStore(filepath.Join(t.TempDir(), "private"), testNativeRoomDocument(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.account([]nativeUsageSample{{ClientID: "alice", Generation: "run-1", Bytes: 75}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.deleteClient(ctx, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := newNativeRoomSupervisor(nil)
+	service := &nativeConfigurationService{store: store, supervisor: supervisor}
+	calls := 0
+	err = service.runLifecycle(ctx, time.Second, time.Second, 3*time.Second, func(cycle nativeAccountingCycle) {
+		calls++
+		if !cycle.Available {
+			t.Fatal("idle archive maintenance failed")
+		}
+		cancel()
+	})
+	if err != nil || calls != 1 || !supervisor.closed {
+		t.Fatalf("unexpected archive maintenance lifecycle: %v", err)
+	}
+	current, err := store.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := current.archivedNativeCheckpoints()
+	if err != nil || len(history) != 1 || history[0].Bytes != 75 {
+		t.Fatal("lifecycle did not retain archived history")
+	}
+	snapshot, err := summarizeNativeQuotas(current, time.Now())
+	if err != nil || snapshot.Capacity.Used != 0 || snapshot.Capacity.ArchivedRecords != 1 {
+		t.Fatal("lifecycle did not release active checkpoint capacity")
+	}
+}
