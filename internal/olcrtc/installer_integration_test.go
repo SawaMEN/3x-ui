@@ -453,10 +453,13 @@ func TestManagedMigrationLimitedClientSmoke(t *testing.T) {
 	}
 	status = GetStatus(ctx)
 	check = status.MigrationCheck
-	if check == nil || !check.Available || check.ConfigCompatible ||
+	if check == nil || !check.Available ||
 		check.Clients != 1 || check.Locations != 1 || check.Limited != 1 ||
 		check.Inactive != 1 || check.Invalid != 0 {
-		t.Fatal("preflight failed to identify an inactive limited client")
+		t.Fatalf("preflight failed to identify an inactive limited client: %+v", check)
+	}
+	if check.ConfigCompatible != nativeMigrationCanActivate(before) {
+		t.Fatal("preflight compatibility disagrees with native activation validation")
 	}
 	live, err := Live(ctx)
 	if err != nil || live.RunningCount != 0 || live.PeerCount != 0 {
