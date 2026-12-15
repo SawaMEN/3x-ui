@@ -273,7 +273,8 @@ func (r *nativeLinuxIsolationResources) configure(ctx context.Context, speed int
 	record := r.record
 	hostName, peerName, _ := nativeIsolationNames(record.Generation)
 	// The kernel creates the peer directly inside the anonymous namespace
-	// using its FD. The host alias is installed atomically with LinkAdd.
+	// using its FD. Some kernels ignore the alias during LinkAdd; verify
+	// the reciprocal peer indices before explicitly marking the host.
 	egress, err := r.host.LinkByName(record.Egress)
 	if err != nil || egress.Attrs().MTU < 576 || egress.Attrs().Flags&net.FlagUp == 0 {
 		return nil, nil, errors.New("OlcRTC egress interface changed before isolation")
@@ -286,21 +287,33 @@ func (r *nativeLinuxIsolationResources) configure(ctx context.Context, speed int
 	if err := r.host.LinkAdd(veth); err != nil {
 		return nil, nil, errors.New("cannot create dedicated OlcRTC veth pair")
 	}
+	r.peer, err = netlink.NewHandleAt(netns.NsHandle(r.ns.Fd()), unix.NETLINK_ROUTE)
+	if err != nil {
+		return nil, nil, errors.New("cannot inspect private OlcRTC namespace")
+	}
+	_ = r.peer.SetSocketTimeout(3 * time.Second)
+	host, err := r.host.LinkByName(hostName)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot inspect new OlcRTC host interface: %w", err)
+	}
+	peer, err := r.peer.LinkByName(peerName)
+	if err != nil || host.Type() != "veth" || peer.Type() != "veth" ||
+		host.Attrs().Index <= 0 || peer.Attrs().Index <= 0 ||
+		peer.Attrs().ParentIndex != host.Attrs().Index || host.Attrs().ParentIndex != peer.Attrs().Index {
+		return nil, nil, errors.New("cannot verify OlcRTC veth pair")
+	}
+	alias := nativeInterfaceAliasPrefix + record.Generation
+	if host.Attrs().Alias == "" {
+		if err := r.host.LinkSetAlias(host, alias); err != nil {
+			return nil, nil, fmt.Errorf("cannot mark owned OlcRTC host interface: %w", err)
+		}
+	}
 	host, exists, err := nativeIsolationLink(r.host, record)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot verify new OlcRTC host interface: %w", err)
 	}
 	if !exists {
 		return nil, nil, errors.New("new OlcRTC host interface is missing")
-	}
-	r.peer, err = netlink.NewHandleAt(netns.NsHandle(r.ns.Fd()), unix.NETLINK_ROUTE)
-	if err != nil {
-		return nil, nil, errors.New("cannot inspect private OlcRTC namespace")
-	}
-	_ = r.peer.SetSocketTimeout(3 * time.Second)
-	peer, err := r.peer.LinkByName(peerName)
-	if err != nil || peer.Type() != "veth" || peer.Attrs().ParentIndex != host.Attrs().Index {
-		return nil, nil, errors.New("cannot verify OlcRTC veth peer")
 	}
 	if err := r.peer.LinkSetAlias(peer, nativeInterfaceAliasPrefix+record.Generation); err != nil {
 		return nil, nil, errors.New("cannot mark owned OlcRTC veth peer")
