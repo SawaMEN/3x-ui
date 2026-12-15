@@ -11,6 +11,12 @@ export default function OlcRTCMigrationNotice({
   refresh: () => Promise<unknown>;
 }) {
   const { t } = useTranslation();
+  const unavailableMessage = {
+    sourceUnavailable: 'pages.inbounds.olcrtc.migrationSourceUnavailable',
+    legacyLayout: 'pages.inbounds.olcrtc.migrationLegacyLayout',
+    nativeMetadata: 'pages.inbounds.olcrtc.migrationNativeMetadata',
+    invalidConfiguration: 'pages.inbounds.olcrtc.migrationInvalidConfiguration',
+  } as const;
 
   return (
     <Alert
@@ -29,7 +35,10 @@ export default function OlcRTCMigrationNotice({
                   inactive: check.inactive,
                   invalid: check.invalid,
                 })
-              : t('pages.inbounds.olcrtc.migrationUnavailable')}
+              : t(
+                  (check.reason && unavailableMessage[check.reason]) ||
+                    'pages.inbounds.olcrtc.migrationUnavailable',
+                )}
           </Typography.Text>
           {check.available &&
             check.limited > 0 &&

@@ -31,6 +31,7 @@ export type OlcRTCStatus = {
   migrationCheck?: {
     available: boolean;
     configCompatible: boolean;
+    reason?: 'sourceUnavailable' | 'legacyLayout' | 'nativeMetadata' | 'invalidConfiguration';
     clients: number;
     locations: number;
     advanced: number;

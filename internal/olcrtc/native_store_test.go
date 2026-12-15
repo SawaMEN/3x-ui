@@ -166,3 +166,27 @@ func TestNativeMigrationQuotaBreakdownCountsOverlappingLimits(t *testing.T) {
 		t.Fatalf("incorrect quota breakdown: %+v", report)
 	}
 }
+
+func TestMigrationCheckReturnsSanitizedReasonCodes(t *testing.T) {
+	for _, tc := range []struct {
+		raw    string
+		reason string
+	}{
+		{raw: `{}`, reason: "legacyLayout"},
+		{raw: `{"clients":null}`, reason: "legacyLayout"},
+		{raw: `{"clients":[],"locations":[{}]}`, reason: "legacyLayout"},
+		{raw: `{"clients":[],"_3xui_usage_archived_checkpoints":null}`, reason: "nativeMetadata"},
+		{raw: `{"clients":[{"client-id":"duplicate"},{"client-id":"duplicate"}]}`, reason: "invalidConfiguration"},
+		{raw: `{"clients":[]}`},
+	} {
+		doc, err := parseRoomDocument([]byte(tc.raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		check := migrationCheckForDocument(doc, time.Now())
+		if check.Reason != tc.reason || check.Available != (tc.reason == "") ||
+			check.ConfigCompatible != (tc.reason == "") {
+			t.Fatalf("unexpected migration check: %+v", check)
+		}
+	}
+}

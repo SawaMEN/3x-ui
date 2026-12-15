@@ -635,6 +635,10 @@
         "migrationSummary": "Clients: {clients}; rooms: {rooms}; advanced rooms: {advanced}; clients with quotas: {limited}; inactive clients: {inactive}; invalid entries: {invalid}.",
         "migrationQuotaBreakdown": "Clients with speed limits: {speed}; traffic limits: {traffic}; expiration dates: {expiry}. A client may have several limits.",
         "migrationUnavailable": "Configuration could not be inspected.",
+        "migrationSourceUnavailable": "The Manager configuration is unavailable or could not be read.",
+        "migrationLegacyLayout": "The configuration uses an older layout that needs migration support.",
+        "migrationNativeMetadata": "The source contains native accounting history and cannot be treated as a legacy configuration.",
+        "migrationInvalidConfiguration": "The configuration structure or client identifiers are invalid.",
         "migrationRuntimePending": "Configuration compatibility does not authorize cutover. Native runtime isolation, quota enforcement and service migration are incomplete. Manager is still required."
       },
       "form": {

@@ -7,6 +7,12 @@ import (
 	"time"
 )
 
+var (
+	errMigrationClientList     = errors.New("OlcRTC configuration has no explicit client list")
+	errMigrationLegacyLayout   = errors.New("legacy OlcRTC location layout requires migration support")
+	errMigrationNativeMetadata = errors.New("migration source already contains native accounting metadata")
+)
+
 // The preflight is intentionally read-only. It distinguishes stored quota
 // eligibility from actual enforcement, which is not yet available natively.
 type nativeMigrationReport struct {
@@ -34,12 +40,12 @@ func inspectNativeMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 	// Older configurations may store rooms outside the client list.
 	raw, exists := d.fields["clients"]
 	if !exists || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return report, errors.New("OlcRTC configuration has no explicit client list")
+		return report, errMigrationClientList
 	}
 	if raw := d.fields["locations"]; len(raw) != 0 {
 		var legacy []json.RawMessage
 		if err := json.Unmarshal(raw, &legacy); err != nil || len(legacy) != 0 {
-			return report, errors.New("legacy OlcRTC location layout requires migration support")
+			return report, errMigrationLegacyLayout
 		}
 	}
 	if _, _, err := d.clientRows(); err != nil {
@@ -93,13 +99,13 @@ func inspectLegacyMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 		return report, err
 	}
 	if _, ok := d.fields[nativeUsageField]; ok {
-		return report, errors.New("migration source already contains native checkpoints")
+		return report, errMigrationNativeMetadata
 	}
 	if _, ok := d.fields[nativeUsageArchiveField]; ok {
-		return report, errors.New("migration source already contains native usage archive")
+		return report, errMigrationNativeMetadata
 	}
 	if _, ok := d.fields[nativeUsageSourceField]; ok {
-		return report, errors.New("migration source already contains native accounting metadata")
+		return report, errMigrationNativeMetadata
 	}
 	return report, nil
 }
@@ -107,17 +113,18 @@ func inspectLegacyMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 // MigrationCheck is a sanitized configuration-only assessment. It never
 // reports that an automatic cutover is available.
 type MigrationCheck struct {
-	Available        bool `json:"available"`
-	ConfigCompatible bool `json:"configCompatible"`
-	Clients          int  `json:"clients"`
-	Locations        int  `json:"locations"`
-	Advanced         int  `json:"advanced"`
-	Limited          int  `json:"limited"`
-	Speed            int  `json:"speed"`
-	Traffic          int  `json:"traffic"`
-	Expiry           int  `json:"expiry"`
-	Inactive         int  `json:"inactive"`
-	Invalid          int  `json:"invalid"`
+	Reason           string `json:"reason,omitempty"`
+	Available        bool    json:"available"`
+	ConfigCompatible bool    json:"configCompatible"`
+	Clients          int    `json:"clients"`
+	Locations        int    `json:"locations"`
+	Advanced         int    `json:"advanced"`
+	Limited          int    `json:"limited"`
+	Speed            int    `json:"speed"`
+	Traffic          int    `json:"traffic"`
+	Expiry           int    `json:"expiry"`
+	Inactive         int    `json:"inactive"`
+	Invalid          int    `json:"invalid"`
 }
 
 func readMigrationCheck() *MigrationCheck {
@@ -127,11 +134,23 @@ func readMigrationCheck() *MigrationCheck {
 	defer operationMu.RUnlock()
 	doc, err := loadRoomDocument(configPath)
 	if err != nil {
-		return &MigrationCheck{}
+		return &MigrationCheck{Reason: "sourceUnavailable"}
 	}
-	report, err := inspectLegacyMigration(doc, time.Now())
+	return migrationCheckForDocument(doc, time.Now())
+}
+
+// Return only stable diagnostic codes, never raw errors or file contents.
+func migrationCheckForDocument(doc *roomDocument, now time.Time) *MigrationCheck {
+	report, err := inspectLegacyMigration(doc, now)
 	if err != nil {
-		return &MigrationCheck{}
+		reason := "invalidConfiguration"
+		switch {
+		case errors.Is(err, errMigrationClientList), errors.Is(err, errMigrationLegacyLayout):
+			reason = "legacyLayout"
+		case errors.Is(err, errMigrationNativeMetadata):
+			reason = "nativeMetadata"
+		}
+		return &MigrationCheck{Reason: reason}
 	}
 	return &MigrationCheck{
 		Available: true, ConfigCompatible: report.ready(),
