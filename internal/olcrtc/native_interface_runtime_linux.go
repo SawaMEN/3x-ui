@@ -80,7 +80,7 @@ func prepareNativeInterfaceService(ctx context.Context, store *nativeAccountingS
 
 // One owned lifecycle entry point for the concrete driver. After preparation,
 // repeat the fresh legacy observation and engine verification before startup.
-// This helper does not authorize or implement a production cutover. It never
+// The panel cutover decides ownership before calling the prepared runtime. It never
 // releases the runtime lease while any failed stop remains tracked.
 func (p *nativePreparedService) runInterfaceLifecycle(ctx context.Context, startupTimeout, interval, checkpointTimeout, shutdownTimeout time.Duration, report func(nativeAccountingCycle)) error {
 	if p == nil || p.release == nil || p.service == nil || p.interfaceDriver == nil || p.legacyStopped == nil || startupTimeout <= 0 || interval < time.Second || checkpointTimeout <= 0 || checkpointTimeout > interval || shutdownTimeout <= checkpointTimeout {

@@ -10,7 +10,7 @@ import (
 // archiveRetiredClientHistory coordinates maintenance with the local process
 // registry and the latest stored document. Even a stopped but retained room
 // entry blocks retirement: its lifecycle cleanup may not have finished.
-// This does not start or stop rooms or authorize migration.
+// The native accounting cycle invokes it after successful collection.
 func (s *nativeConfigurationService) archiveRetiredClientHistory(ctx context.Context) (*roomDocument, error) {
 	if s == nil || s.supervisor == nil || s.store == nil {
 		return nil, errors.New("native OlcRTC archive maintenance is unavailable")

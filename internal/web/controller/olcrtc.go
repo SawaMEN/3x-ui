@@ -32,6 +32,7 @@ func NewOlcRTCController(g *gin.RouterGroup) {
 		status, err := olcrtc.Live(c.Request.Context())
 		jsonObj(c, status, err)
 	})
+	group.POST("/migration/activate", func(c *gin.Context) { jsonObj(c, gin.H{"started": true}, olcrtc.Start("migrate")) })
 	group.POST("/install", func(c *gin.Context) { jsonObj(c, gin.H{"started": true}, olcrtc.Start("install")) })
 	group.POST("/update", func(c *gin.Context) { jsonObj(c, gin.H{"started": true}, olcrtc.Start("update")) })
 	group.POST("/remove", func(c *gin.Context) { jsonObj(c, gin.H{"started": true}, olcrtc.Start("remove")) })

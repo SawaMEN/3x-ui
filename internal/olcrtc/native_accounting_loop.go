@@ -13,9 +13,9 @@ type nativeAccountingCycle struct {
 	Available bool
 }
 
-// runAccountingLoop is owned by the future native service lifecycle. The
+// runAccountingLoop is owned by the native service lifecycle. The
 // caller supplies its lifetime context and waits for return on shutdown.
-// No goroutine is started here and no production startup calls it yet.
+// No goroutine is started here; the panel lifecycle owns the caller.
 func (s *nativeConfigurationService) runAccountingLoop(ctx context.Context, interval, timeout time.Duration, report func(nativeAccountingCycle)) error {
 	if s == nil || s.store == nil || s.supervisor == nil {
 		return errors.New("native OlcRTC accounting is unavailable")
@@ -37,7 +37,13 @@ func (s *nativeConfigurationService) runAccountingLoop(ctx context.Context, inte
 		// validates the latest configuration and process registry. A failed
 		// archive cannot undo a checkpoint that was already committed.
 		_, err := s.archiveRetiredClientHistory(cycleCtx)
-		return err
+		if err != nil {
+			return err
+		}
+		if s.interfaceRepair != nil {
+			return s.interfaceRepair(cycleCtx)
+		}
+		return nil
 	}, report)
 }
 

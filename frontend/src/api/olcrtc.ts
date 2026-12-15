@@ -5,6 +5,8 @@ import type { Client, LiveSummary, Settings } from '@/pages/inbounds/form/protoc
 export const OLCRTC_API = '/panel/api/olcrtc';
 
 export type OlcRTCStatus = {
+  native?: boolean;
+  migrationPending?: boolean;
   installed: boolean;
   managed: boolean;
   running: boolean;
@@ -14,7 +16,7 @@ export type OlcRTCStatus = {
   supported: boolean;
   unsupportedReason?: string;
   busy: boolean;
-  operation?: 'install' | 'update' | 'remove' | 'restart';
+  operation?: 'install' | 'update' | 'remove' | 'restart' | 'migrate';
   stage?: string;
   error?: string;
   engineVersion: string;

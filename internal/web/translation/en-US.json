@@ -656,7 +656,9 @@
         "migrationPreparationFailed": "Migration preparation failed.",
         "migrationPrepared": "Engine verified; copy prepared: {clients} clients, {rooms} rooms.",
         "migrationPreparedHint": "Copies are kept in /var/lib/3x-ui/olcrtc-migration/snapshots/. The live configuration may have changed since preparation. Manager is not stopped.",
-        "migrationRuntimePending": "Configuration compatibility does not authorize cutover. Native runtime isolation, quota enforcement and service migration are incomplete. Manager is still required."
+        "migrationRuntimePending": "The panel revalidates the configuration, stops Manager and preserves its final saved counters before activation. Open component settings to migrate.",
+        "migrationCheckAvailable": "Checked on activation",
+        "nativeRunningUnknownPeers": "Running · session count unavailable"
       },
       "form": {
         "autoFill": "Auto Fill",
@@ -2070,6 +2072,12 @@
         "restartFailed": "Could not restart OlcRTC.",
         "externalInstallation": "Installed outside 3x-ui",
         "migration": "Update to OlcRTC {version} available. After updating, connect with a client that supports OLC2.",
+        "nativeRuntime": "Managed by panel",
+        "migrationNativeAvailable": "Native OlcRTC management is available",
+        "migrationInterrupted": "Migration interrupted. Retry activation to continue.",
+        "migrationActivateConfirm": "Move OlcRTC into the panel? Existing rooms will stop, configuration will be preserved and Manager removed after native startup.",
+        "migrationActivate": "Migrate to panel",
+        "migrationActivateFailed": "Could not start OlcRTC migration.",
         "operationStarted": "OlcRTC operation started. Its status updates automatically.",
         "removeStarted": "OlcRTC removal started. Client settings are kept for reinstallation.",
         "removeConfirm": "This stops OlcRTC and removes its binaries. Client data is kept.",

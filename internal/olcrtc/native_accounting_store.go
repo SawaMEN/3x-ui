@@ -14,7 +14,7 @@ import (
 // The native accounting store is deliberately separate from the legacy
 // Manager's configuration. A stable lock file serializes the whole read/
 // modify/publish transaction across separately opened handles and processes.
-// The store is not opened by production startup yet.
+// The panel opens this store only in its durable native mode.
 type nativeAccountingStore struct {
 	path string
 }

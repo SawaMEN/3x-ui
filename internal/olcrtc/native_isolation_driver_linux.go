@@ -398,11 +398,18 @@ func (d nativeLinuxIsolatedDriver) StartIsolated(ctx context.Context, plan nativ
 	}
 	resources := &nativeLinuxIsolationResources{dir: dir, record: record, host: host}
 	p := &nativeGuardedRoomProcess{cleanup: resources.cleanup}
+	admitted := false
 	fail := func(cause error) (nativeIsolatedRoomProcess, error) {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		if p.guard != nil {
 			_ = p.guard.quiesce(stopCtx)
+		}
+		// Once the launch gate may have opened, the caller must retain
+		// the interface for a final wire checkpoint, even on failed
+		// readiness. Never destroy possibly unaccounted counters here.
+		if admitted {
+			return p, cause
 		}
 		if err := p.Stop(stopCtx); err != nil {
 			return p, errors.Join(cause, err)
@@ -468,6 +475,7 @@ func (d nativeLinuxIsolatedDriver) StartIsolated(ctx context.Context, plan nativ
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
+	admitted = true
 	if _, err := gate.WriteString("start\n"); err != nil {
 		return fail(errors.New("cannot admit isolated OlcRTC engine"))
 	}

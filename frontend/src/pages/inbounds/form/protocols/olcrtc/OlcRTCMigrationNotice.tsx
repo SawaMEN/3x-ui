@@ -20,7 +20,6 @@ export default function OlcRTCMigrationNotice({
 
   const checks = [
     { label: 'pages.inbounds.olcrtc.migrationCheckRooms', count: check.advanced },
-    { label: 'pages.inbounds.olcrtc.migrationCheckQuotas', count: check.limited },
     { label: 'pages.inbounds.olcrtc.migrationCheckEntries', count: check.invalid },
   ] as const;
 
@@ -83,7 +82,9 @@ export default function OlcRTCMigrationNotice({
           )}
           <Flex justify="space-between" align="center" gap={8} wrap>
             <Typography.Text>{t('pages.inbounds.olcrtc.migrationCheckRuntime')}</Typography.Text>
-            <Tag color="warning">{t('pages.inbounds.olcrtc.migrationCheckPending')}</Tag>
+            <Tag color={check.configCompatible ? 'blue' : 'warning'}>
+              {t(check.configCompatible ? 'pages.inbounds.olcrtc.migrationCheckAvailable' : 'pages.inbounds.olcrtc.migrationCheckPending')}
+            </Tag>
           </Flex>
           <Typography.Text>{t('pages.inbounds.olcrtc.migrationRuntimePending')}</Typography.Text>
         </Flex>

@@ -9,16 +9,16 @@ import (
 )
 
 // nativeConfigurationService coordinates configuration storage and local
-// process metadata. It is intentionally not registered in the production
-// controller. Edits which require a process change need final accounting
-// and lifecycle recovery before they can be enabled.
+// process metadata. The panel-facing interface runtime uses coordinated
+// edits with final accounting; legacy payload-only helpers remain restricted.
 type nativeConfigurationService struct {
 	store      *nativeAccountingStore
 	supervisor *nativeRoomSupervisor
 	root       string
 	// Non-empty only for a verified isolated driver using wire counters.
 	// The engine-payload lifecycle remains the default until cutover.
-	interfaceRoot string
+	interfaceRoot   string
+	interfaceRepair func(context.Context) error
 
 	lifecycleMu      sync.Mutex
 	lifecycleStarted bool

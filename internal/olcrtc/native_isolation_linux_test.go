@@ -284,8 +284,21 @@ func TestNativeLinuxIsolatedDriverKernel(t *testing.T) {
 	}
 	driver.engine = "/bin/false"
 	failed, err := driver.StartIsolated(ctx, plan)
-	if err == nil || failed != nil {
-		t.Fatal("failed startup did not clean up")
+	if err == nil {
+		t.Fatal("failed startup unexpectedly succeeded")
+	}
+	if failed != nil {
+		if err := failed.quiesceQuotaInterface(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, name, index := failed.quotaInterface(); index != 0 {
+			if _, err := readNativeInterfaceCounters("/sys/class/net", name, index); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := failed.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) != 0 {

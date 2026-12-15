@@ -353,3 +353,23 @@ main() {
 	# binaries, unit, clients, credentials, revision, active/enabled state.
 	commit_install
 }
+
+# Production native path: stage the pinned engine only. The panel owns
+# deployment, client data, lifecycle and the durable migration decision.
+native_build() {
+	need_root
+	umask 077
+	stage packages
+	install_packages
+	work="$NATIVE_BUILD_DIR"
+	stage toolchain
+	managed_toolchain
+	stage sources
+	managed_sources "$OLCRTC_REPO" "$OLCRTC_REF" "$work/server-src"
+	build_engine "$work/server-src" "$work/olcrtc"
+	local digest
+	digest="$(sha256sum "$work/olcrtc")"
+	printf '%s|%s\n' "$OLCRTC_REF" "${digest%% *}" > "$work/engine-revision"
+	chmod 0600 "$work/engine-revision"
+	stage complete
+}

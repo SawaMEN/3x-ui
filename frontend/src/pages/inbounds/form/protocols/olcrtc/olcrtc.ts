@@ -82,6 +82,7 @@ export type LiveClient = {
   id: string;
   running: boolean;
   peerCount: number;
+  peerCountAvailable?: boolean;
   failedCount: number;
   quota?: Quota;
 };

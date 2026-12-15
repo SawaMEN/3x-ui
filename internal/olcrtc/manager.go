@@ -1,4 +1,5 @@
-// Package olcrtc manages the Ghostlane olcRTC engine and its local manager.
+// Package olcrtc manages the Ghostlane olcRTC engine directly in the panel.
+// The legacy Manager methods remain for transition from existing deployments.
 // It never modifies the panel's sing-box core or inbound configuration.
 package olcrtc
 
@@ -45,6 +46,8 @@ const (
 )
 
 type Status struct {
+	Native            bool                `json:"native"`
+	MigrationPending  bool                `json:"migrationPending,omitempty"`
 	Installed         bool                `json:"installed"`
 	Managed           bool                `json:"managed"`
 	Running           bool                `json:"running"`
@@ -125,9 +128,10 @@ type ClientInput struct {
 }
 
 var (
-	idPattern   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
-	operationMu sync.RWMutex
-	state       = struct {
+	idPattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+	operationMu  sync.RWMutex
+	nativeEditMu sync.Mutex
+	state        = struct {
 		sync.Mutex
 		busy         bool
 		operation    string
@@ -176,6 +180,16 @@ func installerPackageManager() string {
 }
 
 func installed() bool {
+	if mode := nativePanelMode(); mode != "" {
+		if mode == "pending" {
+			return true
+		}
+		if mode != "active" {
+			return false
+		}
+		info, err := os.Stat(nativePanelEngine())
+		return err == nil && info.Mode().IsRegular()
+	}
 	a, e := os.Stat(filepath.Join(binDir, "olcrtc"))
 	if e != nil || a.IsDir() {
 		return false
@@ -264,7 +278,17 @@ func GetStatus(ctx context.Context) Status {
 	// Only reviewed source and patch revisions are installable.
 	latest := supportedRevision()
 	result.AvailableVersion = revisionLabel(latest)
-	if result.Installed {
+	mode := nativePanelMode()
+	if mode != "" {
+		result.Native = true
+		result.MigrationPending = mode == "pending"
+		result.Managed = mode == "active" || mode == "pending" || mode == "removed"
+		result.AvailableVersion = "olcRTC " + serverVersion
+		result.Running = mode == "active" && nativePanelRunning()
+		result.Revisions, result.InstalledVersion = recordNativePanelEngine()
+		result.UpdateAvailable = mode == "pending" || (mode == "active" && (result.Revisions == nil || result.Revisions.EngineUpdateAvailable))
+		result.NeedsMigration = mode == "pending"
+	} else if result.Installed {
 		check, cancel := context.WithTimeout(ctx, 3*time.Second)
 		output, err := run(check, "systemctl", "is-active", "olcrtc-manager")
 		cancel()
@@ -275,13 +299,16 @@ func GetStatus(ctx context.Context) Status {
 		result.Managed = result.Revisions != nil
 		if result.Managed {
 			result.UpdateAvailable = result.Revisions.EngineUpdateAvailable || result.Revisions.ManagerUpdateAvailable
-			result.NeedsMigration = result.Revisions.EngineUpdateAvailable
+			result.NeedsMigration = true
 		}
 	}
 	state.Lock()
 	result.Busy = state.busy
 	result.Operation = state.operation
 	result.Error = state.lastError
+	if mode == "invalid" && result.Error == "" {
+		result.Error = "OlcRTC native mode journal is invalid; manual recovery required"
+	}
 	progressPath := state.progressPath
 	state.Unlock()
 	if result.Busy && progressPath != "" {
@@ -292,7 +319,7 @@ func GetStatus(ctx context.Context) Status {
 			}
 		}
 	}
-	if result.Installed && result.Managed && !result.Busy {
+	if mode == "" && result.Installed && result.Managed && !result.Busy {
 		result.MigrationCheck = readMigrationCheck()
 	}
 	return result
@@ -308,7 +335,10 @@ func OperationBusy() bool {
 // Start launches a single long-running installation operation; the HTTP request
 // returns immediately and the UI polls status. No user-controlled commands.
 func Start(operation string) error {
-	if operation != "install" && operation != "update" && operation != "remove" && operation != "restart" {
+	if panelRuntimeContext.Err() != nil {
+		return errors.New("OlcRTC panel is shutting down")
+	}
+	if operation != "install" && operation != "update" && operation != "remove" && operation != "restart" && operation != "migrate" {
 		return errors.New("unknown OlcRTC operation")
 	}
 	if operation != "remove" {
@@ -328,10 +358,20 @@ func Start(operation string) error {
 	go func() {
 		operationMu.Lock()
 		defer operationMu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Minute)
+		ctx, cancel := context.WithTimeout(panelRuntimeContext, 35*time.Minute)
 		defer cancel()
 		var err error
-		if err = recoverPending(ctx); err == nil {
+		mode := nativePanelMode()
+		if mode != "" || operation == "migrate" || ((operation == "install" || operation == "update") && !installed()) {
+			// A legacy installer transaction must be recovered before any
+			// cutover. Native mode never runs Manager deployment code.
+			if mode == "" {
+				err = recoverPending(ctx)
+			}
+			if err == nil {
+				err = nativePanelOperation(ctx, operation)
+			}
+		} else if err = recoverPending(ctx); err == nil {
 			switch operation {
 			case "remove":
 				err = remove(ctx)
@@ -345,7 +385,7 @@ func Start(operation string) error {
 					}
 				}
 			default:
-				err = install(ctx)
+				err = install(ctx) // compatibility update before explicit migration
 			}
 		}
 		state.Lock()
@@ -528,7 +568,13 @@ func remove(ctx context.Context) error {
 }
 
 func readConfig() (clientConfig, error) {
-	doc, err := loadRoomDocument(configPath)
+	var doc *roomDocument
+	var err error
+	if nativePanelMode() != "" {
+		doc, err = nativePanelDocument()
+	} else {
+		doc, err = loadRoomDocument(configPath)
+	}
 	if err != nil {
 		return clientConfig{}, err
 	}
@@ -718,12 +764,13 @@ type LiveStatus struct {
 	Clients      []LiveClient `json:"clients"`
 }
 type LiveClient struct {
-	ID            string `json:"id"`
-	Running       bool   `json:"running"`
-	PeerCount     int    `json:"peerCount"`
-	LocationCount int    `json:"locationCount"`
-	FailedCount   int    `json:"failedCount"`
-	Quota         *Quota `json:"quota,omitempty"`
+	PeerCountAvailable *bool  `json:"peerCountAvailable,omitempty"`
+	ID                 string `json:"id"`
+	Running            bool   `json:"running"`
+	PeerCount          int    `json:"peerCount"`
+	LocationCount      int    `json:"locationCount"`
+	FailedCount        int    `json:"failedCount"`
+	Quota              *Quota `json:"quota,omitempty"`
 }
 
 func Live(ctx context.Context) (LiveStatus, error) {
@@ -731,6 +778,9 @@ func Live(ctx context.Context) (LiveStatus, error) {
 		return LiveStatus{}, err
 	}
 	defer operationMu.RUnlock()
+	if nativePanelMode() != "" {
+		return nativePanelLive(ctx)
+	}
 	body, err := apiResponse(ctx, http.MethodGet, "/api/state", nil)
 	if err != nil {
 		return LiveStatus{}, err
@@ -801,6 +851,10 @@ func CreateClient(ctx context.Context, input ClientInput) (ClientInput, error) {
 		return input, err
 	}
 	defer operationMu.RUnlock()
+	if nativePanelMode() != "" {
+		nativeEditMu.Lock()
+		defer nativeEditMu.Unlock()
+	}
 	if err := ensureClientID(&input); err != nil {
 		return input, err
 	}
@@ -809,6 +863,20 @@ func CreateClient(ctx context.Context, input ClientInput) (ClientInput, error) {
 		return input, err
 	}
 	if err := prepareRoom(ctx, &input, defaults); err != nil {
+		return input, err
+	}
+	if nativePanelMode() != "" {
+		loc, err := nativeLocationFromInput(input)
+		if err != nil {
+			return ClientInput{}, err
+		}
+		client := Client{ID: input.ClientID, Refresh: input.Refresh, Locations: []Location{loc}}
+		if input.Quota != nil {
+			client.Quota = *input.Quota
+			client.Quota.UsedBytes = 0
+			client.Quota.UsedGB = 0
+		}
+		err = nativePanelEdit(ctx, input.ClientID, func(d *roomDocument) (*roomDocument, error) { return d.createNativeClient(client) })
 		return input, err
 	}
 	if err := api(ctx, http.MethodPost, "/api/clients", input); err != nil {
@@ -822,6 +890,10 @@ func UpdateClient(ctx context.Context, id string, input ClientInput) (ClientInpu
 		return input, err
 	}
 	defer operationMu.RUnlock()
+	if nativePanelMode() != "" {
+		nativeEditMu.Lock()
+		defer nativeEditMu.Unlock()
+	}
 	if !idPattern.MatchString(id) {
 		return input, errors.New("invalid client ID")
 	}
@@ -840,6 +912,14 @@ func UpdateClient(ctx context.Context, id string, input ClientInput) (ClientInpu
 	if err := prepareRoom(ctx, &input, defaults); err != nil {
 		return input, err
 	}
+	if nativePanelMode() != "" {
+		loc, err := nativeLocationFromInput(input)
+		if err != nil {
+			return ClientInput{}, err
+		}
+		err = nativePanelEdit(ctx, id, func(d *roomDocument) (*roomDocument, error) { return d.updateNativeClient(id, loc, input.Quota) })
+		return input, err
+	}
 	if err := api(ctx, http.MethodPut, "/api/clients/"+id, input); err != nil {
 		return ClientInput{}, err
 	}
@@ -855,12 +935,24 @@ func prepareRoom(ctx context.Context, input *ClientInput, defaults Defaults) err
 	}
 	provider, _ := findProvider(input.Carrier)
 	hasRoomOptions := input.Options != nil && *input.Options != (RoomOptions{})
-	if (provider.RequiresUpdate || hasRoomOptions) && readRevisions() != supportedRevision() {
+	current := readRevisions() == supportedRevision()
+	if nativePanelMode() != "" {
+		rev, _ := recordNativePanelEngine()
+		current = rev != nil && !rev.EngineUpdateAvailable && nativePanelMode() == "active"
+		if !current {
+			return errors.New("OlcRTC native engine is not ready; complete installation or update")
+		}
+	}
+	if (provider.RequiresUpdate || hasRoomOptions) && !current {
 		return fmt.Errorf("update OlcRTC to %s before using this provider or these room options", serverVersion)
 	}
 	if input.RoomID == "" {
-		if err := api(ctx, http.MethodGet, "/api/settings", nil); err != nil {
-			return err
+		if nativePanelMode() == "" {
+			if err := api(ctx, http.MethodGet, "/api/settings", nil); err != nil {
+				return err
+			}
+		} else if !nativePanelRunning() {
+			return errors.New("OlcRTC native runtime is not running")
 		}
 		room, err := generateJazzRoom(ctx, input.DNS)
 		if err != nil {
@@ -876,8 +968,15 @@ func DeleteClient(ctx context.Context, id string) error {
 		return err
 	}
 	defer operationMu.RUnlock()
+	if nativePanelMode() != "" {
+		nativeEditMu.Lock()
+		defer nativeEditMu.Unlock()
+	}
 	if !idPattern.MatchString(id) {
 		return errors.New("invalid client ID")
+	}
+	if nativePanelMode() != "" {
+		return nativePanelEdit(ctx, id, func(d *roomDocument) (*roomDocument, error) { return d.deleteNativeClient(id) })
 	}
 	return api(ctx, http.MethodDelete, "/api/clients/"+id, nil)
 }
@@ -887,8 +986,15 @@ func RotateKey(ctx context.Context, id string) error {
 		return err
 	}
 	defer operationMu.RUnlock()
+	if nativePanelMode() != "" {
+		nativeEditMu.Lock()
+		defer nativeEditMu.Unlock()
+	}
 	if !idPattern.MatchString(id) {
 		return errors.New("invalid client ID")
+	}
+	if nativePanelMode() != "" {
+		return nativePanelEdit(ctx, id, func(d *roomDocument) (*roomDocument, error) { return d.rotateNativeClientKey(id) })
 	}
 	return api(ctx, http.MethodPost, "/api/actions/rotate-key", map[string]string{"client_id": id})
 }

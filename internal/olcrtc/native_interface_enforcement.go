@@ -25,6 +25,7 @@ type nativeIsolatedRoomProcess interface {
 }
 
 var errNativeInterfaceQuotaUnsafe = errors.New("native OlcRTC interface quota enforcement unavailable; admission closed")
+var errNativeFinalAccounting = errors.New("native OlcRTC final accounting or resource retirement could not be verified")
 
 // Validate the full owned registry against the saved configuration, not
 // only rooms that happen to publish counters. A missing measurement or an
@@ -214,5 +215,9 @@ func (s *nativeRoomSupervisor) shutdownInterfacesLocked(ctx context.Context, sto
 		_, checkpointErr = s.checkpointInterfacesLocked(checkpointCtx, store, root, time.Now())
 		cancel()
 	}
-	return errors.Join(quiesceErr, checkpointErr, s.shutdownLocked(ctx))
+	err := errors.Join(quiesceErr, checkpointErr, s.shutdownLocked(ctx))
+	if err != nil {
+		return errors.Join(errNativeFinalAccounting, err)
+	}
+	return nil
 }

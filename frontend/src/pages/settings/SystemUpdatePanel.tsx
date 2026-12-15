@@ -708,6 +708,21 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
     }
   };
 
+  const migrateOlcRTC = async () => {
+    setDependencyBusy('olcrtc');
+    try {
+      const response = await HttpUtil.post(`${OLCRTC_API}/migration/activate`, undefined, { silent: true });
+      if (!response.success) {
+        throw new Error(response.msg || t('pages.settings.olcrtc.migrationActivateFailed'));
+      }
+      await refetchOlcRTC();
+    } catch (error) {
+      messageApi.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDependencyBusy(null);
+    }
+  };
+
   const recoverSystemUpdateStatus = useCallback(async (): Promise<SystemUpdateStatus | null> => {
     const delays = [0, 1000, 2000, 4000, 6000];
 
@@ -1078,6 +1093,9 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                           : 'pages.inbounds.olcrtc.serviceStopped',
                       )}
                     </Tag>
+                    {olcRTCState.native && !olcRTCState.migrationPending && (
+                      <Tag color="blue">{t('pages.settings.olcrtc.nativeRuntime')}</Tag>
+                    )}
                     {olcRTCState.managed === false && (
                       <Tag>{t('pages.settings.olcrtc.externalInstallation')}</Tag>
                     )}
@@ -1087,9 +1105,29 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                   <Alert
                     type="info"
                     showIcon
-                    title={t('pages.settings.olcrtc.migration', {
-                      version: olcRTCState.engineVersion,
-                    })}
+                    title={t(
+                      olcRTCState.migrationPending
+                        ? 'pages.settings.olcrtc.migrationInterrupted'
+                        : 'pages.settings.olcrtc.migrationNativeAvailable',
+                    )}
+                    action={
+                      <Popconfirm
+                        title={t('pages.settings.olcrtc.migrationActivateConfirm')}
+                        onConfirm={() => void migrateOlcRTC()}
+                      >
+                        <Button
+                          type="primary"
+                          size="small"
+                          loading={olcRTCState.busy || dependencyBusy === 'olcrtc'}
+                          disabled={
+                            componentBusy || !olcRTCState.managed || !olcRTCState.supported ||
+                            (!olcRTCState.migrationPending && !olcRTCState.migrationCheck?.configCompatible)
+                          }
+                        >
+                          {t('pages.settings.olcrtc.migrationActivate')}
+                        </Button>
+                      </Popconfirm>
+                    }
                   />
                 )}
                 {olcRTCState?.migrationCheck && !olcRTCError && (
@@ -1225,7 +1263,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                         )}
                       </Tag>
                     </div>
-                    <div>
+                    {!olcRTCState.native && <div>
                       <Typography.Text type="secondary">Manager</Typography.Text>
                       <Typography.Text strong title={olcRTCState.revisions.managerRevision}>
                         {olcRTCState.revisions.managerRevision.slice(0, 8)}
@@ -1242,7 +1280,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                             : 'pages.settings.swap.upToDate',
                         )}
                       </Tag>
-                    </div>
+                    </div>}
                   </div>
                 )}
                 {standalone &&
@@ -1267,7 +1305,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                   </Tooltip>
                 )}
                 <Space wrap className="system-component-actions">
-                  {olcRTCState?.installed && olcRTCState.managed && olcRTCState.supported && (
+                  {olcRTCState?.installed && olcRTCState.managed && olcRTCState.supported && !olcRTCState.migrationPending && (
                     <Button
                       size="small"
                       icon={<ReloadOutlined aria-hidden />}

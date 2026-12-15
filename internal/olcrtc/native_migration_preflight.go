@@ -138,6 +138,9 @@ func readMigrationCheck() *MigrationCheck {
 		return &MigrationCheck{Reason: "sourceUnavailable"}
 	}
 	result := migrationCheckForDocument(doc, time.Now())
+	if result.Available {
+		result.ConfigCompatible = nativeMigrationCanActivate(doc)
+	}
 	if result.Available && result.Invalid == 0 {
 		result.CopyState = readMigrationCopyState(configPath, migrationPreparationRoot, doc)
 	}

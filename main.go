@@ -24,6 +24,7 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/gateway"
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
+	"github.com/SawaMEN/3x-ui/v3/internal/olcrtc"
 	"github.com/SawaMEN/3x-ui/v3/internal/sub"
 	"github.com/SawaMEN/3x-ui/v3/internal/tunnelmonitor"
 	"github.com/SawaMEN/3x-ui/v3/internal/util/crypto"
@@ -169,6 +170,13 @@ func runWebServer() {
 
 	defer signal.Stop(sigCh)
 	defer global.SetRestartHook(nil)
+	// OlcRTC rooms belong to the panel process, not its HTTP listeners.
+	olcrtc.StartPanelRuntime()
+	defer func() {
+		if err := olcrtc.ShutdownPanelRuntime(); err != nil {
+			logger.Warning("OlcRTC shutdown: ", err)
+		}
+	}()
 
 	service.RegisterSubLinkProvider(sub.NewLinkProvider())
 	server := web.NewServer()

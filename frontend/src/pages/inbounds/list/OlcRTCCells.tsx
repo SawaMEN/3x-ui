@@ -19,6 +19,9 @@ export function OlcRTCStatusTag({ record }: { record: OlcRTCInboundRecord }) {
   if (record.busy) return <Tag color="processing">{t('pages.inbounds.olcrtc.serviceBusy')}</Tag>;
   if (record.statusUnknown || (!live && record.canEdit))
     return <Tag>{t('pages.inbounds.olcrtc.statusUnavailable')}</Tag>;
+  if (live?.running && live.peerCountAvailable === false) {
+    return <Tag color="processing">{t('pages.inbounds.olcrtc.nativeRunningUnknownPeers')}</Tag>;
+  }
   if (live && live.peerCount > 0) {
     return (
       <Tag color="success">{t('pages.inbounds.olcrtc.sessions', { count: live.peerCount })}</Tag>

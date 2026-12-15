@@ -68,8 +68,14 @@ func defaultSettings() Defaults {
 	return Defaults{Carrier: "jitsi", Transport: "datachannel", DNS: defaultDNS, JitsiBaseURL: defaultJitsiBase}
 }
 
-func defaultsPath() string {
+func legacyDefaultsPath() string {
 	return filepath.Join(filepath.Dir(configPath), ".3x-ui-defaults.json")
+}
+func defaultsPath() string {
+	if nativePanelMode() != "" {
+		return filepath.Join(nativePanelRoot, "defaults.json")
+	}
+	return legacyDefaultsPath()
 }
 
 func GetSettings() (Settings, error) {
@@ -86,6 +92,9 @@ func SaveSettings(defaults Defaults) (Settings, error) {
 
 func readDefaults(path string) (Defaults, error) {
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) && path == filepath.Join(nativePanelRoot, "defaults.json") {
+		data, err = os.ReadFile(legacyDefaultsPath())
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return defaultSettings(), nil
 	}
