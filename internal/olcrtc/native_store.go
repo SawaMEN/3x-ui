@@ -100,6 +100,17 @@ func (d *roomDocument) snapshotTo(path string) error {
 // Verify the exact original bytes, not a decoded approximation that might
 // lose fields. A damaged snapshot is never accepted for migration.
 func (d *roomDocument) verifySnapshot(path string) error {
+	return d.checkSnapshot(path, nil)
+}
+
+// confirmSnapshot verifies the exact bytes and synchronizes both the file
+// and directory. This is necessary even for an identical existing copy:
+// a prior attempt may have returned after publication but before sync.
+func (d *roomDocument) confirmSnapshot(path string) error {
+	return d.checkSnapshot(path, syncNativeAccountingDir)
+}
+
+func (d *roomDocument) checkSnapshot(path string, syncDir func(string) error) error {
 	if d == nil {
 		return errors.New("missing OlcRTC migration source")
 	}
@@ -110,12 +121,31 @@ func (d *roomDocument) verifySnapshot(path string) error {
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
 		return errors.New("OlcRTC migration snapshot is not private and regular")
 	}
-	snapshot, err := loadRoomDocument(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(snapshot.source, d.source) {
+	defer f.Close()
+	if !nativeArtifactUnchanged(path, info, f) {
+		return errors.New("OlcRTC migration snapshot changed during verification")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxRoomDocumentBytes+1))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(raw, d.source) {
 		return errors.New("OlcRTC migration snapshot differs from the original")
+	}
+	if syncDir != nil {
+		if err := f.Sync(); err != nil {
+			return err
+		}
+		if err := syncDir(filepath.Dir(path)); err != nil {
+			return err
+		}
+	}
+	if !nativeArtifactUnchanged(path, info, f) {
+		return errors.New("OlcRTC migration snapshot changed during verification")
 	}
 	return nil
 }

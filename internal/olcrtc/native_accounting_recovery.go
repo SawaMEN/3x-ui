@@ -58,7 +58,7 @@ func recoverNativeAccounting(ctx context.Context, backupPath, root string) (*nat
 		return nil, err
 	}
 	defer unlock()
-	if err := doc.verifySnapshot(store.path); err != nil {
+	if err := doc.confirmSnapshot(store.path); err != nil {
 		return nil, errors.New("existing recovery destination differs from backup")
 	}
 	restoredInfo, err := os.Stat(store.path)

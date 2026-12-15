@@ -83,7 +83,7 @@ func prepareNativeMigrationCopy(ctx context.Context, sourcePath, root string, ex
 	if os.SameFile(currentSourceInfo, destinationInfo) {
 		return nil, report, errors.New("OlcRTC migration destination aliases the source")
 	}
-	if err := doc.verifySnapshot(store.path); err != nil {
+	if err := doc.confirmSnapshot(store.path); err != nil {
 		return nil, report, errors.New("existing OlcRTC migration copy differs from inspected source")
 	}
 	if err := checkSource(); err != nil {

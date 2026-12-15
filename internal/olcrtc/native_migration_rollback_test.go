@@ -5,6 +5,7 @@ package olcrtc
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -84,5 +85,38 @@ func TestNativeRollbackSnapshotRetainsNewUsage(t *testing.T) {
 	}
 	if _, err := store.prepareNativeRollbackSnapshot(ctx, doc, store.path); err == nil {
 		t.Fatal("accounting store accepted as its own backup")
+	}
+}
+
+func TestNativeSnapshotConfirmationRequiresDirectorySync(t *testing.T) {
+	doc := testNativeRoomDocument(t)
+	path := filepath.Join(t.TempDir(), "backup.json")
+	if err := doc.snapshotTo(path); err != nil {
+		t.Fatal(err)
+	}
+	injected := errors.New("directory sync failed")
+	calls := 0
+	err := doc.checkSnapshot(path, func(dir string) error {
+		calls++
+		if dir != filepath.Dir(path) {
+			t.Fatal("wrong snapshot directory")
+		}
+		return injected
+	})
+	if !errors.Is(err, injected) || calls != 1 {
+		t.Fatal("existing snapshot accepted without successful synchronization")
+	}
+	if err := doc.confirmSnapshot(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"clients":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = doc.checkSnapshot(path, func(string) error {
+		calls++
+		return nil
+	})
+	if err == nil || calls != 1 {
+		t.Fatal("changed snapshot accepted or synchronized")
 	}
 }

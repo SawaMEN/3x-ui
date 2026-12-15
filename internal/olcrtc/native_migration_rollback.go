@@ -73,6 +73,9 @@ func (s *nativeAccountingStore) prepareNativeRollbackSnapshot(ctx context.Contex
 	if os.SameFile(sourceInfo, backupInfo) {
 		return false, errors.New("rollback snapshot aliases the accounting store")
 	}
+	if err := current.confirmSnapshot(path); err != nil {
+		return false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
