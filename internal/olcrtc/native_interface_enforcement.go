@@ -113,14 +113,18 @@ func (s *nativeRoomSupervisor) quiesceInterfaceRoomsLocked(ctx context.Context, 
 		process, ok := room.process.(nativeIsolatedRoomProcess)
 		// Even if firewall verification failed, the guard can independently
 		// verify and disable its own veth, retaining the final counters.
-		if ok && process.quiesceQuotaInterface(ctx) == nil && process.ownsQuotaInterface() {
-			room.quiesced = true
-			continue
+		var quiesceErr error
+		if ok {
+			quiesceErr = process.quiesceQuotaInterface(ctx)
+			if quiesceErr == nil && process.ownsQuotaInterface() {
+				room.quiesced = true
+				continue
+			}
 		}
 		// The interface could no longer be trusted. Stop the process even
 		// if its final counters are lost; never silently report success.
 		s.accountingLost = true
-		failures = append(failures, errNativeInterfaceQuotaUnsafe, s.stop(ctx, key))
+		failures = append(failures, errNativeInterfaceQuotaUnsafe, quiesceErr, s.stop(ctx, key))
 	}
 	return errors.Join(failures...)
 }
@@ -250,9 +254,36 @@ func (s *nativeRoomSupervisor) shutdownInterfacesLocked(ctx context.Context, sto
 	s.closed = true
 	quiesceErr := s.quiesceInterfaceRoomsLocked(ctx, nil)
 	var checkpointErr error
-	if len(s.rooms) != 0 {
+	// A cleanup retry may contain only rooms whose final checkpoint was
+	// already committed. Do not turn a later storage error into a false
+	// report of lost accounting for those rooms.
+	pending := false
+	for _, room := range s.rooms {
+		if room == nil || !room.finalAccounted {
+			pending = true
+			break
+		}
+	}
+	if pending {
 		checkpointCtx, cancel := context.WithTimeout(ctx, checkpointTimeout)
-		_, checkpointErr = s.checkpointInterfacesLocked(checkpointCtx, store, root, time.Now())
+		// All surviving data paths are frozen. Retry transient counter or
+		// storage errors while the original cumulative counters still exist.
+		// The same generation makes retries idempotent. Never replay a
+		// publication whose durability is uncertain.
+		for attempt := 0; attempt < 3; attempt++ {
+			_, checkpointErr = s.checkpointInterfacesLocked(checkpointCtx, store, root, time.Now())
+			if checkpointErr == nil || s.publicationUncertain || checkpointCtx.Err() != nil || attempt == 2 {
+				break
+			}
+			select {
+			case <-checkpointCtx.Done():
+				checkpointErr = errors.Join(checkpointErr, checkpointCtx.Err())
+			case <-time.After(100 * time.Millisecond):
+			}
+			if checkpointCtx.Err() != nil {
+				break
+			}
+		}
 		cancel()
 	}
 	var accountingErr, retirementErr error

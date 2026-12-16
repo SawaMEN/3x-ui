@@ -26,3 +26,7 @@ func nativePanelEdit(context.Context, string, func(*roomDocument) (*roomDocument
 func recordNativePanelEngine() (*ComponentRevisions, string) { return nil, "" }
 
 func nativeMigrationCanActivate(*roomDocument) bool { return false }
+
+func AcknowledgeNativeAccounting(context.Context) (string, error) {
+	return "", errors.New("native OlcRTC requires Linux")
+}

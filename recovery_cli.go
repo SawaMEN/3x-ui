@@ -8,16 +8,31 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/config"
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
+	"github.com/SawaMEN/3x-ui/v3/internal/olcrtc"
 	"github.com/SawaMEN/3x-ui/v3/internal/recovery"
 	"github.com/SawaMEN/3x-ui/v3/internal/web/service"
 )
 
 func recoveryCLI(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: x-ui recovery export|check|restore --file <bundle> [--out <new-directory>] --password-file <mode-0600-file>")
+		return errors.New("usage: x-ui recovery export|check|restore --file <bundle> [--out <new-directory>] --password-file <mode-0600-file>; or x-ui recovery olcrtc-review --accept-last-checkpoint")
+	}
+	if args[0] == "olcrtc-review" {
+		if len(args) != 2 || args[1] != "--accept-last-checkpoint" {
+			return errors.New("stop the panel, review retained counters and journals, then run: x-ui recovery olcrtc-review --accept-last-checkpoint (may accept missing final traffic)")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		backup, err := olcrtc.AcknowledgeNativeAccounting(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("OlcRTC accounting review acknowledged; backup: %s\n", backup)
+		return nil
 	}
 	flags := flag.NewFlagSet("recovery", flag.ContinueOnError)
 	file := flags.String("file", "", "encrypted recovery bundle")

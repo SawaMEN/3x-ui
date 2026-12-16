@@ -20,6 +20,7 @@ type fakeNativeIsolatedProcess struct {
 	quiesceFail        bool
 	speed              int
 	onQuiesce          func()
+	onOwn              func()
 	onStop             func()
 }
 
@@ -39,7 +40,12 @@ func (p *fakeNativeIsolatedProcess) Stop(context.Context) error {
 func (p *fakeNativeIsolatedProcess) quotaInterface() (string, string, uint64) {
 	return p.generation, p.name, p.index
 }
-func (p *fakeNativeIsolatedProcess) ownsQuotaInterface() bool   { return p.owned }
+func (p *fakeNativeIsolatedProcess) ownsQuotaInterface() bool {
+	if p.onOwn != nil {
+		p.onOwn()
+	}
+	return p.owned
+}
 func (p *fakeNativeIsolatedProcess) enforcedRoomSpeedMbps() int { return p.speed }
 func (p *fakeNativeIsolatedProcess) quiesceQuotaInterface(context.Context) error {
 	if p.quiesceFail {
@@ -263,5 +269,62 @@ func TestNativeInterfaceCleanupRetryDoesNotResampleRetiredCounters(t *testing.T)
 	doc, err := service.store.read()
 	if err != nil || doc.config.Clients[0].Quota.UsedBytes != 223 || len(service.supervisor.rooms) != 0 {
 		t.Fatal("final usage lost or counted twice")
+	}
+}
+
+func TestNativeFinalCheckpointRetriesTransientCounterFailure(t *testing.T) {
+	service, processes := isolatedQuotaFixture(t, testNativeRoomDocument(t))
+	p := processes[nativeRoomKey{clientID: "alice"}]
+	nativeCounterFixture(t, service.interfaceRoot, p.name, "999", "0", "0")
+	checks, stops := 0, 0
+	p.onOwn = func() {
+		checks++
+		// First collection fails its index check. The next ownership
+		// validation sees the restored counter before the interface is retired.
+		if checks == 4 {
+			setIsolatedCounter(t, service, p, 100)
+		}
+	}
+	p.onStop = func() { stops++ }
+	if err := service.shutdownWithCheckpoint(context.Background(), time.Second); err != nil {
+		t.Fatalf("transient read error blocked restart: %v", err)
+	}
+	saved, err := service.store.read()
+	if err != nil || saved.config.Clients[0].Quota.UsedBytes != 223 || stops != 1 || len(service.supervisor.rooms) != 0 {
+		t.Fatal("retry lost or duplicated usage or failed to retire resources")
+	}
+}
+
+func TestNativeFinalCheckpointPersistentFailureStillBlocks(t *testing.T) {
+	service, processes := isolatedQuotaFixture(t, testNativeRoomDocument(t))
+	p := processes[nativeRoomKey{clientID: "alice"}]
+	nativeCounterFixture(t, service.interfaceRoot, p.name, "999", "0", "0")
+	err := service.shutdownWithCheckpoint(context.Background(), time.Second)
+	if !errors.Is(err, errNativeFinalAccounting) || p.running {
+		t.Fatalf("unverified counters must prevent restart and stop engine: %v", err)
+	}
+	saved, err := service.store.read()
+	if err != nil || saved.config.Clients[0].Quota.UsedBytes != 123 {
+		t.Fatal("unverified counter was persisted")
+	}
+}
+
+func TestNativeAccountedCleanupRetryDoesNotRequireStore(t *testing.T) {
+	service, processes := isolatedQuotaFixture(t, testNativeRoomDocument(t))
+	p := processes[nativeRoomKey{clientID: "alice"}]
+	p.stopFail = true
+	setIsolatedCounter(t, service, p, 100)
+	if err := service.shutdownWithCheckpoint(context.Background(), time.Second); !errors.Is(err, errNativeResourceRetirement) || errors.Is(err, errNativeFinalAccounting) {
+		t.Fatalf("incorrect initial retirement status: %v", err)
+	}
+	// The ledger was already durable before cleanup failed. A temporary
+	// storage outage during resource cleanup must not imply lost accounting.
+	if err := os.Rename(service.store.path, service.store.path+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	p.stopFail = false
+	p.owned = false
+	if err := service.shutdownWithCheckpoint(context.Background(), time.Second); err != nil {
+		t.Fatalf("already accounted cleanup falsely reported accounting loss: %v", err)
 	}
 }

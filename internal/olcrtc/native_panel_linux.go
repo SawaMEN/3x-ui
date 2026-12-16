@@ -27,7 +27,17 @@ func nativeAccountingFault(err error) error {
 	if !errors.Is(err, errNativeFinalAccounting) {
 		return err
 	}
-	return errors.Join(err, publishNativePanelFile(nativePanelFault, strings.NewReader("Final OlcRTC accounting could not be verified. Review retained counters and journals before clearing this marker.\n"), 0o600))
+	// Preserve the first failure: later restart/cleanup attempts must not
+	// replace the original diagnostic. The marker is root-only.
+	if _, statErr := os.Lstat(nativePanelFault); !errors.Is(statErr, os.ErrNotExist) {
+		return errors.Join(err, statErr)
+	}
+	detail := err.Error()
+	if len(detail) > 4096 {
+		detail = detail[:4096]
+	}
+	message := fmt.Sprintf("Final OlcRTC accounting could not be verified. Review retained counters and journals before clearing this marker.\nUTC: %s\nCause: %s\n", time.Now().UTC().Format(time.RFC3339), detail)
+	return errors.Join(err, publishNativePanelFile(nativePanelFault, strings.NewReader(message), 0o600))
 }
 
 type panelNativeRuntime struct {
