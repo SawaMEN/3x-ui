@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { Alert, Button, Flex, Input, Modal, QRCode, Select, Spin, Tag, Typography } from 'antd';
+import { Alert, Button, Collapse, Flex, Modal, Spin, Tag, Typography } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
 import { useOlcRTCSettings } from '@/api/olcrtc';
 import type { OlcRTCInboundRecord } from '../../../list/types';
+import QrPanel from '../../../qr/QrPanel';
 import OlcRTCClientForm from './OlcRTCClientForm';
 import { providerLabel, transportLabel } from './olcrtc';
 
@@ -25,7 +25,6 @@ export default function OlcRTCConnectionModal({
 }) {
   const { t } = useTranslation();
   const settings = useOlcRTCSettings(action === 'edit');
-  const [selectedRoom, setSelectedRoom] = useState(0);
   const client = record.olcRTC;
   const room = client.locations[0];
   const rooms = client.locations
@@ -34,7 +33,7 @@ export default function OlcRTCConnectionModal({
       link: item.link || (index === 0 ? client.link : ''),
     }))
     .filter((item) => item.link);
-  const qr = rooms[selectedRoom]?.link ?? rooms[0]?.link ?? client.link;
+  if (!rooms.length && client.link) rooms.push({ label: record.remark, link: client.link });
 
   if (action === 'edit') {
     return (
@@ -78,34 +77,19 @@ export default function OlcRTCConnectionModal({
       open
       title={action === 'qrcode' ? t('qrCode') : t('pages.inbounds.inboundInfo')}
       onCancel={onClose}
-      footer={<Button onClick={onClose}>{t('close')}</Button>}
+      width={action === 'qrcode' ? 420 : undefined}
+      footer={action === 'qrcode' ? null : <Button onClick={onClose}>{t('close')}</Button>}
     >
       {action === 'qrcode' ? (
-        <Flex vertical align="center" gap={12}>
-          {rooms.length > 1 && (
-            <Select
-              aria-label={t('pages.inbounds.olcrtc.room')}
-              value={selectedRoom}
-              onChange={setSelectedRoom}
-              options={rooms.map(({ label }, value) => ({ label, value }))}
-              style={{ width: '100%' }}
-            />
-          )}
-          {qr && (
-            <>
-              <QRCode value={qr} size={220} type="svg" color="#000" bgColor="#fff" marginSize={2} />
-              <Input.TextArea
-                aria-label={t('pages.inbounds.olcrtc.connectionLink')}
-                readOnly
-                value={qr}
-                autoSize={{ minRows: 2, maxRows: 4 }}
-              />
-              <Button icon={<CopyOutlined />} onClick={() => onCopy(qr)}>
-                {t('copy')}
-              </Button>
-            </>
-          )}
-        </Flex>
+        <Collapse
+          ghost
+          defaultActiveKey={['0']}
+          items={rooms.map(({ label, link }, index) => ({
+            key: String(index),
+            label,
+            children: <QrPanel value={link} remark={label} />,
+          }))}
+        />
       ) : (
         <Flex vertical gap={12}>
           <Typography.Text strong>{client.id}</Typography.Text>

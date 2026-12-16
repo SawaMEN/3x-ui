@@ -32,7 +32,7 @@ func AcknowledgeNativeAccounting(ctx context.Context) (string, error) {
 func verifyNativeReviewStopped(ctx context.Context, rooms string) error {
 	stopped, err := nativeLegacyStopped(ctx)
 	if err != nil || !stopped {
-		return errors.New("stop all OlcRTC processes and the legacy Manager before accounting review")
+		return errors.New("stop all OlcRTC processes and the legacy Manager before offline configuration or accounting review")
 	}
 	// A stale journal is evidence of a possibly unretired generation.
 	// Keep it intact for manual reconciliation; never delete it blindly.
@@ -42,7 +42,7 @@ func verifyNativeReviewStopped(ctx context.Context, rooms string) error {
 	}
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), nativeIsolationDirPrefix) {
-			return errors.New("OlcRTC isolation journals remain; reconcile owned resources before accepting the checkpoint")
+			return errors.New("OlcRTC isolation journals remain; reconcile owned resources before offline configuration or accounting review")
 		}
 	}
 	// Check the host even when there are no journals, to exclude orphaned
@@ -57,7 +57,7 @@ func verifyNativeReviewStopped(ctx context.Context, rooms string) error {
 	}
 	for _, link := range links {
 		if strings.HasPrefix(link.Alias, nativeInterfaceAliasPrefix) || strings.HasPrefix(link.Name, "o3h") || strings.HasPrefix(link.Name, "o3p") {
-			return errors.New("OlcRTC isolation interfaces remain; accounting review refused")
+			return errors.New("OlcRTC isolation interfaces remain; offline operation refused")
 		}
 	}
 	data, err = nativeNFT(ctx, "", "-j", "list", "tables")
@@ -77,7 +77,7 @@ func verifyNativeReviewStopped(ctx context.Context, rooms string) error {
 	}
 	for _, object := range tables.Objects {
 		if object.Table != nil && object.Table.Family == "inet" && strings.HasPrefix(object.Table.Name, "olc3_") {
-			return errors.New("OlcRTC isolation firewall tables remain; accounting review refused")
+			return errors.New("OlcRTC isolation firewall tables remain; offline operation refused")
 		}
 	}
 	return nil

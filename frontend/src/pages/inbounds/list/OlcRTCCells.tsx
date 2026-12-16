@@ -5,6 +5,7 @@ import {
   CopyOutlined,
   DeleteOutlined,
   EditOutlined,
+  ExportOutlined,
   InfoCircleOutlined,
   KeyOutlined,
   MoreOutlined,
@@ -46,7 +47,7 @@ export function OlcRTCStatusTag({ record }: { record: OlcRTCInboundRecord }) {
         {t('pages.inbounds.olcrtc.failedRooms', { count: live.failedCount })}
       </Tag>
     );
-  if (record.statusUnknown || (!live && record.canEdit))
+  if (record.statusUnknown || (!live && record.serviceRunning))
     return <Tag>{t('pages.inbounds.olcrtc.statusUnavailable')}</Tag>;
   if (live?.running && live.peerCountAvailable === false) {
     return <Tag color="processing">{t('pages.inbounds.olcrtc.nativeRunningUnknownPeers')}</Tag>;
@@ -59,7 +60,9 @@ export function OlcRTCStatusTag({ record }: { record: OlcRTCInboundRecord }) {
   return live?.running ? (
     <Tag color="processing">{t('pages.inbounds.olcrtc.waiting')}</Tag>
   ) : (
-    <Tag>{t('pages.inbounds.olcrtc.stopped')}</Tag>
+    <Tag title={!record.serviceRunning ? t('pages.inbounds.olcrtc.serviceStopped') : undefined}>
+      {t('pages.inbounds.olcrtc.stopped')}
+    </Tag>
   );
 }
 
@@ -101,6 +104,12 @@ export function OlcRTCActionsCell({
       icon: <InfoCircleOutlined aria-hidden />,
     },
     { key: 'qrcode', label: t('qrCode'), icon: <QrcodeOutlined aria-hidden />, disabled: !hasLink },
+    {
+      key: 'export',
+      label: t('pages.inbounds.export'),
+      icon: <ExportOutlined aria-hidden />,
+      disabled: !hasLink,
+    },
     {
       key: 'copy',
       label: t('pages.inbounds.exportInbound'),

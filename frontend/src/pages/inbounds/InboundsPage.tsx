@@ -125,6 +125,12 @@ export default function InboundsPage() {
   const olcRTCStatusUnknown = olcRTCStatus.isError;
   const olcRTCBusy = !olcRTCStatusUnknown && olcRTCStatus.data?.busy === true;
   const olcRTCRunning = installed && !olcRTCStatusUnknown && olcRTCStatus.data?.running === true;
+  const olcRTCEditable =
+    installed &&
+    !olcRTCStatusUnknown &&
+    olcRTCStatus.data?.native === true &&
+    olcRTCStatus.data?.managed === true &&
+    !olcRTCStatus.data?.migrationPending;
   const olcRTCClients = useOlcRTCClients(installed && !olcRTCBusy);
   const olcRTCLive = useOlcRTCLive(olcRTCRunning && !olcRTCBusy);
   const refetchOlcRTCClients = olcRTCClients.refetch;
@@ -164,7 +170,8 @@ export default function InboundsPage() {
         streamSettings: null,
         busy: olcRTCBusy || olcRTCToggling.includes(client.id),
         statusUnknown: olcRTCStatusUnknown,
-        canEdit: olcRTCRunning && !olcRTCBusy && !olcRTCToggling.includes(client.id),
+        serviceRunning: olcRTCRunning,
+        canEdit: olcRTCEditable && !olcRTCBusy && !olcRTCToggling.includes(client.id),
         olcRTC: client,
         live,
       };
@@ -175,6 +182,7 @@ export default function InboundsPage() {
     olcRTCLive.data,
     olcRTCLive.isError,
     olcRTCRunning,
+    olcRTCEditable,
     olcRTCBusy,
     olcRTCStatusUnknown,
     olcRTCToggling,
@@ -183,7 +191,11 @@ export default function InboundsPage() {
   const olcRTCUsage = olcRTCInbounds.reduce((sum, record) => sum + record.up, 0);
 
   const refreshOlcRTC = useCallback(async () => {
-    await Promise.all([refetchOlcRTCClients(), refetchOlcRTCLive(), refetchOlcRTCStatus()]);
+    const status = await refetchOlcRTCStatus();
+    await Promise.all([
+      refetchOlcRTCClients(),
+      ...(status.data?.running ? [refetchOlcRTCLive()] : []),
+    ]);
   }, [refetchOlcRTCClients, refetchOlcRTCLive, refetchOlcRTCStatus]);
 
   const copyOlcRTCLink = useCallback(
@@ -192,83 +204,6 @@ export default function InboundsPage() {
       else messageApi.error(t('somethingWentWrong'));
     },
     [messageApi, t],
-  );
-
-  const onOlcRTCAction = useCallback(
-    (action: OlcRTCAction, record: OlcRTCInboundRecord) => {
-      const client = record.olcRTC;
-      switch (action) {
-        case 'edit':
-        case 'info':
-        case 'qrcode':
-          setOlcRTCDialog({ id: record.id, action });
-          break;
-        case 'copy': {
-          const links = [
-            ...new Set(
-              client.locations
-                .map((room, index) => room.link || (index === 0 ? client.link : ''))
-                .filter(Boolean),
-            ),
-          ];
-          if (!links.length && client.link) links.push(client.link);
-          if (links.length) void copyOlcRTCLink(links.join('\n'));
-          break;
-        }
-        case 'enable':
-        case 'disable': {
-          setOlcRTCToggling((previous) => [...previous, client.id]);
-          void (async () => {
-            try {
-              const response = await HttpUtil.post(
-                `${OLCRTC_API}/clients/${encodeURIComponent(client.id)}/enable`,
-                { enable: action === 'enable' },
-                { silent: true },
-              );
-              if (!response.success) throw new Error(response.msg || t('somethingWentWrong'));
-              await refreshOlcRTC();
-            } catch (error) {
-              messageApi.error(error instanceof Error ? error.message : t('somethingWentWrong'));
-            } finally {
-              setOlcRTCToggling((previous) => previous.filter((id) => id !== client.id));
-            }
-          })();
-          break;
-        }
-        case 'delete':
-        case 'rotate-key':
-          modal.confirm({
-            title: t(
-              action === 'delete'
-                ? 'pages.inbounds.olcrtc.deleteConfirm'
-                : 'pages.inbounds.olcrtc.rotateConfirm',
-              { id: client.id },
-            ),
-            content: action === 'rotate-key' ? t('pages.inbounds.olcrtc.rotateHelp') : undefined,
-            okButtonProps: { danger: action === 'delete' },
-            okText: t(action === 'delete' ? 'delete' : 'pages.inbounds.olcrtc.rotateKey'),
-            cancelText: t('cancel'),
-            onOk: async () => {
-              try {
-                const response = await HttpUtil.post(
-                  `${OLCRTC_API}/clients/${encodeURIComponent(client.id)}/${action}`,
-                  undefined,
-                  { silent: true },
-                );
-                if (!response.success) throw new Error(response.msg || t('somethingWentWrong'));
-                await refreshOlcRTC();
-                if (action === 'rotate-key')
-                  messageApi.success(t('pages.inbounds.olcrtc.keyRotated'));
-              } catch (error) {
-                messageApi.error(error instanceof Error ? error.message : t('somethingWentWrong'));
-                throw error;
-              }
-            },
-          });
-          break;
-      }
-    },
-    [copyOlcRTCLink, messageApi, modal, refreshOlcRTC, t],
   );
 
   const { nodes: nodesList, fetched: nodesFetched } = useNodesQuery();
@@ -389,6 +324,97 @@ export default function InboundsPage() {
       setTextOpen(true);
     },
     [],
+  );
+
+  const onOlcRTCAction = useCallback(
+    (action: OlcRTCAction, record: OlcRTCInboundRecord) => {
+      const client = record.olcRTC;
+      if (['edit', 'enable', 'disable', 'delete', 'rotate-key'].includes(action) && !record.canEdit)
+        return;
+      switch (action) {
+        case 'edit':
+        case 'info':
+        case 'qrcode':
+          setOlcRTCDialog({ id: record.id, action });
+          break;
+        case 'copy':
+        case 'export': {
+          const links = [
+            ...new Set(
+              client.locations
+                .map((room, index) => room.link || (index === 0 ? client.link : ''))
+                .filter(Boolean),
+            ),
+          ];
+          if (!links.length && client.link) links.push(client.link);
+          if (links.length) {
+            if (action === 'copy') void copyOlcRTCLink(links.join('\n'));
+            else
+              openText({
+                title: t('pages.inbounds.exportLinksTitle'),
+                content: links.join('\n'),
+                fileName: record.remark || client.id,
+              });
+          }
+          break;
+        }
+        case 'enable':
+        case 'disable': {
+          setOlcRTCToggling((previous) => [...previous, client.id]);
+          void (async () => {
+            try {
+              const response = await HttpUtil.post(
+                `${OLCRTC_API}/clients/${encodeURIComponent(client.id)}/enable`,
+                { enable: action === 'enable' },
+                { silent: true },
+              );
+              if (!response.success) throw new Error(response.msg || t('somethingWentWrong'));
+              await refreshOlcRTC();
+            } catch (error) {
+              messageApi.error(error instanceof Error ? error.message : t('somethingWentWrong'));
+            } finally {
+              setOlcRTCToggling((previous) => previous.filter((id) => id !== client.id));
+            }
+          })();
+          break;
+        }
+        case 'delete':
+        case 'rotate-key':
+          modal.confirm({
+            title: t(
+              action === 'delete'
+                ? 'pages.inbounds.olcrtc.deleteConfirm'
+                : 'pages.inbounds.olcrtc.rotateConfirm',
+              { id: client.id },
+            ),
+            content: action === 'rotate-key' ? t('pages.inbounds.olcrtc.rotateHelp') : undefined,
+            okButtonProps: { danger: action === 'delete' },
+            okText: t(action === 'delete' ? 'delete' : 'pages.inbounds.olcrtc.rotateKey'),
+            cancelText: t('cancel'),
+            onOk: async () => {
+              setOlcRTCToggling((previous) => [...previous, client.id]);
+              try {
+                const response = await HttpUtil.post(
+                  `${OLCRTC_API}/clients/${encodeURIComponent(client.id)}/${action}`,
+                  undefined,
+                  { silent: true },
+                );
+                if (!response.success) throw new Error(response.msg || t('somethingWentWrong'));
+                await refreshOlcRTC();
+                if (action === 'rotate-key')
+                  messageApi.success(t('pages.inbounds.olcrtc.keyRotated'));
+              } catch (error) {
+                messageApi.error(error instanceof Error ? error.message : t('somethingWentWrong'));
+                throw error;
+              } finally {
+                setOlcRTCToggling((previous) => previous.filter((id) => id !== client.id));
+              }
+            },
+          });
+          break;
+      }
+    },
+    [copyOlcRTCLink, messageApi, modal, openText, refreshOlcRTC, t],
   );
 
   const openPrompt = useCallback(

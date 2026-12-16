@@ -352,13 +352,69 @@ func nativePanelLive(ctx context.Context) (LiveStatus, error) {
 	return result, ctx.Err()
 }
 
+func validateNativePanelEdit(current *roomDocument, root string, edit func(*roomDocument) (*roomDocument, error)) (*roomDocument, []nativeRoomPlan, error) {
+	next, err := edit(current)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = validatePreparedAccounting(current, next); err != nil {
+		return nil, nil, err
+	}
+	plans, err := planNativeInterfaceAdmission(next, root, time.Now())
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, plan := range plans {
+		if _, err = nativeIsolationDNS(plan.config); err != nil {
+			return nil, nil, err
+		}
+	}
+	return next, plans, nil
+}
+
+// A stopped installation can save desired configuration without admitting
+// any rooms or accepting an unresolved accounting checkpoint.
+func editStoppedNativePanel(ctx context.Context, root string, verifyStopped func(context.Context, string) error, edit func(*roomDocument) (*roomDocument, error)) error {
+	store, err := openNativeAccountingStore(filepath.Join(root, "store"), nil)
+	if err != nil {
+		return err
+	}
+	release, err := acquireNativeRuntimeLease(ctx, store)
+	if err != nil {
+		return err
+	}
+	defer release()
+	rooms := filepath.Join(root, "rooms")
+	if err := verifyStopped(ctx, rooms); err != nil {
+		return err
+	}
+	_, err = store.mutate(ctx, func(current *roomDocument) (*roomDocument, error) {
+		next, _, err := validateNativePanelEdit(current, rooms, edit)
+		return next, err
+	})
+	return err
+}
+
 // An edit freezes only the affected client's rooms, takes a final stable
 // checkpoint, and commits the new configuration before admitting its new
 // generation. Other clients keep their existing processes and counters.
 func nativePanelEdit(ctx context.Context, id string, edit func(*roomDocument) (*roomDocument, error)) error {
 	r := currentPanelNative()
 	if r == nil || !nativePanelRunning() {
-		return errors.New("OlcRTC native runtime is not running")
+		if r != nil {
+			select {
+			case <-r.done:
+				if err := r.prepared.releaseIfStopped(); err != nil {
+					return err
+				}
+			default:
+				return errors.New("OlcRTC runtime is still shutting down; retry after cleanup")
+			}
+		}
+		if err := privateNativePanelRoot(); err != nil {
+			return err
+		}
+		return editStoppedNativePanel(ctx, nativePanelRoot, verifyNativeReviewStopped, edit)
 	}
 	p := r.prepared
 	s := p.service.supervisor
@@ -369,23 +425,7 @@ func nativePanelEdit(ctx context.Context, id string, edit func(*roomDocument) (*
 		return errNativeInterfaceQuotaUnsafe
 	}
 	validate := func(current *roomDocument) (*roomDocument, []nativeRoomPlan, error) {
-		next, err := edit(current)
-		if err != nil {
-			return nil, nil, err
-		}
-		if err = validatePreparedAccounting(current, next); err != nil {
-			return nil, nil, err
-		}
-		plans, err := planNativeInterfaceAdmission(next, p.service.root, time.Now())
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, plan := range plans {
-			if _, err = nativeIsolationDNS(plan.config); err != nil {
-				return nil, nil, err
-			}
-		}
-		return next, plans, nil
+		return validateNativePanelEdit(current, p.service.root, edit)
 	}
 	current, err := store.read()
 	if err != nil {

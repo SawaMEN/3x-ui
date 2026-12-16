@@ -13,6 +13,8 @@ vi.mock('@/hooks/useWebSocket', () => ({ useWebSocket: () => undefined }));
 
 let installed: boolean;
 let running: boolean;
+let enabled: boolean;
+let deleted: boolean;
 const settings = {
   defaults: {
     carrier: 'ktalk',
@@ -41,12 +43,14 @@ const settings = {
 beforeEach(() => {
   installed = true;
   running = true;
+  enabled = true;
+  deleted = false;
   vi.spyOn(HttpUtil, 'get').mockImplementation(async (url) => {
     const path = String(url);
     if (path === '/panel/api/olcrtc/status') {
       return {
         success: true,
-        obj: { installed, running, managed: true, supported: true, busy: false },
+        obj: { installed, running, native: true, managed: true, supported: true, busy: false },
       } as never;
     }
     if (path === '/panel/api/hosts/list' || path === '/panel/api/nodes/list')
@@ -56,22 +60,25 @@ beforeEach(() => {
     if (path !== '/panel/api/olcrtc/clients') return { success: false, obj: null } as never;
     return {
       success: true,
-      obj: [
-        {
-          id: 'alice',
-          locations: [
+      obj: deleted
+        ? []
+        : [
             {
-              name: 'Main',
-              carrier: 'jitsi',
-              endpoint: { room_id: 'https://meet.example.org/room', key: 'secret' },
-              transport: { type: 'datachannel' },
-              dns: '1.1.1.1:53',
+              id: 'alice',
+              enable: enabled,
+              locations: [
+                {
+                  name: 'Main',
+                  carrier: 'jitsi',
+                  endpoint: { room_id: 'https://meet.example.org/room', key: 'secret' },
+                  transport: { type: 'datachannel' },
+                  dns: '1.1.1.1:53',
+                },
+              ],
+              simpleEditable: true,
+              link: 'olcrtc://test-link',
             },
           ],
-          simpleEditable: true,
-          link: 'olcrtc://test-link',
-        },
-      ],
     } as never;
   });
 });
@@ -131,7 +138,8 @@ test('copies a connection through the shared HTTP-compatible clipboard helper', 
   await waitFor(() => expect(copy).toHaveBeenCalledWith('olcrtc://test-link'));
 });
 
-test('edits an existing client through the connection settings form', async () => {
+test('edits a stopped client through the connection settings form', async () => {
+  running = false;
   const post = vi.spyOn(HttpUtil, 'post').mockResolvedValue({ success: true } as never);
   renderInboundsPage();
   const row = within((await screen.findByText('alice')).closest('tr')!);
@@ -301,7 +309,8 @@ test('lists saved OlcRTC connections while the service is stopped', async () => 
   const row = within((await screen.findByText('alice')).closest('tr')!);
   expect(row.getByText('OlcRTC')).toBeTruthy();
   expect(row.getByText('Stopped')).toBeTruthy();
-  expect(row.getByRole<HTMLButtonElement>('button', { name: 'Edit' }).disabled).toBe(true);
+  expect(row.getByRole<HTMLButtonElement>('button', { name: 'Edit' }).disabled).toBe(false);
+  expect(row.getByRole<HTMLButtonElement>('switch').disabled).toBe(false);
   expect(HttpUtil.get).not.toHaveBeenCalledWith(
     '/panel/api/olcrtc/live',
     undefined,
@@ -361,18 +370,81 @@ test('keeps saved OlcRTC connections visible but disables edits when service sta
   expect(row.queryByText('Stopped')).toBeNull();
 });
 
-test('uses the normal enable switch for a saved OlcRTC connection', async () => {
-  const post = vi.spyOn(HttpUtil, 'post').mockResolvedValue({ success: true } as never);
+test('uses the normal enable switch while stopped and persists both states', async () => {
+  running = false;
+  const post = vi.spyOn(HttpUtil, 'post').mockImplementation(async (_url, data) => {
+    enabled = (data as { enable: boolean }).enable;
+    return { success: true } as never;
+  });
   renderInboundsPage();
   const row = within((await screen.findByText('alice')).closest('tr')!);
   const control = row.getByRole('switch');
   expect(control.getAttribute('aria-checked')).toBe('true');
   fireEvent.click(control);
-  await waitFor(() =>
-    expect(post).toHaveBeenCalledWith(
-      '/panel/api/olcrtc/clients/alice/enable',
-      { enable: false },
-      { silent: true },
-    ),
+  await waitFor(() => expect(control.getAttribute('aria-checked')).toBe('false'));
+  expect(post).toHaveBeenCalledWith(
+    '/panel/api/olcrtc/clients/alice/enable',
+    { enable: false },
+    { silent: true },
   );
+  expect(row.getByText('Disabled')).toBeTruthy();
+  await waitFor(() => expect((control as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(control);
+  await waitFor(() => expect(control.getAttribute('aria-checked')).toBe('true'));
+  expect(post).toHaveBeenCalledWith(
+    '/panel/api/olcrtc/clients/alice/enable',
+    { enable: true },
+    { silent: true },
+  );
+  expect(row.getByText('Stopped')).toBeTruthy();
+});
+
+test('deletes a stopped profile from the inbound row after confirmation', async () => {
+  running = false;
+  const post = vi.spyOn(HttpUtil, 'post').mockImplementation(async () => {
+    deleted = true;
+    return { success: true } as never;
+  });
+  renderInboundsPage();
+  const row = within((await screen.findByText('alice')).closest('tr')!);
+  fireEvent.click(row.getByRole('button', { name: 'more' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+  expect(post).not.toHaveBeenCalledWith('/panel/api/olcrtc/clients/alice/delete', undefined, {
+    silent: true,
+  });
+  fireEvent.click(
+    within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }),
+  );
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith('/panel/api/olcrtc/clients/alice/delete', undefined, {
+      silent: true,
+    }),
+  );
+  await waitFor(() => expect(screen.queryByText('alice')).toBeNull());
+});
+
+test('renders the shared QR panel for a stopped connection', async () => {
+  running = false;
+  const copy = vi.spyOn(ClipboardManager, 'copyText').mockResolvedValue(true);
+  renderInboundsPage();
+  const row = within((await screen.findByText('alice')).closest('tr')!);
+  fireEvent.click(row.getByRole('button', { name: 'more' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'QR Code' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(await dialog.findByRole('button', { name: /download image/i })).toBeTruthy();
+  fireEvent.click(dialog.getAllByRole('button', { name: 'Copy' })[0]);
+  await waitFor(() => expect(copy).toHaveBeenCalledWith('olcrtc://test-link'));
+});
+
+test('exports stopped connection links through the normal text modal', async () => {
+  running = false;
+  const copy = vi.spyOn(ClipboardManager, 'copyText').mockResolvedValue(true);
+  renderInboundsPage();
+  const row = within((await screen.findByText('alice')).closest('tr')!);
+  fireEvent.click(row.getByRole('button', { name: 'more' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Export All URLs' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Export inbound links' }));
+  expect(dialog.getByDisplayValue('olcrtc://test-link')).toBeTruthy();
+  fireEvent.click(dialog.getByRole('button', { name: 'Copy' }));
+  await waitFor(() => expect(copy).toHaveBeenCalledWith('olcrtc://test-link'));
 });

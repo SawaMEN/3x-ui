@@ -46,6 +46,7 @@ export interface OlcRTCInboundRecord extends Omit<DBInboundRecord, 'id'> {
   busy: boolean;
   statusUnknown?: boolean;
   canEdit: boolean;
+  serviceRunning: boolean;
 }
 
 export type InboundRecord = DBInboundRecord | OlcRTCInboundRecord;
@@ -54,6 +55,7 @@ export type OlcRTCAction =
   | 'info'
   | 'qrcode'
   | 'copy'
+  | 'export'
   | 'rotate-key'
   | 'delete'
   | 'enable'
