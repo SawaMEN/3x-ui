@@ -27,13 +27,17 @@ test('keeps the highest milestone and hides the completed run on schedule', () =
     rerender(createElement(ComponentUpdateProgress, { percent: 40, state: 'running' }));
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('65');
 
-    rerender(createElement(ComponentUpdateProgress, { percent: 100, state: 'success', finishedAt }));
+    rerender(
+      createElement(ComponentUpdateProgress, { percent: 100, state: 'success', finishedAt }),
+    );
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100');
     act(() => {
       vi.advanceTimersByTime(5000);
     });
     expect(screen.queryByRole('progressbar')).toBeNull();
-    rerender(createElement(ComponentUpdateProgress, { percent: 100, state: 'success', finishedAt }));
+    rerender(
+      createElement(ComponentUpdateProgress, { percent: 100, state: 'success', finishedAt }),
+    );
     expect(screen.queryByRole('progressbar')).toBeNull();
     unmount();
   } finally {

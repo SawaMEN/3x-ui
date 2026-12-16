@@ -164,7 +164,7 @@ export function OlcRTCEnableCell({
 }) {
   const { t } = useTranslation();
   return (
-    <Space direction="vertical" align="center" size={4}>
+    <Space orientation="vertical" align="center" size={4}>
       <Switch
         size="small"
         aria-label={t('pages.inbounds.enable')}

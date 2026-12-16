@@ -43,7 +43,8 @@ describe('generated OpenAPI request bodies', () => {
     const olcrtcEnable = requestBody('/panel/api/olcrtc/clients/{id}/enable');
     expect(olcrtcEnable.required).toBe(true);
     expect(olcrtcEnable.content['application/json'].schema.required).toEqual(['enable']);
-    expect(olcrtcEnable.content['application/json'].schema.properties?.enable?.type).toBe('boolean');
+    const enableSchema = olcrtcEnable.content['application/json'].schema;
+    expect(enableSchema.properties?.enable?.type).toBe('boolean');
 
     const login = requestBody('/login').content['application/json'];
     expect(login.schema.properties).toHaveProperty('username');

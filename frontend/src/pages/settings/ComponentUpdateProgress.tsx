@@ -7,14 +7,18 @@ export function componentProgressRemaining(finishedAt?: string, now = Date.now()
   const end = finishedAt ? Date.parse(finishedAt) : NaN;
   if (!Number.isFinite(end)) return completedProgressLifetimeMs;
   // Bound the lifetime even when the server clock is ahead of the browser.
-  return Math.max(0, Math.min(completedProgressLifetimeMs, end + completedProgressLifetimeMs - now));
+  return Math.max(
+    0,
+    Math.min(completedProgressLifetimeMs, end + completedProgressLifetimeMs - now),
+  );
 }
 
 function CompletedProgress({ finishedAt, children }: { finishedAt?: string; children: ReactNode }) {
   const [visible, setVisible] = useState(() => componentProgressRemaining(finishedAt) > 0);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setVisible(false), componentProgressRemaining(finishedAt));
+    const remaining = componentProgressRemaining(finishedAt);
+    const timer = window.setTimeout(() => setVisible(false), remaining);
     return () => window.clearTimeout(timer);
   }, [finishedAt]);
 
