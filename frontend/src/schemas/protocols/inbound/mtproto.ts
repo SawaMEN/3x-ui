@@ -85,7 +85,9 @@ export const MtprotoInboundSettingsSchema = z.object({
     .optional(),
   // Optional on older inbounds: leaving it absent must not change persisted fixtures.
   mekoFix: z.boolean().optional(),
-  mekoProfile: z.enum(['auto', 'meko-v3', 'zapret2-v2', 'zapret2-v3', 'zapret2-v3.1', 'zapret2-v6']).optional(),
+  mekoProfile: z
+    .enum(['auto', 'meko-v3', 'zapret2-v2', 'zapret2-v3', 'zapret2-v3.1', 'zapret2-v6'])
+    .optional(),
   mekoRatePerMinute: z.number().int().min(1).max(60000).optional(),
   mekoBurst: z.number().int().min(1).max(1000).optional(),
   mekoIosRatePerMinute: z.number().int().min(1).max(60000).optional(),

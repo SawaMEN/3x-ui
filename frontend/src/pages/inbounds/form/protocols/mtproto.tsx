@@ -268,7 +268,12 @@ export default function MtprotoFields({
                 <Select
                   options={[
                     { value: 'auto', label: ru ? 'Авто — рекомендуемый' : 'Auto — recommended' },
-                    { value: 'zapret2-v6', label: ru ? 'Zapret2 · v6 (MEKO, адаптация)' : 'Zapret2 · v6 (MEKO adaptation)' },
+                    {
+                      value: 'zapret2-v6',
+                      label: ru
+                        ? 'Zapret2 · v6 (MEKO, адаптация)'
+                        : 'Zapret2 · v6 (MEKO adaptation)',
+                    },
                     { value: 'zapret2-v3.1', label: 'Zapret2 · PAWS (v3.1)' },
                     {
                       value: 'meko-v3',
