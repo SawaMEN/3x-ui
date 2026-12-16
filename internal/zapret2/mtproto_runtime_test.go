@@ -44,6 +44,18 @@ func TestMTProtoModernRuleScope(t *testing.T) {
 	if !verifyMTProtoRules(batch, workers) {
 		t.Fatal("modern batch failed verification")
 	}
+	// Real nft -n output observed in the isolated Linux kernel test.
+	numeric := strings.NewReplacer(
+		"tcp flags & (syn | ack) == syn,ack ", "tcp flags & (0x2 | 0x10) == 0x2 | 0x10 ",
+		"tcp flags & (fin | syn | rst) != 0 ", "tcp flags 0x1,0x2,0x4 ",
+		"tcp flags & (fin | syn | rst) == 0 ", "tcp flags ! 0x1,0x2,0x4 ",
+	).Replace(batch)
+	if !verifyMTProtoRules(numeric, workers) {
+		t.Fatal("numeric nft flag syntax rejected")
+	}
+	if verifyMTProtoRules(strings.Replace(numeric, "tcp flags ! 0x1,0x2,0x4 ", "tcp flags 0x1,0x2,0x4 ", 1), workers) {
+		t.Fatal("inverted v3.1 data-scope rule verified")
+	}
 	if verifyMTProtoRules(strings.Replace(batch, "tcp flags & (syn | ack) == syn,ack ", "", 1), workers) {
 		t.Fatal("unbounded v6 queue verified")
 	}

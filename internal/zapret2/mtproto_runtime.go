@@ -363,6 +363,13 @@ func canonicalMTProtoRule(line string) string {
 	line = strings.Join(strings.Fields(line), " ")
 	line = strings.NewReplacer(
 		"(syn | fin | rst)", "(fin | syn | rst)",
+		// nft -n prints flags numerically and simplifies mask comparisons.
+		"tcp flags & (0x2 | 0x10) == 0x2 | 0x10 ", "tcp flags & (syn | ack) == syn,ack ",
+		"tcp flags & (0x2 | 0x10) == 0x12 ", "tcp flags & (syn | ack) == syn,ack ",
+		"tcp flags ! 0x1,0x2,0x4 ", "tcp flags & (fin | syn | rst) == 0 ",
+		"tcp flags 0x1,0x2,0x4 ", "tcp flags & (fin | syn | rst) != 0 ",
+		"tcp flags ! fin,syn,rst ", "tcp flags & (fin | syn | rst) == 0 ",
+		"tcp flags fin,syn,rst ", "tcp flags & (fin | syn | rst) != 0 ",
 		"syn | ack counter", "syn,ack counter",
 		"syn, ack counter", "syn,ack counter",
 		") == 0x0 ", ") == 0 ",
