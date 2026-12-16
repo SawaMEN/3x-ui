@@ -621,7 +621,6 @@
         "failedRooms": "Остановлено комнат: {count}",
         "rotateKey": "Обновить ключ",
         "advancedConnection": "Клиент использует расширенные настройки",
-        "room": "Комната",
         "connectionLink": "Ссылка на подключение",
         "deleteConfirm": "Удалить подключение {id}?",
         "rotateConfirm": "Обновить ключ для {id}?",
