@@ -34,6 +34,7 @@ type nativeRoomEntry struct {
 	quiesced bool
 	// Frozen counters have been durably committed; retries only retire resources.
 	finalAccounted bool
+	wire           nativeWireRate
 }
 
 type nativeRoomSupervisor struct {

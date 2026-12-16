@@ -301,18 +301,30 @@ func nativePanelLive(ctx context.Context) (LiveStatus, error) {
 		if err != nil {
 			return result, err
 		}
+		now := time.Now()
 		for _, c := range doc.config.Clients {
 			q := c.Quota
-			quotaState, quotaErr := evaluateNativeQuota(q, time.Now())
+			quotaState, quotaErr := evaluateNativeQuota(q, now)
 			row := LiveClient{ID: c.ID, LocationCount: len(c.Locations), Quota: &q, PeerCountAvailable: &peerCountAvailable}
+			completeRate := true
 			for i := range c.Locations {
 				entry := s.rooms[nativeRoomKey{clientID: c.ID, location: i}]
 				if entry != nil && entry.ready && !entry.quiesced && entry.process.Running() && !s.closed {
 					row.Running = true
 					result.RunningCount++
+					if entry.wire.fresh(now) {
+						row.SpeedUp += entry.wire.up
+						row.SpeedDown += entry.wire.down
+					} else {
+						completeRate = false
+					}
 				} else if quotaErr == nil && quotaState.active() && !c.Disabled {
 					row.FailedCount++
 				}
+			}
+			row.SpeedAvailable = row.Running && completeRate
+			if !row.SpeedAvailable {
+				row.SpeedUp, row.SpeedDown = 0, 0
 			}
 			result.Clients = append(result.Clients, row)
 		}

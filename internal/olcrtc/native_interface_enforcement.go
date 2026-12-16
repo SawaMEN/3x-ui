@@ -72,6 +72,7 @@ func (s *nativeRoomSupervisor) interfaceAssignmentsLocked(doc *roomDocument) ([]
 		}
 		assignments = append(assignments, nativeInterfaceAssignment{
 			clientID: key.clientID, location: key.location, generation: generation, name: name, index: index,
+			observe: room.wire.observe,
 			owns: func() bool {
 				g, n, i := process.quotaInterface()
 				return g == generation && n == name && i == index && process.ownsQuotaInterface()

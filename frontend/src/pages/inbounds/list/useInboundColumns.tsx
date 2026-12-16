@@ -10,7 +10,12 @@ import type { NodeRecord } from '@/api/queries/useNodesQuery';
 import { coerceInboundJsonField } from '@/models/dbinbound';
 
 import { RowActionsCell } from './RowActions';
-import { OlcRTCActionsCell, OlcRTCProtocolTags, OlcRTCEnableCell } from './OlcRTCCells';
+import {
+  OlcRTCActionsCell,
+  OlcRTCProtocolTags,
+  OlcRTCEnableCell,
+  olcRTCWireSpeed,
+} from './OlcRTCCells';
 import {
   SPEED_COLUMN_WIDTH,
   SPEED_TAG_CLASS_NAME,
@@ -84,8 +89,7 @@ export function useInboundColumns({
         : ((clientCount[record.id] || fallbackClientCount(record))?.clients ?? 0);
 
     const speedTotal = (record: InboundRecord) => {
-      if ('olcRTC' in record) return 0;
-      const speed = inboundSpeed[record.id];
+      const speed = 'olcRTC' in record ? olcRTCWireSpeed(record) : inboundSpeed[record.id];
       return speed ? speed.up + speed.down : 0;
     };
 
@@ -440,7 +444,7 @@ export function useInboundColumns({
         width: SPEED_COLUMN_WIDTH,
         sorter: (a, b) => speedTotal(a) - speedTotal(b),
         render: (_, record) => {
-          const speed = 'olcRTC' in record ? undefined : inboundSpeed[record.id];
+          const speed = 'olcRTC' in record ? olcRTCWireSpeed(record) : inboundSpeed[record.id];
           if (!isActiveSpeed(speed)) {
             return (
               <Tag color="default" className={SPEED_TAG_CLASS_NAME} style={SPEED_TAG_STYLE}>

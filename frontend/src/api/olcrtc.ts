@@ -72,6 +72,7 @@ export function useOlcRTCClients(enabled: boolean) {
     queryKey: ['olcrtc', 'clients'],
     enabled,
     retry: false,
+    refetchInterval: 10000,
     queryFn: async ({ signal }) => {
       const response = await HttpUtil.get<Client[]>(`${OLCRTC_API}/clients`, undefined, {
         silent: true,

@@ -32,9 +32,15 @@ import { HttpUtil, SizeFormatter } from '@/utils';
 import { activateOnKey } from '@/utils/a11y';
 
 import { buildRowActionsMenu } from './RowActions';
-import { OlcRTCActionsCell, OlcRTCProtocolTags, OlcRTCEnableCell } from './OlcRTCCells';
+import {
+  OlcRTCActionsCell,
+  OlcRTCProtocolTags,
+  OlcRTCEnableCell,
+  olcRTCWireSpeed,
+} from './OlcRTCCells';
 import { providerLabel, transportLabel } from '../form/protocols/olcrtc/olcrtc';
 import { useInboundColumns } from './useInboundColumns';
+import { InboundSpeedTag, isActiveSpeed } from './InboundSpeedTag';
 import { buildHostRemarksByInboundId, formatHostRemarksLabel } from './helpers';
 import InboundStatsModal from './InboundStatsModal';
 import type {
@@ -470,6 +476,10 @@ function InboundList({
                       </div>
                     </div>
                     <OlcRTCProtocolTags record={record} />
+                    {(() => {
+                      const speed = olcRTCWireSpeed(record);
+                      return isActiveSpeed(speed) ? <InboundSpeedTag speed={speed} /> : null;
+                    })()}
                     <div className="card-meta">
                       <Tag>{record.olcRTC.id}</Tag>
                       <Tag>

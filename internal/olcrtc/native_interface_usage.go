@@ -16,6 +16,7 @@ type nativeInterfaceAssignment struct {
 	name       string
 	index      uint64
 	owns       func() bool
+	observe    func(nativeInterfaceCounters, time.Time)
 }
 
 // This read-only collector does not create interfaces or apply network
@@ -48,6 +49,11 @@ func (s *nativeAccountingStore) collectInterfaceUsageLocked(ctx context.Context,
 		return nil, errors.New("OlcRTC interface accounting source is incompatible")
 	}
 	samples := make([]nativeUsageSample, 0, len(assignments))
+	type wireObservation struct {
+		counts nativeInterfaceCounters
+		at     time.Time
+	}
+	observations := make([]wireObservation, 0, len(assignments))
 	interfaces := make(map[string]bool)
 	rooms := make(map[nativeRoomKey]bool)
 	for _, a := range assignments {
@@ -68,6 +74,7 @@ func (s *nativeAccountingStore) collectInterfaceUsageLocked(ctx context.Context,
 		if err != nil {
 			return nil, err
 		}
+		observations = append(observations, wireObservation{counts: counts, at: time.Now()})
 		samples = append(samples, nativeUsageSample{
 			ClientID: a.clientID, Location: a.location,
 			Generation: a.generation, Bytes: total,
@@ -86,6 +93,7 @@ func (s *nativeAccountingStore) collectInterfaceUsageLocked(ctx context.Context,
 		if err != nil {
 			return nil, err
 		}
+		state.disabled = client.Disabled
 		states[client.ID] = state
 	}
 	for _, a := range assignments {
@@ -99,6 +107,13 @@ func (s *nativeAccountingStore) collectInterfaceUsageLocked(ctx context.Context,
 	if len(samples) != 0 {
 		if err := s.publish(next); err != nil {
 			return nil, err
+		}
+	}
+	// Publish transient speed measurements only after the same sample was
+	// verified and committed. Callers hold the supervisor lock.
+	for i, assignment := range assignments {
+		if assignment.observe != nil {
+			assignment.observe(observations[i].counts, observations[i].at)
 		}
 	}
 	// The returned states describe stored quota usage only. No process

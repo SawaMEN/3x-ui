@@ -11,7 +11,7 @@ import {
 } from '@ant-design/icons';
 
 import { providerLabel, transportLabel } from '../form/protocols/olcrtc/olcrtc';
-import type { OlcRTCAction, OlcRTCInboundRecord } from './types';
+import type { InboundSpeedEntry, OlcRTCAction, OlcRTCInboundRecord } from './types';
 
 export function OlcRTCStatusTag({ record }: { record: OlcRTCInboundRecord }) {
   const { t } = useTranslation();
@@ -158,4 +158,10 @@ export function OlcRTCEnableCell({
       <OlcRTCStatusTag record={record} />
     </Space>
   );
+}
+
+export function olcRTCWireSpeed(record: OlcRTCInboundRecord): InboundSpeedEntry | undefined {
+  const live = record.live;
+  if (!live?.running || !live.speedAvailable || record.busy || record.statusUnknown) return;
+  return { up: live.speedUp ?? 0, down: live.speedDown ?? 0 };
 }

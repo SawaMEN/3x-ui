@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestNativeInterfaceCountersRejectStaleAndInvalidIdentity(t *testing.T) {
@@ -87,5 +88,29 @@ func TestNativeUsageSourceCannotSilentlyChange(t *testing.T) {
 	}
 	if !bytes.Contains(next.source, []byte(`"interface-wire"`)) {
 		t.Fatal("source marker not persisted")
+	}
+}
+
+func TestNativeWireRateUsesOwnedDirectionalDeltas(t *testing.T) {
+	now := time.Now()
+	var rate nativeWireRate
+	rate.observe(nativeInterfaceCounters{rx: 100, tx: 200}, now)
+	if rate.fresh(now) {
+		t.Fatal("first sample has no rate baseline")
+	}
+	rate.observe(nativeInterfaceCounters{rx: 1100, tx: 2200}, now.Add(2*time.Second))
+	if !rate.fresh(now.Add(2*time.Second)) || rate.up != 500 || rate.down != 1000 {
+		t.Fatalf("unexpected directional wire rate: %+v", rate)
+	}
+	rate.observe(nativeInterfaceCounters{rx: 1200, tx: 2400}, now.Add(2100*time.Millisecond))
+	if rate.up != 500 || rate.down != 1000 {
+		t.Fatal("short retirement checkpoint distorted rate")
+	}
+	if rate.fresh(now.Add(time.Minute)) {
+		t.Fatal("stale wire rate remained visible")
+	}
+	rate.observe(nativeInterfaceCounters{rx: 1, tx: 2}, now.Add(2*time.Minute))
+	if rate.fresh(now.Add(2 * time.Minute)) {
+		t.Fatal("counter regression was presented as a rate")
 	}
 }

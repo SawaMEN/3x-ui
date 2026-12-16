@@ -14,10 +14,11 @@ type nativeQuotaState struct {
 	limitBytes uint64
 	expired    bool
 	exhausted  bool
+	disabled   bool
 }
 
 func (s nativeQuotaState) active() bool {
-	return !s.expired && !s.exhausted
+	return !s.expired && !s.exhausted && !s.disabled
 }
 
 func nativeGiBToBytes(n int) (uint64, error) {

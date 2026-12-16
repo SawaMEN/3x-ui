@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var nativeInterfaceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$`)
@@ -64,4 +65,36 @@ func readNativeInterfaceCounters(root, name string, expectedIndex uint64) (nativ
 		return nativeInterfaceCounters{}, err
 	}
 	return result, nil
+}
+
+// Rates are bytes per second on the room's dedicated host-side veth.
+// Host RX is room-originated (up); host TX is room-bound (down).
+// Each room entry belongs to one generation, so fresh starts never inherit
+// a previous generation's counter baseline. Rates are transient UI data.
+type nativeWireRate struct {
+	at        time.Time
+	counters  nativeInterfaceCounters
+	up, down  float64
+	available bool
+}
+
+func (r *nativeWireRate) observe(counts nativeInterfaceCounters, now time.Time) {
+	if r.at.IsZero() || counts.rx < r.counters.rx || counts.tx < r.counters.tx {
+		*r = nativeWireRate{at: now, counters: counts}
+		return
+	}
+	elapsed := now.Sub(r.at)
+	// A second checkpoint during an edit or shutdown is not a new speed
+	// interval. Retain the prior baseline for the next periodic sample.
+	if elapsed < time.Second {
+		return
+	}
+	r.up = float64(counts.rx-r.counters.rx) / elapsed.Seconds()
+	r.down = float64(counts.tx-r.counters.tx) / elapsed.Seconds()
+	r.counters, r.at, r.available = counts, now, true
+}
+
+func (r nativeWireRate) fresh(now time.Time) bool {
+	age := now.Sub(r.at)
+	return r.available && age >= 0 && age <= 45*time.Second
 }

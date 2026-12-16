@@ -551,13 +551,16 @@ type LiveStatus struct {
 	Clients      []LiveClient `json:"clients"`
 }
 type LiveClient struct {
-	PeerCountAvailable *bool  `json:"peerCountAvailable,omitempty"`
-	ID                 string `json:"id"`
-	Running            bool   `json:"running"`
-	PeerCount          int    `json:"peerCount"`
-	LocationCount      int    `json:"locationCount"`
-	FailedCount        int    `json:"failedCount"`
-	Quota              *Quota `json:"quota,omitempty"`
+	SpeedUp            float64 `json:"speedUp"`
+	SpeedDown          float64 `json:"speedDown"`
+	SpeedAvailable     bool    `json:"speedAvailable"`
+	PeerCountAvailable *bool   `json:"peerCountAvailable,omitempty"`
+	ID                 string  `json:"id"`
+	Running            bool    `json:"running"`
+	PeerCount          int     `json:"peerCount"`
+	LocationCount      int     `json:"locationCount"`
+	FailedCount        int     `json:"failedCount"`
+	Quota              *Quota  `json:"quota,omitempty"`
 }
 
 func Live(ctx context.Context) (LiveStatus, error) {

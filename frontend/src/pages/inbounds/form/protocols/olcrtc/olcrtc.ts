@@ -83,6 +83,9 @@ export type Client = {
 export type LiveClient = {
   id: string;
   running: boolean;
+  speedUp?: number;
+  speedDown?: number;
+  speedAvailable?: boolean;
   peerCount: number;
   peerCountAvailable?: boolean;
   failedCount: number;
