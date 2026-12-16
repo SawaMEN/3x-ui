@@ -96,6 +96,7 @@ jobs:
           sudo apt-get install -y nftables util-linux
           go test -c -o "$RUNNER_TEMP/mtproto-nft.test" ./internal/zapret2
           host_netns=$(readlink /proc/self/ns/net)
+          sudo unshare --net -- python3 tools/test-meko-firewall.py
           sudo unshare --net -- env XUI_MTPROTO_KERNEL_TEST=1 XUI_MTPROTO_HOST_NETNS="$host_netns" "$RUNNER_TEMP/mtproto-nft.test" -test.v -test.run '^TestMTProtoKernelRules$' -test.timeout=1m
   meko-ui:
     runs-on: ubuntu-latest

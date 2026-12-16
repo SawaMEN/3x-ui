@@ -549,3 +549,35 @@ esac
 		}
 	}
 }
+
+func TestMekoReportsLegacyCleanupFailure(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux firewall helper")
+	}
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("flock unavailable")
+	}
+	dir := t.TempDir()
+	data, err := os.ReadFile("../Telemt/telemt-meko-fix.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := strings.ReplaceAll(string(data), "/run/lock/x-ui-telemt-meko.lock", filepath.Join(dir, "lock"))
+	script = strings.ReplaceAll(script, "/etc/x-ui/telemt-meko-fix.env", filepath.Join(dir, "env"))
+	if err := os.WriteFile(filepath.Join(dir, "helper"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"nft": "#!/bin/sh\nexit 1\n",
+		"iptables": "#!/bin/sh\ncase \"$*\" in *'-C INPUT -j TELEMT_MEKO') exit 0;; *) exit 1;; esac\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("bash", filepath.Join(dir, "helper"), "remove")
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "Could not detach") {
+		t.Fatalf("legacy cleanup failure reported success: %v %s", err, out)
+	}
+}

@@ -34,6 +34,7 @@ type TelemtMekoConfig struct {
 	Healthy         bool                    `json:"healthy"`
 	Backend         string                  `json:"backend"`
 	StatusError     string                  `json:"statusError,omitempty"`
+	LastApplyError  string                  `json:"lastApplyError,omitempty"`
 	RatePerMinute   int                     `json:"ratePerMinute"`
 	Burst           int                     `json:"burst"`
 	Ports           []int                   `json:"ports"`
@@ -226,10 +227,11 @@ func (TelemtService) GetMekoConfig() TelemtMekoConfig {
 	mergeMekoProfileStatus(&cfg)
 	// A fresh, fully verified snapshot supersedes historical apply errors.
 	cfg.Healthy = cfg.StatusError == "" && (cfg.Enabled && cfg.Applied && sameMekoPorts(cfg.Ports, cfg.AppliedPorts) && sameMekoPorts(cfg.Ports, cfg.VerifiedPorts) || !cfg.Enabled && !cfg.Applied && len(cfg.AppliedPorts) == 0)
+	mekoApplyError.RLock()
+	cfg.LastApplyError = mekoApplyError.message
+	mekoApplyError.RUnlock()
 	if !cfg.Healthy && cfg.StatusError == "" {
-		mekoApplyError.RLock()
-		cfg.StatusError = mekoApplyError.message
-		mekoApplyError.RUnlock()
+		cfg.StatusError = cfg.LastApplyError
 	}
 	if cfg.Ports == nil {
 		cfg.Ports = []int{}
@@ -270,7 +272,7 @@ func mergeMekoProfileStatus(cfg *TelemtMekoConfig) {
 		_, overlap := cfg.ActiveProfiles[port]
 		cfg.ActiveProfiles[port] = profile
 		cfg.PortBackends[port] = "nftables"
-		verified[port] = !overlap && (desired[port] == profile || (desired[port] == "auto" && profile == zapret2.MTProtoProfileV2))
+		verified[port] = !overlap && (desired[port] == profile || (desired[port] == "auto" && profile == zapret2.MTProtoProfileV6))
 		if cfg.Backend == "" || cfg.Backend == "none" {
 			cfg.Backend = "nftables"
 		} else if cfg.Backend != "nftables" {
@@ -383,7 +385,12 @@ func (TelemtService) SaveMekoConfig(cfg TelemtMekoConfig) error {
 		if err := systemctl("enable", telemtMekoServiceName); err != nil {
 			return fmt.Errorf("telemt meko: enable failed: %w", err)
 		}
-		if err := systemctl("restart", telemtMekoServiceName); err != nil {
+		// Reload an existing oneshot instead of executing its destructive ExecStop.
+		action := "start"
+		if systemctl("is-active", "--quiet", telemtMekoServiceName) == nil {
+			action = "reload"
+		}
+		if err := systemctl(action, telemtMekoServiceName); err != nil {
 			return fmt.Errorf("telemt meko: apply failed: %w", err)
 		}
 		return nil

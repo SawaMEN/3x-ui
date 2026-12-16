@@ -26,6 +26,32 @@ func TestMTProtoFirewallGenerationIsLocalAndExclusive(t *testing.T) {
 	}
 }
 
+func TestMTProtoModernRuleScope(t *testing.T) {
+	workers := []mtprotoWorker{
+		{port: 8443, queue: 2500, profile: MTProtoProfileV6},
+		{port: 9443, queue: 2501, profile: MTProtoProfileV31},
+	}
+	batch := mtprotoFirewallBatch(false, workers)
+	if strings.Contains(batch, "tcp dport 8443") || strings.Count(batch, "queue num 2500 bypass") != 1 ||
+		!strings.Contains(batch, "tcp sport 8443 ct direction reply tcp flags & (syn | ack) == syn,ack") {
+		t.Fatal("v6 must queue only outgoing SYN+ACK")
+	}
+	for _, token := range []string{"ct original bytes 0-4096", "ct reply bytes 0-8192", "ct reply packets 1-16", "tcp sport 8443 meta mark & 0x40000000 != 0 counter notrack"} {
+		if !strings.Contains(batch, token) {
+			t.Fatalf("missing modern rule scope %s", token)
+		}
+	}
+	if !verifyMTProtoRules(batch, workers) {
+		t.Fatal("modern batch failed verification")
+	}
+	if verifyMTProtoRules(strings.Replace(batch, "tcp flags & (syn | ack) == syn,ack ", "", 1), workers) {
+		t.Fatal("unbounded v6 queue verified")
+	}
+	if verifyMTProtoRules(strings.Replace(batch, "ct reply bytes 0-8192 ", "", 1), workers) {
+		t.Fatal("unbounded v3.1 queue verified")
+	}
+}
+
 func TestMTProtoRejectsStalePortOnRollback(t *testing.T) {
 	old := []mtprotoWorker{{port: 443}, {port: 8443}}
 	if workersMatchRequestedPorts(old, []MTProtoProfile{{Ports: []int{443}}}) {
@@ -93,7 +119,7 @@ func TestMTProtoKernelRules(t *testing.T) {
 			t.Fatalf("nft transaction: %v %s", err, out)
 		}
 	}
-	workers := []mtprotoWorker{{port: 8443, queue: 2500, profile: MTProtoProfileV2}, {port: 9443, queue: 2501, profile: MTProtoProfileV3}}
+	workers := []mtprotoWorker{{port: 8443, queue: 2500, profile: MTProtoProfileV2}, {port: 9443, queue: 2501, profile: MTProtoProfileV3}, {port: 10443, queue: 2502, profile: MTProtoProfileV6}, {port: 11443, queue: 2503, profile: MTProtoProfileV31}}
 	apply(mtprotoFirewallBatch(false, workers))
 	rules := run("-n", "list", "table", "inet", mtprotoTable)
 	if !verifyMTProtoRules(rules, workers) {

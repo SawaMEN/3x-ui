@@ -45,10 +45,13 @@ func scheduleMekoSync() {
 
 func normalizeMekoProfile(value string) string {
 	switch value {
-	case "auto", zapret2.MTProtoProfileV2, zapret2.MTProtoProfileV3:
+	case "auto", "meko-v3", zapret2.MTProtoProfileV2, zapret2.MTProtoProfileV3, zapret2.MTProtoProfileV31, zapret2.MTProtoProfileV6:
 		return value
-	default:
+	case "":
 		return "meko-v3"
+	default:
+		// Never interpolate raw user input into generated TOML comments.
+		return "invalid"
 	}
 }
 
@@ -95,6 +98,11 @@ func readMekoProfiles(dir string) (map[int]string, error) {
 			}
 			if value, ok := strings.CutPrefix(line, "# x-ui-meko-profile="); ok {
 				profile = normalizeMekoProfile(value)
+				switch profile {
+				case "meko-v3", "auto", zapret2.MTProtoProfileV2, zapret2.MTProtoProfileV3, zapret2.MTProtoProfileV31, zapret2.MTProtoProfileV6:
+				default:
+					return nil, fmt.Errorf("unknown MEKO profile %q on TCP port %d", profile, port)
+				}
 			}
 		}
 		if previous, ok := result[port]; ok && previous != profile {
@@ -108,11 +116,11 @@ func readMekoProfiles(dir string) (map[int]string, error) {
 // ReconcileMekoProfiles runs before the existing V3 reconcile. Failed
 // advanced starts leave the committed V3/advanced kernel generation intact.
 // Auto is a local compatibility policy, not a measurement of reachability
-// from a client's network. Use v2 without changing global conntrack settings.
+// from a client's network. Prefer v6 without changing conntrack accounting.
 func resolveMekoProfile(profile string, ready bool) string {
 	if profile == "auto" {
 		if ready {
-			return zapret2.MTProtoProfileV2
+			return zapret2.MTProtoProfileV6
 		}
 		return "meko-v3"
 	}
@@ -182,7 +190,7 @@ func reconcileMekoProfiles(ctx context.Context, force bool) error {
 			unavailable = append(unavailable, fmt.Errorf("MTProto port %d: %w", port, dependencyErr))
 			continue
 		}
-		if profile == zapret2.MTProtoProfileV3 {
+		if profile == zapret2.MTProtoProfileV3 || profile == zapret2.MTProtoProfileV31 {
 			if accountingErr := zapret2.EnsureMTProtoConntrackAccounting(); accountingErr != nil {
 				unavailable = append(unavailable, fmt.Errorf("MTProto port %d: %w", port, accountingErr))
 				continue

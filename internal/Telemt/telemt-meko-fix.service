@@ -9,7 +9,7 @@ ConditionPathExists=/etc/x-ui/telemt-meko-fix.env
 Type=oneshot
 RemainAfterExit=yes
 EnvironmentFile=/etc/x-ui/telemt-meko-fix.env
-ExecStart=/usr/local/x-ui/telemt-meko-fix.sh apply
+ExecStart=/usr/local/x-ui/telemt-meko-fix.sh reconcile
 ExecReload=/usr/local/x-ui/telemt-meko-fix.sh reconcile
 ExecStop=/usr/local/x-ui/telemt-meko-fix.sh remove
 

@@ -9,7 +9,7 @@ func TestAutoMekoUsesLocalReadiness(t *testing.T) {
 		want    string
 	}{
 		{"auto", false, "meko-v3"},
-		{"auto", true, "zapret2-v2"},
+		{"auto", true, "zapret2-v6"},
 		{"meko-v3", true, "meko-v3"},
 		{"zapret2-v3", false, "zapret2-v3"},
 	} {

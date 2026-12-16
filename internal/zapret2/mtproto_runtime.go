@@ -82,7 +82,7 @@ func verifiedMTProtoWorkers(rules string, workers []mtprotoWorker) map[int]strin
 		select {
 		case <-w.done:
 		default:
-			if w.profile == MTProtoProfileV3 {
+			if w.profile == MTProtoProfileV3 || w.profile == MTProtoProfileV31 {
 				raw, err := os.ReadFile(conntrackAccountingPath)
 				if err != nil || strings.TrimSpace(string(raw)) != "1" {
 					continue
@@ -148,11 +148,47 @@ func mtprotoFirewallBatch(exists bool, workers []mtprotoWorker) string {
 	// egress. Synthetic packets must not loop back through the NFQUEUE.
 	fmt.Fprintf(&b, "add chain inet %s input { type filter hook input priority mangle; policy accept; }\n", mtprotoTable)
 	fmt.Fprintf(&b, "add chain inet %s output { type filter hook output priority mangle; policy accept; }\n", mtprotoTable)
+	fmt.Fprintf(&b, "add chain inet %s generated { type filter hook output priority -401; policy accept; }\n", mtprotoTable)
 	for _, w := range workers {
-		fmt.Fprintf(&b, "add rule inet %s input meta mark & 0x40000000 == 0 %s queue num %d bypass\n", mtprotoTable, mtprotoQueueMatch(w, "dport", "original"), w.queue)
-		fmt.Fprintf(&b, "add rule inet %s output meta mark & 0x40000000 == 0 %s queue num %d bypass\n", mtprotoTable, mtprotoQueueMatch(w, "sport", "reply"), w.queue)
+		// Only synthetic packets for new, explicitly selected local ports
+		// skip conntrack; no global NOTRACK rule is installed.
+		if w.profile == MTProtoProfileV6 || w.profile == MTProtoProfileV31 {
+			fmt.Fprintf(&b, "add rule inet %s generated tcp sport %d meta mark & 0x40000000 != 0 counter notrack\n", mtprotoTable, w.port)
+		}
+		for _, direction := range []struct{ chain, port, ct string }{
+			{"input", "dport", "original"}, {"output", "sport", "reply"},
+		} {
+			for _, match := range mtprotoQueueMatches(w, direction.port, direction.ct) {
+				fmt.Fprintf(&b, "add rule inet %s %s meta mark & 0x40000000 == 0 %s queue num %d bypass\n", mtprotoTable, direction.chain, match, w.queue)
+			}
+		}
 	}
 	return b.String()
+}
+
+// Return the exact expected queue rules for a direction. v6 never queues
+// incoming packets or established traffic; v3.1 bounds the data path and
+// retains SYN/FIN/RST visibility for tracked local connections.
+func mtprotoQueueMatches(w mtprotoWorker, port, direction string) []string {
+	base := fmt.Sprintf("tcp %s %d ct direction %s", port, w.port, direction)
+	switch w.profile {
+	case MTProtoProfileV6:
+		if direction != "reply" {
+			return nil
+		}
+		return []string{base + " tcp flags & (syn | ack) == syn,ack counter"}
+	case MTProtoProfileV31:
+		limit := 4096
+		if direction == "reply" {
+			limit = 8192
+		}
+		return []string{
+			base + " tcp flags & (fin | syn | rst) != 0 counter",
+			fmt.Sprintf("%s tcp flags & (fin | syn | rst) == 0 ct %s bytes 0-%d ct %s packets 1-16 counter", base, direction, limit, direction),
+		}
+	default:
+		return []string{mtprotoQueueMatch(w, port, direction)}
+	}
 }
 
 func mtprotoQueueMatch(w mtprotoWorker, port, direction string) string {
@@ -321,32 +357,68 @@ func mtprotoWorkersHealthy(ctx context.Context, workers []mtprotoWorker) bool {
 	return verifyMTProtoRules(string(out), workers)
 }
 
+// nft may reorder TCP flags and render the same numeric range in an
+// equivalent form. Canonicalize only those known representations.
+func canonicalMTProtoRule(line string) string {
+	line = strings.Join(strings.Fields(line), " ")
+	line = strings.NewReplacer(
+		"(syn | fin | rst)", "(fin | syn | rst)",
+		"syn | ack counter", "syn,ack counter",
+		"syn, ack counter", "syn,ack counter",
+		") == 0x0 ", ") == 0 ",
+		") != 0x0 ", ") != 0 ",
+		"bytes <= 4096", "bytes 0-4096",
+		"bytes <= 8192", "bytes 0-8192",
+		"meta mark & 0x40000000 == 0x00000000", "meta mark & 0x40000000 == 0",
+		"meta mark & 0x40000000 != 0x00000000", "meta mark & 0x40000000 != 0",
+	).Replace(line)
+	return line
+}
+
 func verifyMTProtoRules(rules string, workers []mtprotoWorker) bool {
 	rules = nftMTProtoDirections.Replace(rules)
 	if !strings.Contains(rules, "hook input") || !strings.Contains(rules, "hook output") {
 		return false
 	}
-	if len(regexp.MustCompile(`\bqueue\s`).FindAllString(rules, -1)) != 2*len(workers) {
+	expected := 0
+	for _, w := range workers {
+		expected += len(mtprotoQueueMatches(w, "dport", "original")) + len(mtprotoQueueMatches(w, "sport", "reply"))
+	}
+	if len(regexp.MustCompile(`\bqueue\s`).FindAllString(rules, -1)) != expected {
 		return false
 	}
 	for _, w := range workers {
 		q := regexp.MustCompile(`\bqueue (?:num ` + strconv.Itoa(w.queue) + ` bypass|flags bypass to ` + strconv.Itoa(w.queue) + `|to ` + strconv.Itoa(w.queue) + ` bypass)(?:\s|$)`)
-		if len(q.FindAllString(rules, -1)) != 2 {
+		inMatches := mtprotoQueueMatches(w, "dport", "original")
+		outMatches := mtprotoQueueMatches(w, "sport", "reply")
+		if len(q.FindAllString(rules, -1)) != len(inMatches)+len(outMatches) {
 			return false
 		}
-		inMatch := mtprotoQueueMatch(w, "dport", "original")
-		outMatch := mtprotoQueueMatch(w, "sport", "reply")
-		in, out := false, false
-		for _, line := range strings.Split(rules, "\n") {
-			if !q.MatchString(line) {
-				continue
+		modern := w.profile == MTProtoProfileV6 || w.profile == MTProtoProfileV31
+		if modern {
+			// Verify the owned NOTRACK rule as well as the queue itself.
+			found := false
+			for _, raw := range strings.Split(rules, "\n") {
+				line := canonicalMTProtoRule(raw)
+				if strings.Contains(line, fmt.Sprintf("tcp sport %d meta mark & 0x40000000 != 0 counter ", w.port)) && strings.HasSuffix(line, "notrack") {
+					found = true
+				}
 			}
-			// A matching port and worker do not confirm the intended packet scope.
-			in = in || strings.Contains(line, inMatch+" ")
-			out = out || strings.Contains(line, outMatch+" ")
+			if !found || !regexp.MustCompile(`hook output priority (-401|raw - 101);`).MatchString(rules) {
+				return false
+			}
 		}
-		if !in || !out {
-			return false
+		for _, match := range append(inMatches, outMatches...) {
+			found := false
+			for _, raw := range strings.Split(rules, "\n") {
+				line := canonicalMTProtoRule(raw)
+				if q.MatchString(line) && strings.Contains(line, match+" ") && (!modern || strings.Contains(line, "meta mark & 0x40000000 == 0 ")) {
+					found = true
+				}
+			}
+			if !found {
+				return false
+			}
 		}
 	}
 	return true
@@ -423,7 +495,7 @@ func reconcileMTProtoProfilesLocked(ctx context.Context, helper string, plans []
 		return errors.New("install Zapret2 using the existing component manager first")
 	}
 	for _, p := range plans {
-		if p.Profile == MTProtoProfileV3 {
+		if p.Profile == MTProtoProfileV3 || p.Profile == MTProtoProfileV31 {
 			if err := EnsureMTProtoConntrackAccounting(); err != nil {
 				return err
 			}

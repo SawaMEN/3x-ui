@@ -53,11 +53,29 @@ func TestPrepareMTProtoProfile(t *testing.T) {
 	}
 }
 
+func TestNewMTProtoCandidates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "profile.lua")
+	for _, tc := range []struct {
+		profile, handler, marker string
+	}{
+		{MTProtoProfileV31, "--lua-desync=paws:", "Copyright (c) 2026 LiafanX"},
+		{MTProtoProfileV6, "--lua-desync=meko_v6:", "2026 MEKO"},
+	} {
+		c, err := PrepareMTProtoProfile(MTProtoProfile{Profile: tc.profile, Ports: []int{443}}, MTProtoQueueStart, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.Join(c.Args, " "), tc.handler) || !strings.Contains(c.Lua, tc.marker) || strings.Contains(c.Lua, "${") {
+			t.Fatalf("invalid candidate for %s", tc.profile)
+		}
+	}
+}
+
 func TestOfficialNfqws2MTProtoCandidates(t *testing.T) {
 	if os.Getenv("ZAPRET2_UPSTREAM_SMOKE") != "1" {
 		t.Skip("requires official nfqws2")
 	}
-	for _, profile := range []string{MTProtoProfileV2, MTProtoProfileV3} {
+	for _, profile := range []string{MTProtoProfileV2, MTProtoProfileV3, MTProtoProfileV31, MTProtoProfileV6} {
 		t.Run(profile, func(t *testing.T) {
 			stage, err := newMTProtoStage(Directory())
 			if err != nil {

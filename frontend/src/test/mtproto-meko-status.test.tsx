@@ -25,7 +25,7 @@ describe('MEKO manual Zapret2 installation', () => {
     provision: { state: 'missing' },
   };
 
-  it.each(['auto', 'zapret2-v2', 'zapret2-v3'])(
+  it.each(['auto', 'zapret2-v2', 'zapret2-v3', 'zapret2-v3.1', 'zapret2-v6'])(
     'shows installation path before saving %s',
     async (profile) => {
       vi.mocked(HttpUtil.get).mockResolvedValue({ success: true, msg: '', obj: missing });
@@ -69,11 +69,11 @@ describe('MEKO manual Zapret2 installation', () => {
       obj: {
         ...fallback,
         provision: { state: 'installed' },
-        activeProfiles: { 34271: 'zapret2-v2' },
+        activeProfiles: { 34271: 'zapret2-v6' },
       },
     });
     act(() => window.dispatchEvent(new Event('zapret2:changed')));
-    await screen.findByText(/Profile zapret2-v2 applied to TCP port 34271/);
+    await screen.findByText(/Profile zapret2-v6 applied to TCP port 34271/);
     expect(screen.queryByText(/Installation and update of components/)).toBeNull();
     expect(HttpUtil.post).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Retry MEKO' })).toBeTruthy();

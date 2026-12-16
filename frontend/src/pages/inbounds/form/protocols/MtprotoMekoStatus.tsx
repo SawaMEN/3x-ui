@@ -11,6 +11,7 @@ type MekoStatus = {
   healthy: boolean;
   backend?: string;
   statusError?: string;
+  lastApplyError?: string;
   ports: number[];
   appliedPorts: number[];
   verifiedPorts: number[];
@@ -142,6 +143,7 @@ export default function MtprotoMekoStatus() {
     description = russian
       ? 'Авто: активен резервный MEKO V3. Панель повторит проверку зависимостей.'
       : 'Auto: MEKO V3 fallback active. The panel will recheck prerequisites.';
+    if (status?.lastApplyError) description += ` ${status.lastApplyError}`;
   } else if (
     wanted &&
     port &&

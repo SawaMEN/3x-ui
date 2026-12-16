@@ -21,9 +21,17 @@ var mtprotoV2Lua string
 //go:embed mtproto_profiles/v3.lua
 var mtprotoV3Lua string
 
+//go:embed mtproto_profiles/v31.lua
+var mtprotoV31Lua string
+
+//go:embed mtproto_profiles/v6.lua
+var mtprotoV6Lua string
+
 const (
 	MTProtoProfileV2 = "zapret2-v2"
 	MTProtoProfileV3 = "zapret2-v3"
+	MTProtoProfileV31 = "zapret2-v3.1"
+	MTProtoProfileV6 = "zapret2-v6"
 	// 2400..2431 are reserved by the existing outbound runtime.
 	MTProtoQueueStart = 2500
 	MTProtoQueueEnd   = 2563
@@ -136,9 +144,19 @@ func PrepareMTProtoProfile(p MTProtoProfile, queue int, luaPath string) (MTProto
 			ios = "all"
 		}
 		args = append(args, fmt.Sprintf("--lua-desync=paws:mode=ts:hold=%d:total=%d:seg=1300:tsback=120000:seqoff=1073741824:sh=%d:shlimit=8192:ios=%s", p.Hold, total, chop, ios))
+	case MTProtoProfileV31:
+		lua = mtprotoV31Lua
+		// Use the original local-listener defaults, without bridge/global tuning.
+		args = append(args, "--lua-desync=paws:mode=ts:iosmode=ts:nots=badack:fake=ssh:hold=500:shortch=0:holdwin=500:total=3584:seg=1280:tsback=120000:seqoff=1073741824:sh=0:shlimit=2048:ios=all:fb=0:other_fragment=off")
+	case MTProtoProfileV6:
+		lua = mtprotoV6Lua
+		args = append(args, "--lua-desync=meko_v6:mode=seq0:win=32")
 	default:
 		return MTProtoCandidate{}, fmt.Errorf("unknown MTProto profile %q", p.Profile)
 	}
 	args = append(args, "--new")
-	return MTProtoCandidate{Profile: p, Lua: mtprotoCommonLua + "\n" + lua, Args: args}, nil
+	if p.Profile == MTProtoProfileV2 || p.Profile == MTProtoProfileV3 {
+		lua = mtprotoCommonLua + "\n" + lua
+	}
+	return MTProtoCandidate{Profile: p, Lua: lua, Args: args}, nil
 }

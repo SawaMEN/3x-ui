@@ -218,6 +218,28 @@ ensure_chain() {
     iptables -t "$table" -F "$chain"
 }
 
+# Remove owned legacy rules only. A failed operation must not be reported
+# as a clean shutdown or a successful migration to nftables.
+remove_legacy() {
+    type -P iptables >/dev/null 2>&1 || return 0
+    local failed=0
+    remove_jump_all filter INPUT "$FILTER_CHAIN"
+    remove_jump_all mangle PREROUTING "$MARK_CHAIN"
+    if iptables -t filter -C INPUT -j "$FILTER_CHAIN" >/dev/null 2>&1 ||
+       iptables -t mangle -C PREROUTING -j "$MARK_CHAIN" >/dev/null 2>&1; then
+        log "Could not detach owned MEKO iptables jumps" >&2
+        return 1
+    fi
+    if iptables -t filter -S "$FILTER_CHAIN" >/dev/null 2>&1; then
+        iptables -t filter -F "$FILTER_CHAIN" && iptables -t filter -X "$FILTER_CHAIN" || failed=1
+    fi
+    if iptables -t mangle -S "$MARK_CHAIN" >/dev/null 2>&1; then
+        iptables -t mangle -F "$MARK_CHAIN" && iptables -t mangle -X "$MARK_CHAIN" || failed=1
+    fi
+    if (( failed )); then log "Could not remove owned MEKO iptables chains" >&2; fi
+    return "$failed"
+}
+
 remove() {
     local failed=0
     if command -v nft >/dev/null 2>&1 && nft list table inet xui_telemt_meko >/dev/null 2>&1; then
@@ -226,13 +248,7 @@ remove() {
             failed=1
         fi
     fi
-    type -P iptables >/dev/null 2>&1 || return "$failed"
-    remove_jump_all filter INPUT "$FILTER_CHAIN"
-    remove_jump_all mangle PREROUTING "$MARK_CHAIN"
-    iptables -t filter -F "$FILTER_CHAIN" 2>/dev/null || true
-    iptables -t filter -X "$FILTER_CHAIN" 2>/dev/null || true
-    iptables -t mangle -F "$MARK_CHAIN" 2>/dev/null || true
-    iptables -t mangle -X "$MARK_CHAIN" 2>/dev/null || true
+    remove_legacy || failed=1
     if (( failed )); then return 1; fi
     log "MEKO V3 rules removed"
 }
@@ -296,19 +312,7 @@ migrate_legacy_nft() (
         log "Could not migrate MEKO V3 to nftables; legacy rules retained" >&2
         return 1
     fi
-    remove_jump_all filter INPUT "$FILTER_CHAIN"
-    remove_jump_all mangle PREROUTING "$MARK_CHAIN"
-    if iptables -t filter -C INPUT -j "$FILTER_CHAIN" >/dev/null 2>&1 ||
-       iptables -t mangle -C PREROUTING -j "$MARK_CHAIN" >/dev/null 2>&1; then
-        log "Could not detach legacy MEKO jumps; advanced switch refused" >&2
-        return 1
-    fi
-    if iptables -t filter -S "$FILTER_CHAIN" >/dev/null 2>&1; then
-        iptables -t filter -F "$FILTER_CHAIN" && iptables -t filter -X "$FILTER_CHAIN" || return 1
-    fi
-    if iptables -t mangle -S "$MARK_CHAIN" >/dev/null 2>&1; then
-        iptables -t mangle -F "$MARK_CHAIN" && iptables -t mangle -X "$MARK_CHAIN" || return 1
-    fi
+    remove_legacy || return 1
     log "Legacy MEKO V3 migrated to nftables"
 )
 
@@ -371,15 +375,8 @@ apply() {
 
     if command -v nft >/dev/null 2>&1; then
         if apply_nft; then
-            # Remove only the legacy managed chains, leaving the new nft table.
-        if type -P iptables >/dev/null 2>&1; then
-            remove_jump_all filter INPUT "$FILTER_CHAIN"
-            remove_jump_all mangle PREROUTING "$MARK_CHAIN"
-            iptables -t filter -F "$FILTER_CHAIN" 2>/dev/null || true
-            iptables -t filter -X "$FILTER_CHAIN" 2>/dev/null || true
-            iptables -t mangle -F "$MARK_CHAIN" 2>/dev/null || true
-            iptables -t mangle -X "$MARK_CHAIN" 2>/dev/null || true
-        fi
+            # Keep the nft table; an incomplete legacy detach is a failure.
+            remove_legacy || return 1
             log "MEKO V3 nftables applied to IPv4/IPv6 ports: ${ports[*]}"
             return 0
         fi
@@ -494,6 +491,15 @@ status() {
        nft list table inet xui_telemt_meko >/dev/null 2>&1; then
         rules="$(nft -n list chain inet xui_telemt_meko input 2>/dev/null || true)"
         backend=nftables
+        # The nft table is not the only active limiter if a legacy jump
+        # survives migration. Do not mark an overlapping policy healthy.
+        if type -P iptables >/dev/null 2>&1 && {
+            iptables -t filter -C INPUT -j "$FILTER_CHAIN" >/dev/null 2>&1 ||
+            iptables -t mangle -C PREROUTING -j "$MARK_CHAIN" >/dev/null 2>&1
+        }; then
+            shared_verified=false
+            backend=mixed
+        fi
         mapfile -t applied_ports < <(nft -n list set inet xui_telemt_meko ports 2>/dev/null | awk '
             /elements = {/ { inside=1; sub(/^.*elements = {/, "") }
             inside { end=($0 ~ /}/); gsub(/[{},]/, " "); for (i=1; i<=NF; i++) if ($i ~ /^[0-9]+$/) print $i; if (end) exit }
