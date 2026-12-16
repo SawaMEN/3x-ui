@@ -621,7 +621,6 @@
         "failedRooms": "Stopped rooms: {count}",
         "rotateKey": "Rotate key",
         "advancedConnection": "The client uses advanced settings",
-        "room": "Room",
         "connectionLink": "Connection link",
         "deleteConfirm": "Delete connection {id}?",
         "rotateConfirm": "Rotate the key for {id}?",
