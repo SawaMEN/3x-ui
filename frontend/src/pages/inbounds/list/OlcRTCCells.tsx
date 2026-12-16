@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Dropdown, Space, Switch, Tag, type MenuProps } from 'antd';
 import {
@@ -16,9 +17,26 @@ import type { InboundSpeedEntry, OlcRTCAction, OlcRTCInboundRecord } from './typ
 export function OlcRTCStatusTag({ record }: { record: OlcRTCInboundRecord }) {
   const { t } = useTranslation();
   const live = record.live;
+  const [now, setNow] = useState(() => Date.now());
+  const expiryTime = record.expiryTime;
+
+  useEffect(() => {
+    if (expiryTime <= 0) return;
+    let timer: number;
+    const refresh = () => {
+      const current = Date.now();
+      setNow(current);
+      if (current < expiryTime) {
+        timer = window.setTimeout(refresh, Math.min(expiryTime - current, 60_000));
+      }
+    };
+    timer = window.setTimeout(refresh, 0);
+    return () => window.clearTimeout(timer);
+  }, [expiryTime]);
+
   if (record.busy) return <Tag color="processing">{t('pages.inbounds.olcrtc.serviceBusy')}</Tag>;
   if (!record.enable) return <Tag>{t('disabled')}</Tag>;
-  if (record.expiryTime > 0 && record.expiryTime <= Date.now())
+  if (record.expiryTime > 0 && record.expiryTime <= now)
     return <Tag color="red">{t('expired', { defaultValue: 'Expired' })}</Tag>;
   if (record.total > 0 && record.up + record.down >= record.total)
     return <Tag color="red">{t('depleted')}</Tag>;

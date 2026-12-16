@@ -427,6 +427,26 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
+        path: '/panel/api/olcrtc/clients/:id/enable',
+        summary: 'Enable or disable an OlcRTC client without deleting its configuration.',
+        params: [
+          { name: 'id', in: 'path', type: 'string', desc: 'OlcRTC client ID.' },
+          {
+            name: 'enable',
+            in: 'body (json)',
+            type: 'boolean',
+            desc: 'Whether the client should be enabled. Existing quotas still apply.',
+          },
+        ],
+        body: '{"enable":true}',
+        responseObjectSchema: {
+          type: 'object',
+          properties: { updated: { type: 'boolean' } },
+          required: ['updated'],
+        },
+      },
+      {
+        method: 'POST',
         path: '/panel/api/olcrtc/clients/:id/delete',
         summary: 'Delete an OlcRTC client and its managed locations.',
         params: [{ name: 'id', in: 'path', type: 'string', desc: 'OlcRTC client ID.' }],

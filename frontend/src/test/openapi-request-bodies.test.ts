@@ -40,6 +40,11 @@ function requestBody(path: string): OpenApiRequestBody {
 
 describe('generated OpenAPI request bodies', () => {
   it('preserves JSON, form, and multipart parameter declarations', () => {
+    const olcrtcEnable = requestBody('/panel/api/olcrtc/clients/{id}/enable');
+    expect(olcrtcEnable.required).toBe(true);
+    expect(olcrtcEnable.content['application/json'].schema.required).toEqual(['enable']);
+    expect(olcrtcEnable.content['application/json'].schema.properties?.enable?.type).toBe('boolean');
+
     const login = requestBody('/login').content['application/json'];
     expect(login.schema.properties).toHaveProperty('username');
     expect(login.schema.required).toEqual(['username', 'password']);

@@ -198,14 +198,16 @@ func TestNativeLinuxRoomShaperVerifiesBothDirections(t *testing.T) {
 func TestNativeFinalCountersRemainOwnedAfterFirewallFailure(t *testing.T) {
 	link := nativeLinuxLink{Index: 17, Name: "fixture0", Alias: nativeInterfaceAliasPrefix + "generation-1", Flags: []string{"UP"}}
 	link.Info.Kind = "veth"
-	g := &nativeLinuxInterfaceGuard{generation: "generation-1", name: link.Name, index: link.Index,
+	g := &nativeLinuxInterfaceGuard{
+		generation: "generation-1", name: link.Name, index: link.Index,
 		command: func(_ context.Context, args ...string) ([]byte, error) {
 			if args[0] == "link" {
 				link.Flags = []string{"BROADCAST"}
 				return nil, nil
 			}
 			return json.Marshal([]nativeLinuxLink{link})
-		}}
+		},
+	}
 	p := &nativeGuardedRoomProcess{guard: g, networkVerified: func() bool { return false }}
 	if p.ownsQuotaInterface() {
 		t.Fatal("active room with missing firewall was accepted")

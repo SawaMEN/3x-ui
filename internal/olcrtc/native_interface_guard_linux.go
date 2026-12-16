@@ -124,6 +124,7 @@ func (p *nativeGuardedRoomProcess) quotaInterface() (string, string, uint64) {
 	}
 	return p.guard.generation, p.guard.name, p.guard.index
 }
+
 func (p *nativeGuardedRoomProcess) ownsQuotaInterface() bool {
 	if p.retired || p.guard == nil {
 		return false
@@ -139,6 +140,7 @@ func (p *nativeGuardedRoomProcess) ownsQuotaInterface() bool {
 	}
 	return p.networkVerified == nil || p.networkVerified()
 }
+
 func (p *nativeGuardedRoomProcess) quiesceQuotaInterface(ctx context.Context) error {
 	if p.guard == nil {
 		return errors.New("native OlcRTC interface guard unavailable")
@@ -149,12 +151,14 @@ func (p *nativeGuardedRoomProcess) quiesceQuotaInterface(ctx context.Context) er
 	p.quiesced = true
 	return nil
 }
+
 func (p *nativeGuardedRoomProcess) enforcedRoomSpeedMbps() int {
 	if p.shaper == nil || p.shaper.host != p.guard || p.shaper.verify(context.Background()) != nil {
 		return 0
 	}
 	return p.shaper.speedMbps
 }
+
 func (p *nativeGuardedRoomProcess) Stop(ctx context.Context) error {
 	if p.retired {
 		return nil

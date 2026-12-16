@@ -28,10 +28,10 @@ var mtprotoV31Lua string
 var mtprotoV6Lua string
 
 const (
-	MTProtoProfileV2 = "zapret2-v2"
-	MTProtoProfileV3 = "zapret2-v3"
+	MTProtoProfileV2  = "zapret2-v2"
+	MTProtoProfileV3  = "zapret2-v3"
 	MTProtoProfileV31 = "zapret2-v3.1"
-	MTProtoProfileV6 = "zapret2-v6"
+	MTProtoProfileV6  = "zapret2-v6"
 	// 2400..2431 are reserved by the existing outbound runtime.
 	MTProtoQueueStart = 2500
 	MTProtoQueueEnd   = 2563

@@ -568,7 +568,7 @@ func TestMekoReportsLegacyCleanupFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{
-		"nft": "#!/bin/sh\nexit 1\n",
+		"nft":      "#!/bin/sh\nexit 1\n",
 		"iptables": "#!/bin/sh\ncase \"$*\" in *'-C INPUT -j TELEMT_MEKO') exit 0;; *) exit 1;; esac\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700); err != nil {

@@ -109,7 +109,7 @@ func TestNativeIsolationDNSAndJournal(t *testing.T) {
 	}
 	r := isolationTestRecord()
 	dir := filepath.Join(t.TempDir(), nativeIsolationDirPrefix+r.Generation)
-	if err := os.Mkdir(dir, 0700); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeNativeIsolationJournal(dir, r); err != nil {
@@ -121,7 +121,7 @@ func TestNativeIsolationDNSAndJournal(t *testing.T) {
 	if err := writeNativeIsolationJournal(dir, r); err == nil {
 		t.Fatal("journal overwrite accepted")
 	}
-	if err := os.Chmod(filepath.Join(dir, nativeIsolationJournal), 0644); err != nil {
+	if err := os.Chmod(filepath.Join(dir, nativeIsolationJournal), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readNativeIsolationJournal(dir); err == nil {
@@ -214,7 +214,7 @@ func TestNativeLinuxIsolatedDriverKernel(t *testing.T) {
 	}
 	defer func() { _ = server.Process.Kill(); _ = server.Wait() }()
 	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
+	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	loc := testNativeRoomDocument(t).config.Clients[0].Locations[0]

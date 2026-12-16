@@ -71,6 +71,7 @@ func defaultSettings() Defaults {
 func legacyDefaultsPath() string {
 	return filepath.Join(filepath.Dir(configPath), ".3x-ui-defaults.json")
 }
+
 func defaultsPath() string {
 	// The legacy defaults are a read-only import fallback.
 	return filepath.Join(nativePanelRoot, "defaults.json")

@@ -15,9 +15,11 @@ func stopPanelNative(context.Context) error { return nil }
 func nativePanelOperation(context.Context, string) error {
 	return errors.New("native OlcRTC requires Linux")
 }
+
 func nativePanelLive(context.Context) (LiveStatus, error) {
 	return LiveStatus{}, errors.New("native OlcRTC requires Linux")
 }
+
 func nativePanelEdit(context.Context, string, func(*roomDocument) (*roomDocument, error)) error {
 	return errors.New("native OlcRTC requires Linux")
 }

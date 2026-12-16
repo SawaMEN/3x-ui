@@ -22,9 +22,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const nativeIsolatedStatsPort = 17863
-const nativeIsolationDirPrefix = "isolation-"
-const nativeIsolationJournal = "network.json"
+const (
+	nativeIsolatedStatsPort  = 17863
+	nativeIsolationDirPrefix = "isolation-"
+	nativeIsolationJournal   = "network.json"
+)
 
 // The child is born in anonymous network and mount namespaces and waits for
 // the parent to finish every isolation step. Only the fixed script is
@@ -460,7 +462,9 @@ func (d nativeLinuxIsolatedDriver) StartIsolated(ctx context.Context, plan nativ
 		return fail(err)
 	}
 	defer gate.Close()
-	cmd := exec.Command("/bin/sh", "-c", nativeIsolatedLaunchScript, "olcrtc-launch", d.engine, resolver)
+	// An admitted room outlives startup; retirement must checkpoint wire counters
+	// before stopping its process. The startup context must never kill it.
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), "/bin/sh", "-c", nativeIsolatedLaunchScript, "olcrtc-launch", d.engine, resolver)
 	cmd.Dir = work
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=.", "TMPDIR=.", "LANG=C"}
 	cmd.ExtraFiles = []*os.File{rd}

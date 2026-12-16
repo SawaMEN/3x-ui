@@ -7806,6 +7806,79 @@
         }
       }
     },
+    "/panel/api/olcrtc/clients/{id}/enable": {
+      "post": {
+        "tags": [
+          "OlcRTC"
+        ],
+        "summary": "Enable or disable an OlcRTC client without deleting its configuration.",
+        "operationId": "post_panel_api_olcrtc_clients_id_enable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "OlcRTC client ID.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enable": {
+                    "type": "boolean",
+                    "description": "Whether the client should be enabled. Existing quotas still apply."
+                  }
+                },
+                "required": [
+                  "enable"
+                ]
+              },
+              "example": {
+                "enable": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {
+                      "type": "object",
+                      "properties": {
+                        "updated": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "updated"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/panel/api/olcrtc/clients/{id}/delete": {
       "post": {
         "tags": [

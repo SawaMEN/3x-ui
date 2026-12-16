@@ -35,6 +35,7 @@ func (p *fakeNativeIsolatedProcess) Stop(context.Context) error {
 	p.owned = false
 	return nil
 }
+
 func (p *fakeNativeIsolatedProcess) quotaInterface() (string, string, uint64) {
 	return p.generation, p.name, p.index
 }

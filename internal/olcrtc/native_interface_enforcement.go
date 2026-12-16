@@ -24,9 +24,11 @@ type nativeIsolatedRoomProcess interface {
 	enforcedRoomSpeedMbps() int
 }
 
-var errNativeInterfaceQuotaUnsafe = errors.New("native OlcRTC interface quota enforcement unavailable; admission closed")
-var errNativeFinalAccounting = errors.New("native OlcRTC final accounting could not be verified")
-var errNativeResourceRetirement = errors.New("native OlcRTC resource retirement pending")
+var (
+	errNativeInterfaceQuotaUnsafe = errors.New("native OlcRTC interface quota enforcement unavailable; admission closed")
+	errNativeFinalAccounting      = errors.New("native OlcRTC final accounting could not be verified")
+	errNativeResourceRetirement   = errors.New("native OlcRTC resource retirement pending")
+)
 
 // Validate the full owned registry against the saved configuration, not
 // only rooms that happen to publish counters. A missing measurement or an

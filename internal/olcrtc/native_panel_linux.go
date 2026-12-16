@@ -16,16 +16,18 @@ import (
 	"time"
 )
 
-const nativeShutdownTimeout = 45 * time.Second
-const nativeLegacyMarker = nativePanelRoot + "/legacy-cutover"
-const nativeLegacyRetired = nativePanelRoot + "/legacy-retired"
-const nativePanelFault = nativePanelRoot + "/accounting-review-required"
+const (
+	nativeShutdownTimeout = 45 * time.Second
+	nativeLegacyMarker    = nativePanelRoot + "/legacy-cutover"
+	nativeLegacyRetired   = nativePanelRoot + "/legacy-retired"
+	nativePanelFault      = nativePanelRoot + "/accounting-review-required"
+)
 
 func nativeAccountingFault(err error) error {
 	if !errors.Is(err, errNativeFinalAccounting) {
 		return err
 	}
-	return errors.Join(err, publishNativePanelFile(nativePanelFault, strings.NewReader("Final OlcRTC accounting could not be verified. Review retained counters and journals before clearing this marker.\n"), 0600))
+	return errors.Join(err, publishNativePanelFile(nativePanelFault, strings.NewReader("Final OlcRTC accounting could not be verified. Review retained counters and journals before clearing this marker.\n"), 0o600))
 }
 
 type panelNativeRuntime struct {
@@ -47,11 +49,13 @@ func currentPanelNative() *panelNativeRuntime {
 	defer nativePanelRuntime.Unlock()
 	return nativePanelRuntime.current
 }
+
 func setPanelNative(p *panelNativeRuntime) {
 	nativePanelRuntime.Lock()
 	defer nativePanelRuntime.Unlock()
 	nativePanelRuntime.current = p
 }
+
 func nativePanelRunning() bool {
 	p := currentPanelNative()
 	if p == nil {
@@ -69,12 +73,12 @@ func nativePanelRunning() bool {
 }
 
 func privateNativePanelRoot() error {
-	if err := os.MkdirAll(nativePanelRoot, 0700); err != nil {
+	if err := os.MkdirAll(nativePanelRoot, 0o700); err != nil {
 		return err
 	}
 	info, err := os.Lstat(nativePanelRoot)
 	path, resolveErr := filepath.EvalSymlinks(nativePanelRoot)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&077 != 0 || resolveErr != nil || path != nativePanelRoot {
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0o77 != 0 || resolveErr != nil || path != nativePanelRoot {
 		return errors.New("OlcRTC native root is not private and canonical")
 	}
 	return nil
@@ -106,11 +110,12 @@ func publishNativePanelFile(path string, src io.Reader, mode os.FileMode) error 
 	}
 	return syncNativeAccountingDir(filepath.Dir(path))
 }
+
 func writeNativePanelMode(mode string) error {
 	if err := privateNativePanelRoot(); err != nil {
 		return err
 	}
-	return publishNativePanelFile(nativePanelModePath, strings.NewReader(mode+"\n"), 0600)
+	return publishNativePanelFile(nativePanelModePath, strings.NewReader(mode+"\n"), 0o600)
 }
 
 // Never infer stopped from a failed is-active. Also reject orphaned engines
@@ -185,7 +190,7 @@ func startPanelNative(ctx context.Context) error {
 	}
 	s := p.service
 	setOperationStage("health")
-	if err = s.supervisor.startInterfaceRooms(ctx, s.store, s.root, s.interfaceRoot, p.interfaceDriver, time.Now()); err != nil {
+	if err = p.startInterfaceRooms(ctx); err != nil {
 		releaseErr := p.releaseIfStopped()
 		if releaseErr != nil {
 			failed := &panelNativeRuntime{prepared: p, done: make(chan struct{}), cancel: func() {}, err: err}
@@ -225,7 +230,7 @@ func startPanelNative(ctx context.Context) error {
 			if err := retireManagedLegacy(ctx); err != nil {
 				return fmt.Errorf("native runtime active, legacy cleanup pending: %w", err)
 			}
-			if err := publishNativePanelFile(nativeLegacyRetired, strings.NewReader("retired\n"), 0600); err != nil {
+			if err := publishNativePanelFile(nativeLegacyRetired, strings.NewReader("retired\n"), 0o600); err != nil {
 				return err
 			}
 		}
@@ -561,7 +566,7 @@ func stageNativePanelEngine(ctx context.Context) (string, func(), error) {
 	configureInstallerProcess(cmd)
 	cmd.Env = append(cmd.Env, "NATIVE_BUILD_DIR="+work, "OLCRTC_STAGE_FILE="+filepath.Join(work, "stage"))
 	logPath := filepath.Join(work, "install.log")
-	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		cleanup()
 		return "", func() {}, err
@@ -577,7 +582,7 @@ func stageNativePanelEngine(ctx context.Context) (string, func(), error) {
 		failure := installerFailure(err, logPath)
 		// Keep diagnostics outside the temporary build workspace.
 		if log, openErr := os.Open(logPath); openErr == nil {
-			saveErr := publishNativePanelFile(filepath.Join(nativePanelRoot, "install.log"), log, 0600)
+			saveErr := publishNativePanelFile(filepath.Join(nativePanelRoot, "install.log"), log, 0o600)
 			_ = log.Close()
 			if saveErr == nil {
 				failure = fmt.Errorf("%w; root-only log: %s", failure, filepath.Join(nativePanelRoot, "install.log"))
@@ -592,6 +597,7 @@ func stageNativePanelEngine(ctx context.Context) (string, func(), error) {
 	}
 	return work, cleanup, nil
 }
+
 func deployNativePanelEngine(ctx context.Context, work string) error {
 	setOperationStage("deploy")
 	f, err := os.Open(filepath.Join(work, "olcrtc"))
@@ -599,7 +605,7 @@ func deployNativePanelEngine(ctx context.Context, work string) error {
 		return err
 	}
 	defer f.Close()
-	if err = publishNativePanelFile(nativePanelEngine(), f, 0755); err != nil {
+	if err = publishNativePanelFile(nativePanelEngine(), f, 0o755); err != nil {
 		return err
 	}
 	record, err := os.ReadFile(filepath.Join(work, "engine-revision"))
@@ -607,7 +613,7 @@ func deployNativePanelEngine(ctx context.Context, work string) error {
 		return err
 	}
 	setOperationStage("config")
-	if err = publishNativePanelFile(nativePanelRecord, bytes.NewReader(record), 0600); err != nil {
+	if err = publishNativePanelFile(nativePanelRecord, bytes.NewReader(record), 0o600); err != nil {
 		return err
 	}
 	return verifyNativeEngineArtifact(ctx, nativePanelEngine(), nativePanelRecord)
@@ -619,10 +625,12 @@ func reviewedLegacyManager() bool {
 	parts := strings.Split(readRevisions(), "|")
 	return len(parts) == 3 && validRevisions(readRevisions()) && parts[0] == managerRevision && parts[2] == managerPatchVersion
 }
+
 func managedLegacyForCutover() bool {
 	data, err := os.ReadFile(servicePath)
 	return err == nil && bytes.Contains(data, []byte("ExecStart=/usr/local/bin/olcrtc-manager ")) && reviewedLegacyManager()
 }
+
 func retireManagedLegacy(ctx context.Context) error {
 	if _, err := os.Lstat(servicePath); errors.Is(err, os.ErrNotExist) {
 		// A previous attempt may already have removed the unit. Do not
@@ -651,6 +659,7 @@ func retireManagedLegacy(ctx context.Context) error {
 	_, err := run(ctx, "systemctl", "daemon-reload")
 	return err
 }
+
 func verifyNativePanelPlan(doc *roomDocument) error {
 	plans, err := planNativeInterfaceAdmission(doc, nativePanelRooms, time.Now())
 	if err != nil {
@@ -693,7 +702,7 @@ func nativePanelOperation(ctx context.Context, operation string) error {
 				if err := retireManagedLegacy(ctx); err != nil {
 					return err
 				}
-				if err := publishNativePanelFile(nativeLegacyRetired, strings.NewReader("retired\n"), 0600); err != nil {
+				if err := publishNativePanelFile(nativeLegacyRetired, strings.NewReader("retired\n"), 0o600); err != nil {
 					return err
 				}
 			}
@@ -783,7 +792,7 @@ func nativePanelOperation(ctx context.Context, operation string) error {
 	}
 	if legacy {
 		if _, err = os.Stat(nativeLegacyMarker); errors.Is(err, os.ErrNotExist) {
-			if err = publishNativePanelFile(nativeLegacyMarker, strings.NewReader(strconv.FormatInt(time.Now().Unix(), 10)+"\n"), 0600); err != nil {
+			if err = publishNativePanelFile(nativeLegacyMarker, strings.NewReader(strconv.FormatInt(time.Now().Unix(), 10)+"\n"), 0o600); err != nil {
 				return err
 			}
 		} else if err != nil {

@@ -78,30 +78,19 @@ func prepareNativeInterfaceService(ctx context.Context, store *nativeAccountingS
 	return &nativePreparedService{service: service, release: release, interfaceDriver: nativeLinuxIsolatedDriver{engine: engine, root: root}, legacyStopped: checkLegacyStopped, engineRecord: record, enginePath: engine}, nil
 }
 
-// One owned lifecycle entry point for the concrete driver. After preparation,
-// repeat the fresh legacy observation and engine verification before startup.
-// The panel cutover decides ownership before calling the prepared runtime. It never
-// releases the runtime lease while any failed stop remains tracked.
-func (p *nativePreparedService) runInterfaceLifecycle(ctx context.Context, startupTimeout, interval, checkpointTimeout, shutdownTimeout time.Duration, report func(nativeAccountingCycle)) error {
-	if p == nil || p.release == nil || p.service == nil || p.interfaceDriver == nil || p.legacyStopped == nil || startupTimeout <= 0 || interval < time.Second || checkpointTimeout <= 0 || checkpointTimeout > interval || shutdownTimeout <= checkpointTimeout {
+// Recheck ownership and the engine immediately before admitting rooms.
+// The panel owns the accounting loop, shutdown, and runtime lease.
+func (p *nativePreparedService) startInterfaceRooms(ctx context.Context) error {
+	if p == nil || p.release == nil || p.service == nil || p.interfaceDriver == nil || p.legacyStopped == nil {
 		return errors.New("invalid prepared OlcRTC interface runtime")
 	}
-	startup, cancel := context.WithTimeout(ctx, startupTimeout)
-	stopped, err := p.legacyStopped(startup)
+	stopped, err := p.legacyStopped(ctx)
 	if err != nil || !stopped {
-		cancel()
-		return errors.Join(errors.New("OlcRTC legacy runtime is still active or unknown"), p.releaseIfStopped())
+		return errors.New("OlcRTC legacy runtime is still active or unknown")
 	}
-	if err := verifyNativeEngineArtifact(startup, p.enginePath, p.engineRecord); err != nil {
-		cancel()
-		return errors.Join(err, p.releaseIfStopped())
+	if err := verifyNativeEngineArtifact(ctx, p.enginePath, p.engineRecord); err != nil {
+		return err
 	}
 	s := p.service
-	err = s.supervisor.startInterfaceRooms(startup, s.store, s.root, s.interfaceRoot, p.interfaceDriver, time.Now())
-	cancel()
-	if err != nil {
-		return errors.Join(err, p.releaseIfStopped())
-	}
-	err = s.runLifecycle(ctx, interval, checkpointTimeout, shutdownTimeout, report)
-	return errors.Join(err, p.releaseIfStopped())
+	return s.supervisor.startInterfaceRooms(ctx, s.store, s.root, s.interfaceRoot, p.interfaceDriver, time.Now())
 }

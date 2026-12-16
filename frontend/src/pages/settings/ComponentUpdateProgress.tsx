@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Progress } from 'antd';
 
 export const completedProgressLifetimeMs = 5000;
@@ -7,13 +7,21 @@ export function componentProgressRemaining(finishedAt?: string, now = Date.now()
   const end = finishedAt ? Date.parse(finishedAt) : NaN;
   if (!Number.isFinite(end)) return completedProgressLifetimeMs;
   // Bound the lifetime even when the server clock is ahead of the browser.
-  return Math.max(
-    0,
-    Math.min(completedProgressLifetimeMs, end + completedProgressLifetimeMs - now),
-  );
+  return Math.max(0, Math.min(completedProgressLifetimeMs, end + completedProgressLifetimeMs - now));
 }
 
-/** Interpolate visually between confirmed milestones; never estimate download bytes. */
+function CompletedProgress({ finishedAt, children }: { finishedAt?: string; children: ReactNode }) {
+  const [visible, setVisible] = useState(() => componentProgressRemaining(finishedAt) > 0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(false), componentProgressRemaining(finishedAt));
+    return () => window.clearTimeout(timer);
+  }, [finishedAt]);
+
+  return visible ? children : null;
+}
+
+/** Never rewind confirmed milestones or estimate download bytes. */
 export default function ComponentUpdateProgress({
   percent,
   state,
@@ -24,34 +32,21 @@ export default function ComponentUpdateProgress({
   finishedAt?: string;
 }) {
   const [shown, setShown] = useState(percent);
-  const [visible, setVisible] = useState(
-    () => state === 'running' || componentProgressRemaining(finishedAt) > 0,
-  );
+  // A job is keyed by its runId. Ignore out-of-order stages in the same run.
+  if (percent > shown) setShown(percent);
 
-  useEffect(() => {
-    // A job is keyed by its runId, so a newer run starts from zero.
-    // Out-of-order stages (including the native installer handoff) cannot rewind it.
-    setShown((old) => Math.max(old, percent));
-  }, [percent]);
-
-  useEffect(() => {
-    if (state === 'running') {
-      setVisible(true);
-      return;
-    }
-    const remaining = componentProgressRemaining(finishedAt);
-    setVisible(remaining > 0);
-    if (!remaining) return;
-    const timer = window.setTimeout(() => setVisible(false), remaining);
-    return () => window.clearTimeout(timer);
-  }, [state, finishedAt]);
-
-  if (!visible) return null;
-  return (
+  const progress = (
     <Progress
       className="system-component-progress"
-      percent={shown}
+      percent={Math.max(shown, percent)}
       status={state === 'running' ? 'active' : state === 'failed' ? 'exception' : 'success'}
     />
+  );
+  return state === 'running' ? (
+    progress
+  ) : (
+    <CompletedProgress key={finishedAt ?? state} finishedAt={finishedAt}>
+      {progress}
+    </CompletedProgress>
   );
 }

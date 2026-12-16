@@ -10,11 +10,13 @@ import (
 
 // The durable mode is independent of the installed engine. Removed retains
 // client data, pending never falls back to the legacy writer.
-const nativePanelRoot = "/var/lib/3x-ui/olcrtc-native"
-const nativePanelStore = nativePanelRoot + "/store"
-const nativePanelRooms = nativePanelRoot + "/rooms"
-const nativePanelRecord = nativePanelRoot + "/engine-revision"
-const nativePanelModePath = nativePanelRoot + "/mode"
+const (
+	nativePanelRoot     = "/var/lib/3x-ui/olcrtc-native"
+	nativePanelStore    = nativePanelRoot + "/store"
+	nativePanelRooms    = nativePanelRoot + "/rooms"
+	nativePanelRecord   = nativePanelRoot + "/engine-revision"
+	nativePanelModePath = nativePanelRoot + "/mode"
+)
 
 var panelRuntimeContext, cancelPanelRuntime = context.WithCancel(context.Background())
 

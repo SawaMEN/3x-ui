@@ -263,6 +263,7 @@ func (f *nativeIsolationFirewall) inspect(ctx context.Context) ([32]byte, error)
 	}
 	return nativeFirewallIdentity(body, table, f.record.Generation)
 }
+
 func (f *nativeIsolationFirewall) install(ctx context.Context) error {
 	script, err := nativeIsolationFirewallScript(f.record)
 	if err != nil {
@@ -275,6 +276,7 @@ func (f *nativeIsolationFirewall) install(ctx context.Context) error {
 	f.installed = err == nil
 	return err
 }
+
 func (f *nativeIsolationFirewall) verified() bool {
 	current, err := f.inspect(context.Background())
 	return f.installed && err == nil && current == f.fingerprint
@@ -307,6 +309,7 @@ func (f *nativeIsolationFirewall) exists(ctx context.Context) (bool, error) {
 	}
 	return false, nil
 }
+
 func (f *nativeIsolationFirewall) remove(ctx context.Context) error {
 	exists, err := f.exists(ctx)
 	if err != nil || !exists {
