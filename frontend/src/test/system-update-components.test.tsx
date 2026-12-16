@@ -573,7 +573,7 @@ it('shows configuration migration assessment without starting a migration', asyn
   expect(HttpUtil.post).not.toHaveBeenCalled();
 });
 
-it('shows separate recorded engine and Manager versions without launching an update', async () => {
+it('shows the engine revision without advertising a legacy Manager update', async () => {
   olcRTC = {
     installed: true,
     managed: true,
@@ -592,10 +592,9 @@ it('shows separate recorded engine and Manager versions without launching an upd
   await openComponents();
   const component = card('OlcRTC');
   const engine = await component.findByText('OlcRTC Engine');
-  const manager = component.getByText('Manager', { exact: true });
   expect(engine.parentElement?.textContent).toContain('aaaaaaaa');
   expect(engine.parentElement?.textContent).toContain('Updates available');
-  expect(manager.parentElement?.textContent).toContain('bbbbbbbb / panel-v5');
-  expect(manager.parentElement?.querySelector('.ant-tag-success')).toBeTruthy();
+  expect(component.queryByText('Manager', { exact: true })).toBeNull();
+  expect(component.queryByText(/bbbbbbbb/)).toBeNull();
   expect(HttpUtil.post).not.toHaveBeenCalled();
 });
