@@ -1,9 +1,6 @@
 package olcrtc
 
 import (
-	"context"
-	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,58 +125,6 @@ func TestNormalizeQuotaValidation(t *testing.T) {
 	}
 }
 
-func TestDecodeLiveRedactsSecrets(t *testing.T) {
-	raw := []byte(`{
-		"running_count": 1,
-		"peer_count": 2,
-		"clients": [{
-			"client_id": "alice",
-			"quota": {"traffic_gb": 10, "used_bytes": 12345, "private": "quota-secret"},
-			"locations": [{
-				"name": "Main",
-				"key": "highly-sensitive-secret",
-				"uri": "olcrtc://private-connection",
-				"room_id": "private-room",
-				"proxy": {"pass": "private-password"},
-				"running": true,
-				"runtime": {"status": "running", "peer_count": 2}
-			}, {
-				"running": false,
-				"runtime": {"status": "stopped", "peer_count": 3}
-			}]
-		}]
-	}`)
-	result, err := decodeLive(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.PeerCount != 2 || result.RunningCount != 1 || len(result.Clients) != 1 {
-		t.Fatalf("unexpected aggregate state: %+v", result)
-	}
-	c := result.Clients[0]
-	if !c.Running || c.FailedCount != 1 || c.LocationCount != 2 || c.PeerCount != 2 {
-		t.Fatalf("unexpected client summary: %+v", c)
-	}
-	if c.Quota == nil || c.Quota.UsedBytes != 12345 || c.Quota.TrafficGB != 10 {
-		t.Fatal("live quota was not retained")
-	}
-	response, err := json.Marshal(result)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, secret := range []string{"highly-sensitive-secret", "private-room", "private-password", "private-connection", "quota-secret"} {
-		if strings.Contains(string(response), secret) {
-			t.Fatalf("sensitive data leaked in live status: %s", secret)
-		}
-	}
-}
-
-func TestDecodeLiveInvalidJSON(t *testing.T) {
-	if _, err := decodeLive([]byte("{")); err == nil {
-		t.Fatal("invalid JSON must be rejected")
-	}
-}
-
 func TestSimpleLocationRejectsAdvancedConfiguration(t *testing.T) {
 	loc := Location{}
 	loc.Link = "direct"
@@ -204,7 +149,6 @@ func TestSimpleLocationRejectsAdvancedConfiguration(t *testing.T) {
 	}
 }
 
-// An upstream installer may print credentials before failing; never leak them.
 func TestInstallerFailureExit127RedactsCredentials(t *testing.T) {
 	exitError := exec.Command("sh", "-c", "exit 127").Run()
 	if exitError == nil {
@@ -230,61 +174,6 @@ func TestInstallerFailureExit127RedactsCredentials(t *testing.T) {
 func TestMissingUpstreamRevisionIsNotAdvertisedAsAvailable(t *testing.T) {
 	if got := revisionLabel(""); got != "" {
 		t.Fatalf("expected an empty label for an unknown revision, got %q", got)
-	}
-}
-
-func TestDecodeLiveRejectsIncompleteSnapshots(t *testing.T) {
-	for _, raw := range []string{
-		"null",
-		"{}",
-		`{"clients":null}`,
-		`{"clients":[],"clients":[]}`,
-		`{"clients":[{"client_id":"","locations":[{"running":true}]}]}`,
-		`{"clients":[{"client_id":"alice","locations":[]}]}`,
-		`{"clients":[{"client_id":"alice","locations":[{}]}]}`,
-		`{"clients":[{"client_id":"alice","locations":[{"running":true,"runtime":{"peer_count":-1}}]}]}`,
-		`{"clients":[{"client_id":"alice","locations":[{"running":true}]},{"client_id":"alice","locations":[{"running":false}]}]}`,
-	} {
-		if _, err := decodeLive([]byte(raw)); err == nil {
-			t.Fatal("incomplete or ambiguous live status accepted")
-		}
-	}
-	empty, err := decodeLive([]byte(`{"clients":[]}`))
-	if err != nil || empty.Clients == nil || len(empty.Clients) != 0 {
-		t.Fatal("explicit empty client list must remain valid")
-	}
-}
-
-func TestManagerReadinessRequiresValidStatus(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		body      string
-		failPath  string
-		wantError bool
-	}{
-		{name: "settings unavailable", failPath: "/api/settings", wantError: true},
-		{name: "monitoring unavailable", failPath: "/api/state", wantError: true},
-		{name: "incomplete status", body: "{}", wantError: true},
-		{name: "empty installation", body: `{"clients":[]}`},
-		{name: "stopped room", body: `{"clients":[{"client_id":"alice","locations":[{"running":false}]}]}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := checkManagerReadiness(context.Background(), func(_ context.Context, path string) ([]byte, error) {
-				if path == tc.failPath {
-					return nil, errors.New("private upstream error")
-				}
-				if path == "/api/settings" {
-					return []byte("{}"), nil
-				}
-				return []byte(tc.body), nil
-			})
-			if (err != nil) != tc.wantError {
-				t.Fatalf("unexpected readiness result: %v", err)
-			}
-			if err != nil && strings.Contains(err.Error(), "private upstream error") {
-				t.Fatal("readiness leaked upstream diagnostics")
-			}
-		})
 	}
 }
 

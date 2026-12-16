@@ -53,7 +53,7 @@ export function useOlcRTCStatus(enabled: boolean) {
     enabled,
     retry: false,
     refetchOnMount: 'always',
-    refetchInterval: ({ state }) => (state.data?.busy ? 2000 : false),
+    refetchInterval: ({ state }) => (state.data?.busy ? 2000 : 10000),
     queryFn: async ({ signal }) => {
       const response = await HttpUtil.get<OlcRTCStatus>(`${OLCRTC_API}/status`, undefined, {
         silent: true,

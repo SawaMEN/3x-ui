@@ -106,7 +106,7 @@ func summarizeNativeQuotas(doc *roomDocument, now time.Time) (nativeQuotaSnapsho
 		row := nativeClientQuotaStatus{
 			ClientID: client.ID, UsedBytes: state.usedBytes, LimitBytes: state.limitBytes,
 			SpeedMbps: q.SpeedMbps, ExpiresAt: q.ExpiresAt,
-			Expired: state.expired, Exhausted: state.exhausted, Eligible: state.active(),
+			Expired: state.expired, Exhausted: state.exhausted, Eligible: state.active() && !client.Disabled,
 		}
 		if state.limitBytes != 0 {
 			var remaining uint64

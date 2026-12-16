@@ -110,13 +110,48 @@ func TestNativeInterfaceInitialAdmissionAndPartialStartCleanup(t *testing.T) {
 			if err := service.shutdownWithCheckpoint(ctx, time.Second); err != nil {
 				t.Fatal(err)
 			}
-		} else if !errors.Is(err, errNativeInterfaceQuotaUnsafe) || !s.closed || len(s.rooms) != 0 {
-			t.Fatal("partial isolated startup not safely retired")
+		} else {
+			if err != nil || s.closed || len(s.rooms) != 1 || d.processes[1].owned || d.processes[1].running {
+				t.Fatalf("one failed room stopped the entire runtime: %v", err)
+			}
+			current, err := store.read()
+			if err != nil || current.config.Clients[0].Quota.UsedBytes != 147 {
+				t.Fatal("failed room final traffic was lost")
+			}
+			service := &nativeConfigurationService{store: store, supervisor: s, interfaceRoot: d.sysfs}
+			if err := service.shutdownWithCheckpoint(ctx, time.Second); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for _, p := range d.processes {
 			if p.owned || p.running {
 				t.Fatal("startup/shutdown leaked resources")
 			}
 		}
+	}
+}
+
+func TestNativeDisabledClientPreservesQuotaAndSkipsAdmission(t *testing.T) {
+	now := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	doc := testNativeRoomDocument(t)
+	disabled, err := doc.setNativeClientEnabled("alice", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePreparedAccounting(doc, disabled); err != nil {
+		t.Fatal(err)
+	}
+	plans, err := planNativeInterfaceAdmission(disabled, t.TempDir(), now)
+	if err != nil || len(plans) != 0 || !disabled.config.Clients[0].Disabled {
+		t.Fatalf("disabled client admitted: %v", err)
+	}
+	enabled, err := disabled.setNativeClientEnabled("alice", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, err = planNativeInterfaceAdmission(enabled, t.TempDir(), now)
+	if err != nil || len(plans) != 1 || enabled.config.Clients[0].Disabled ||
+		enabled.config.Clients[0].Quota != doc.config.Clients[0].Quota {
+		t.Fatalf("saved client was not restored: %v", err)
 	}
 }

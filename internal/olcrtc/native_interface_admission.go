@@ -98,6 +98,7 @@ func (s *nativeRoomSupervisor) startInterfaceRooms(ctx context.Context, store *n
 		unlock()
 		return err
 	}
+	failedRooms := make(map[nativeRoomKey]bool)
 	for _, plan := range plans {
 		if err = ctx.Err(); err != nil {
 			break
@@ -108,8 +109,18 @@ func (s *nativeRoomSupervisor) startInterfaceRooms(ctx context.Context, store *n
 		if process != nil {
 			s.rooms[key] = &nativeRoomEntry{plan: plan, process: process, ready: ready}
 		}
-		if !ready {
-			err = errNativeInterfaceQuotaUnsafe
+		if ready || process == nil {
+			// A fully cleaned-up failed provider/room is not a failure of
+			// the entire runtime. Its desired plan is retried by maintenance.
+			continue
+		}
+		failedRooms[key] = true
+		// Freeze failed starts immediately; do not allow an unverified
+		// room to forward while the remaining providers initialize.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		err = s.quiesceInterfaceRoomsLocked(cleanupCtx, map[nativeRoomKey]bool{key: true})
+		cancel()
+		if err != nil {
 			break
 		}
 	}
@@ -118,18 +129,25 @@ func (s *nativeRoomSupervisor) startInterfaceRooms(ctx context.Context, store *n
 	}
 	unlock()
 	if err == nil {
-		// Validate actual interface identities/checkpoint capacity before
-		// handing the generation to the accounting lifecycle.
+		// Include failed but frozen rooms in the initial durable checkpoint.
 		var states map[string]nativeQuotaState
 		states, err = s.checkpointInterfacesLocked(ctx, store, sysfs, now)
 		if err == nil {
 			for key := range s.rooms {
 				state, ok := states[key.clientID]
-				if !ok || !state.active() {
+				if !ok {
 					err = errNativeInterfaceQuotaUnsafe
 					break
 				}
+				if !state.active() {
+					failedRooms[key] = true
+				}
 			}
+		}
+		if err == nil && len(failedRooms) != 0 {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
+			err = retireNativeSelection(cleanupCtx, s, store, sysfs, failedRooms)
+			cancel()
 		}
 	}
 	if err == nil {

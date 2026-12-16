@@ -108,3 +108,26 @@ func TestNativePinnedEngineLocalLifecycle(t *testing.T) {
 		t.Fatal("pinned engine left temporary configuration files")
 	}
 }
+
+// Runs only on the disposable root CI VM. An empty native installation
+// must build, start and retire without fetching or launching any Manager.
+func TestNativeManagedInstallationSmoke(t *testing.T) {
+	if os.Getenv("OLCRTC_RUN_INSTALL_SMOKE") != "1" {
+		t.Skip("requires disposable root systemd VM")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	defer cancel()
+	if err := nativePanelOperation(ctx, "install"); err != nil {
+		t.Fatal(err)
+	}
+	if !installed() || !nativePanelRunning() || nativePanelMode() != "active" {
+		t.Fatal("native runtime was not initialized")
+	}
+	assertEngineArtifactRecord(t, nativePanelRecord, nativePanelEngine())
+	if err := stopPanelNative(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(servicePath); !os.IsNotExist(err) {
+		t.Fatal("legacy Manager was installed")
+	}
+}

@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"errors"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/olcrtc"
@@ -55,7 +57,7 @@ func NewOlcRTCController(g *gin.RouterGroup) {
 			}
 			simple := len(client.Locations) == 1 && olcrtc.SimpleLocation(client.Locations[0])
 			result = append(result, gin.H{
-				"id": client.ID, "quota": client.Quota, "locations": locations,
+				"id": client.ID, "enable": !client.Disabled, "quota": client.Quota, "locations": locations,
 				"simpleEditable": simple, "link": olcrtc.ClientLink(client),
 			})
 		}
@@ -81,6 +83,17 @@ func NewOlcRTCController(g *gin.RouterGroup) {
 	}
 	group.PUT("/clients/:id", updateClient)
 	group.POST("/clients/:id/update", updateClient)
+	group.POST("/clients/:id/enable", func(c *gin.Context) {
+		var input struct {
+			Enable *bool `json:"enable"`
+		}
+		if err := c.ShouldBindJSON(&input); err != nil || input.Enable == nil {
+			jsonObj(c, nil, errors.New("enable must be a boolean"))
+			return
+		}
+		err := olcrtc.SetClientEnabled(c.Request.Context(), c.Param("id"), *input.Enable)
+		jsonObj(c, gin.H{"updated": err == nil}, err)
+	})
 	group.POST("/clients/:id/delete", func(c *gin.Context) {
 		err := olcrtc.DeleteClient(c.Request.Context(), c.Param("id"))
 		jsonObj(c, gin.H{"removed": err == nil}, err)
@@ -89,6 +102,5 @@ func NewOlcRTCController(g *gin.RouterGroup) {
 		err := olcrtc.RotateKey(c.Request.Context(), c.Param("id"))
 		jsonObj(c, gin.H{"rotated": err == nil}, err)
 	})
-	// Deliberately no public proxy to the upstream administrator UI; that UI
-	// binds only 127.0.0.1 and the credentials never reach the browser.
+	// All mutations are native panel operations; no independent admin API.
 }

@@ -51,6 +51,7 @@ export default function OlcRTCConnectionModal({
             id={client.id}
             initialValues={{
               client_id: client.id,
+              enable: client.enable !== false,
               carrier: room.carrier,
               transport: room.transport.type,
               room_id: room.endpoint.room_id,

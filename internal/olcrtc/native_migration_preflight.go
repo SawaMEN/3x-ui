@@ -59,7 +59,7 @@ func inspectNativeMigration(d *roomDocument, now time.Time) (nativeMigrationRepo
 		q, err := evaluateNativeQuota(client.Quota, now)
 		if err != nil {
 			report.invalid++
-		} else if !q.active() {
+		} else if !q.active() || client.Disabled {
 			report.inactive++
 		}
 		if client.Quota.SpeedMbps != 0 {

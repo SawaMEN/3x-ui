@@ -12,7 +12,6 @@ import {
   Descriptions,
   Pagination,
   Popconfirm,
-  Progress,
   Space,
   Switch,
   Table,
@@ -31,6 +30,7 @@ import {
 
 import { HttpUtil } from '@/utils';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import ComponentUpdateProgress from './ComponentUpdateProgress';
 import './SystemUpdatePanel.css';
 
 type SystemUpdatePackage = {
@@ -201,8 +201,6 @@ const olcRTCInstallStages = [
   'sources',
   'dependencies-server',
   'build-server',
-  'dependencies-manager',
-  'build-manager',
   'deploy',
   'config',
   'service',
@@ -1005,6 +1003,13 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
             const olcRTCStage = olcRTCInstallStages.findIndex(
               (stage) => stage === olcRTCState?.stage,
             );
+            const nativeStagePercent =
+              olcRTCState?.busy && olcRTCStage >= 0
+                ? 33 + Math.round((33 * (olcRTCStage + 1)) / olcRTCInstallStages.length)
+                : 0;
+            const jobPercent = job
+              ? Math.max(componentStagePercent[job.stage], nativeStagePercent)
+              : 0;
             const statusPending = action.statusPending === true;
             const statusFailed = action.statusFailed === true;
             const canAutoUpdate =
@@ -1165,13 +1170,9 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                         <Typography.Paragraph style={{ marginBottom: 4 }}>
                           {t('pages.settings.swap.componentMaintenance.stages.' + job.stage)}
                         </Typography.Paragraph>
-                        {!(olcRTCState?.busy && olcRTCStage >= 0) && (
-                          <Progress status="active" percent={componentStagePercent[job.stage]} />
-                        )}
                       </>
                     ) : job.state === 'failed' ? (
                       <>
-                        <Progress status="exception" percent={componentStagePercent[job.stage]} />
                         <Alert
                           type="error"
                           showIcon
@@ -1181,7 +1182,6 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                       </>
                     ) : (
                       <>
-                        <Progress status="success" percent={100} />
                         <Typography.Text type="secondary">
                           {t(
                             'pages.settings.swap.componentMaintenance.' +
@@ -1191,6 +1191,14 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                           )}
                         </Typography.Text>
                       </>
+                    )}
+                    {(!olcRTCState?.busy || job.state === 'running') && (
+                      <ComponentUpdateProgress
+                        key={job.runId}
+                        percent={jobPercent}
+                        state={job.state}
+                        finishedAt={job.finishedAt}
+                      />
                     )}
                     {job.finishedAt && (
                       <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
@@ -1209,10 +1217,11 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                           : 'pages.inbounds.olcrtc.serviceBusy',
                       )}
                     </Typography.Text>
-                    {olcRTCStage >= 0 && (
-                      <Progress
-                        status="active"
+                    {job?.state !== 'running' && olcRTCStage >= 0 && (
+                      <ComponentUpdateProgress
+                        key={olcRTCState.operation}
                         percent={Math.round(((olcRTCStage + 1) / olcRTCInstallStages.length) * 100)}
+                        state="running"
                       />
                     )}
                   </div>
@@ -1268,28 +1277,6 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                         )}
                       </Tag>
                     </div>
-                    {!olcRTCState.native && (
-                      <div>
-                        <Typography.Text type="secondary">Manager</Typography.Text>
-                        <Typography.Text strong title={olcRTCState.revisions.managerRevision}>
-                          {olcRTCState.revisions.managerRevision.slice(0, 8)}
-                          {olcRTCState.revisions.managerPatch
-                            ? ` / ${olcRTCState.revisions.managerPatch}`
-                            : ''}
-                        </Typography.Text>
-                        <Tag
-                          color={
-                            olcRTCState.revisions.managerUpdateAvailable ? 'warning' : 'success'
-                          }
-                        >
-                          {t(
-                            olcRTCState.revisions.managerUpdateAvailable
-                              ? 'pages.settings.swap.updatesAvailable'
-                              : 'pages.settings.swap.upToDate',
-                          )}
-                        </Tag>
-                      </div>
-                    )}
                   </div>
                 )}
                 {standalone &&
@@ -1317,7 +1304,7 @@ export default function SystemUpdatePanel({ section }: { section: 'components' |
                   {olcRTCState?.installed &&
                     olcRTCState.managed &&
                     olcRTCState.supported &&
-                    !olcRTCState.migrationPending && (
+                    !olcRTCState.needsMigration && (
                       <Button
                         size="small"
                         icon={<ReloadOutlined aria-hidden />}

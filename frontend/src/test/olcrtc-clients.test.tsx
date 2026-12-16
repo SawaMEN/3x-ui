@@ -360,3 +360,19 @@ test('keeps saved OlcRTC connections visible but disables edits when service sta
   expect(row.getByText('Status unavailable')).toBeTruthy();
   expect(row.queryByText('Stopped')).toBeNull();
 });
+
+test('uses the normal enable switch for a saved OlcRTC connection', async () => {
+  const post = vi.spyOn(HttpUtil, 'post').mockResolvedValue({ success: true } as never);
+  renderInboundsPage();
+  const row = within((await screen.findByText('alice')).closest('tr')!);
+  const control = row.getByRole('switch');
+  expect(control.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(control);
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/panel/api/olcrtc/clients/alice/enable',
+      { enable: false },
+      { silent: true },
+    ),
+  );
+});

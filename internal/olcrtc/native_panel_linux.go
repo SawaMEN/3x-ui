@@ -22,10 +22,10 @@ const nativeLegacyRetired = nativePanelRoot + "/legacy-retired"
 const nativePanelFault = nativePanelRoot + "/accounting-review-required"
 
 func nativeAccountingFault(err error) error {
-	if err == nil {
-		return nil
+	if !errors.Is(err, errNativeFinalAccounting) {
+		return err
 	}
-	return errors.Join(err, publishNativePanelFile(nativePanelFault, strings.NewReader("Final OlcRTC accounting or cleanup could not be verified. Review retained counters and journals before clearing this marker.\n"), 0600))
+	return errors.Join(err, publishNativePanelFile(nativePanelFault, strings.NewReader("Final OlcRTC accounting could not be verified. Review retained counters and journals before clearing this marker.\n"), 0600))
 }
 
 type panelNativeRuntime struct {
@@ -160,6 +160,7 @@ func nativeLegacyStopped(ctx context.Context) (bool, error) {
 }
 
 func startPanelNative(ctx context.Context) error {
+	setOperationStage("service")
 	if nativePanelMode() != "active" {
 		return errors.New("OlcRTC native installation is incomplete")
 	}
@@ -183,6 +184,7 @@ func startPanelNative(ctx context.Context) error {
 		return err
 	}
 	s := p.service
+	setOperationStage("health")
 	if err = s.supervisor.startInterfaceRooms(ctx, s.store, s.root, s.interfaceRoot, p.interfaceDriver, time.Now()); err != nil {
 		releaseErr := p.releaseIfStopped()
 		if releaseErr != nil {
@@ -258,7 +260,7 @@ func stopPanelNative(ctx context.Context) error {
 	}
 	setPanelNative(nil)
 	// Never silently restart after a failed final accounting cycle.
-	if _, err := os.Lstat(nativePanelFault); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(nativePanelFault); !errors.Is(err, os.ErrNotExist) || errors.Is(r.err, errNativeFinalAccounting) {
 		return errors.Join(r.err, errors.New("OlcRTC final accounting needs administrative review"))
 	}
 	// The runtime may have failed earlier but final retirement succeeded.
@@ -301,13 +303,14 @@ func nativePanelLive(ctx context.Context) (LiveStatus, error) {
 		}
 		for _, c := range doc.config.Clients {
 			q := c.Quota
+			quotaState, quotaErr := evaluateNativeQuota(q, time.Now())
 			row := LiveClient{ID: c.ID, LocationCount: len(c.Locations), Quota: &q, PeerCountAvailable: &peerCountAvailable}
 			for i := range c.Locations {
 				entry := s.rooms[nativeRoomKey{clientID: c.ID, location: i}]
 				if entry != nil && entry.ready && !entry.quiesced && entry.process.Running() && !s.closed {
 					row.Running = true
 					result.RunningCount++
-				} else {
+				} else if quotaErr == nil && quotaState.active() && !c.Disabled {
 					row.FailedCount++
 				}
 			}
@@ -317,7 +320,7 @@ func nativePanelLive(ctx context.Context) (LiveStatus, error) {
 	}
 	for _, c := range doc.config.Clients {
 		q := c.Quota
-		result.Clients = append(result.Clients, LiveClient{ID: c.ID, LocationCount: len(c.Locations), FailedCount: len(c.Locations), Quota: &q, PeerCountAvailable: &peerCountAvailable})
+		result.Clients = append(result.Clients, LiveClient{ID: c.ID, LocationCount: len(c.Locations), Quota: &q, PeerCountAvailable: &peerCountAvailable})
 	}
 	return result, ctx.Err()
 }
@@ -435,31 +438,13 @@ func nativePanelEdit(ctx context.Context, id string, edit func(*roomDocument) (*
 			if err := retireNativeSelection(ctx, s, store, p.service.interfaceRoot, affected); err != nil {
 				return failClosed(err)
 			}
-			return errors.New("OlcRTC configuration saved, but room startup failed; automatic retry will follow")
+			// The requested configuration is durable. Report the failed room
+			// through live status; the lifecycle retries it independently.
+			return nil
 		}
 	}
 	if _, err = s.checkpointInterfacesLocked(ctx, store, p.service.interfaceRoot, time.Now()); err != nil {
 		return failClosed(err)
-	}
-	return nil
-}
-
-// Caller holds the supervisor lock. The selected interfaces remain down
-// until the entire final checkpoint is durable and their processes retire.
-func retireNativeSelection(ctx context.Context, s *nativeRoomSupervisor, store *nativeAccountingStore, sysfs string, selected map[nativeRoomKey]bool) error {
-	if len(selected) == 0 {
-		return nil
-	}
-	if err := s.quiesceInterfaceRoomsLocked(ctx, selected); err != nil {
-		return err
-	}
-	if _, err := s.checkpointInterfacesLocked(ctx, store, sysfs, time.Now()); err != nil {
-		return err
-	}
-	for _, key := range orderedNativeKeys(selected) {
-		if err := s.stop(ctx, key); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -474,6 +459,9 @@ func (p *nativePreparedService) repairMissingNativeRoom(ctx context.Context, ret
 	s := p.service.supervisor
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s.closed || s.publicationUncertain {
 		return errNativeInterfaceQuotaUnsafe
 	}
@@ -575,6 +563,14 @@ func stageNativePanelEngine(ctx context.Context) (string, func(), error) {
 	state.Unlock()
 	if err != nil {
 		failure := installerFailure(err, logPath)
+		// Keep diagnostics outside the temporary build workspace.
+		if log, openErr := os.Open(logPath); openErr == nil {
+			saveErr := publishNativePanelFile(filepath.Join(nativePanelRoot, "install.log"), log, 0600)
+			_ = log.Close()
+			if saveErr == nil {
+				failure = fmt.Errorf("%w; root-only log: %s", failure, filepath.Join(nativePanelRoot, "install.log"))
+			}
+		}
 		cleanup()
 		return "", func() {}, failure
 	}
@@ -585,6 +581,7 @@ func stageNativePanelEngine(ctx context.Context) (string, func(), error) {
 	return work, cleanup, nil
 }
 func deployNativePanelEngine(ctx context.Context, work string) error {
+	setOperationStage("deploy")
 	f, err := os.Open(filepath.Join(work, "olcrtc"))
 	if err != nil {
 		return err
@@ -597,6 +594,7 @@ func deployNativePanelEngine(ctx context.Context, work string) error {
 	if err != nil {
 		return err
 	}
+	setOperationStage("config")
 	if err = publishNativePanelFile(nativePanelRecord, bytes.NewReader(record), 0600); err != nil {
 		return err
 	}
@@ -669,6 +667,9 @@ func nativePanelOperation(ctx context.Context, operation string) error {
 		}
 		return startPanelNative(ctx)
 	case "remove":
+		if mode == "" {
+			return errors.New("OlcRTC native installation is absent; migrate any legacy installation before removal")
+		}
 		if mode == "pending" {
 			return errors.New("OlcRTC migration pending; complete or recover it before removal")
 		}
@@ -700,6 +701,9 @@ func nativePanelOperation(ctx context.Context, operation string) error {
 	}
 	legacy := false
 	if mode == "" || mode == "pending" {
+		if _, err := os.Lstat(filepath.Join(filepath.Dir(configPath), ".3x-ui-transaction")); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("OlcRTC has an unfinished legacy deployment; review its saved transaction before migration")
+		}
 		if _, err := os.Lstat(servicePath); err == nil {
 			if !managedLegacyForCutover() {
 				return errors.New("OlcRTC migration requires the reviewed managed legacy installation")

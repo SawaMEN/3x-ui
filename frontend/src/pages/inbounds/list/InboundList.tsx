@@ -28,11 +28,11 @@ import {
   HolderOutlined,
 } from '@ant-design/icons';
 
-import { HttpUtil } from '@/utils';
+import { HttpUtil, SizeFormatter } from '@/utils';
 import { activateOnKey } from '@/utils/a11y';
 
 import { buildRowActionsMenu } from './RowActions';
-import { OlcRTCActionsCell, OlcRTCProtocolTags, OlcRTCStatusTag } from './OlcRTCCells';
+import { OlcRTCActionsCell, OlcRTCProtocolTags, OlcRTCEnableCell } from './OlcRTCCells';
 import { providerLabel, transportLabel } from '../form/protocols/olcrtc/olcrtc';
 import { useInboundColumns } from './useInboundColumns';
 import { buildHostRemarksByInboundId, formatHostRemarksLabel } from './helpers';
@@ -465,11 +465,21 @@ function InboundList({
                         <span className="inbound-remark">{record.remark}</span>
                       </span>
                       <div className="card-actions">
-                        <OlcRTCStatusTag record={record} />
+                        <OlcRTCEnableCell record={record} onAction={onOlcRTCAction} />
                         <OlcRTCActionsCell record={record} onAction={onOlcRTCAction} />
                       </div>
                     </div>
                     <OlcRTCProtocolTags record={record} />
+                    <div className="card-meta">
+                      <Tag>{record.olcRTC.id}</Tag>
+                      <Tag>
+                        {SizeFormatter.sizeFormat(record.up + record.down)} /{' '}
+                        {record.total > 0 ? SizeFormatter.sizeFormat(record.total) : '∞'}
+                      </Tag>
+                      {record.expiryTime > 0 && (
+                        <Tag>{new Date(record.expiryTime).toLocaleDateString()}</Tag>
+                      )}
+                    </div>
                   </div>
                 ))}
               </>

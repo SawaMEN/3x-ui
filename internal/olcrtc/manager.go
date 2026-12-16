@@ -1,5 +1,5 @@
 // Package olcrtc manages the Ghostlane olcRTC engine directly in the panel.
-// The legacy Manager methods remain for transition from existing deployments.
+// Existing Manager installations are supported only as one-way migration sources.
 // It never modifies the panel's sing-box core or inbound configuration.
 package olcrtc
 
@@ -7,21 +7,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"embed"
+	_ "embed"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,14 +24,11 @@ import (
 
 const (
 	configPath         = "/etc/olcrtc-manager/config.json"
-	envPath            = "/etc/olcrtc-manager/panel.env"
 	revisionPath       = "/etc/olcrtc-manager/.3x-ui-revisions"
 	engineRevisionPath = "/etc/olcrtc-manager/.3x-ui-engine-revision"
 	servicePath        = "/etc/systemd/system/olcrtc-manager.service"
-	installLogPath     = "/var/log/3x-ui/olcrtc/install.log"
 	binDir             = "/usr/local/bin"
 	// Ghostlane v1.0.521 used olcRTC v0.17.0 for its compatibility gate.
-	managerRepo         = "https://github.com/BigDaddy3334/olcrtc-manager-panel.git"
 	serverRepo          = "https://github.com/ghostlane-project/olcrtc.git"
 	managerRevision     = "df626030d21d00286304bc8ef1e990e28c247a55"
 	serverRevision      = "00189effcb03c7a3ca1f5a8d0dc46b8f64283b7e"
@@ -106,6 +98,7 @@ type Quota struct {
 }
 type Client struct {
 	ID        string     `json:"client-id"`
+	Disabled  bool       `json:"panel_disabled,omitempty"`
 	Refresh   string     `json:"refresh,omitempty"`
 	Quota     Quota      `json:"quota,omitempty"`
 	Locations []Location `json:"locations"`
@@ -116,6 +109,7 @@ type clientConfig struct {
 }
 type ClientInput struct {
 	ClientID  string       `json:"client_id"`
+	Enable    *bool        `json:"enable,omitempty"`
 	RoomID    string       `json:"room_id"`
 	Key       string       `json:"key"`
 	Carrier   string       `json:"carrier"`
@@ -136,6 +130,7 @@ var (
 		busy         bool
 		operation    string
 		progressPath string
+		stage        string
 		lastError    string
 	}{}
 )
@@ -269,15 +264,14 @@ func componentRevisions(value string) *ComponentRevisions {
 	return result
 }
 
-func GetStatus(ctx context.Context) Status {
+func GetStatus(_ context.Context) Status {
 	yes, reason := Supported()
 	result := Status{
 		Installed: installed(), Supported: yes, UnsupportedReason: reason,
 		EngineVersion: serverVersion, ClientVersion: ghostlaneVersion,
 	}
 	// Only reviewed source and patch revisions are installable.
-	latest := supportedRevision()
-	result.AvailableVersion = revisionLabel(latest)
+	result.AvailableVersion = "olcRTC " + serverVersion
 	mode := nativePanelMode()
 	if mode != "" {
 		result.Native = true
@@ -289,22 +283,21 @@ func GetStatus(ctx context.Context) Status {
 		result.UpdateAvailable = mode == "pending" || (mode == "active" && (result.Revisions == nil || result.Revisions.EngineUpdateAvailable))
 		result.NeedsMigration = mode == "pending"
 	} else if result.Installed {
-		check, cancel := context.WithTimeout(ctx, 3*time.Second)
-		output, err := run(check, "systemctl", "is-active", "olcrtc-manager")
-		cancel()
-		result.Running = err == nil && output == "active"
 		current := readRevisions()
 		result.InstalledVersion = revisionLabel(current)
 		result.Revisions = componentRevisions(current)
 		result.Managed = result.Revisions != nil
 		if result.Managed {
-			result.UpdateAvailable = result.Revisions.EngineUpdateAvailable || result.Revisions.ManagerUpdateAvailable
+			result.UpdateAvailable = true
 			result.NeedsMigration = true
 		}
 	}
 	state.Lock()
 	result.Busy = state.busy
 	result.Operation = state.operation
+	if result.Busy {
+		result.Stage = state.stage
+	}
 	result.Error = state.lastError
 	if mode == "invalid" && result.Error == "" {
 		result.Error = "OlcRTC native mode journal is invalid; manual recovery required"
@@ -326,6 +319,12 @@ func GetStatus(ctx context.Context) Status {
 }
 
 // OperationBusy reports whether a native installation or service operation is active.
+func setOperationStage(stage string) {
+	state.Lock()
+	defer state.Unlock()
+	state.stage = stage
+}
+
 func OperationBusy() bool {
 	state.Lock()
 	defer state.Unlock()
@@ -353,6 +352,7 @@ func Start(operation string) error {
 	}
 	state.busy = true
 	state.operation = operation
+	state.stage = ""
 	state.lastError = ""
 	state.Unlock()
 	go func() {
@@ -360,34 +360,7 @@ func Start(operation string) error {
 		defer operationMu.Unlock()
 		ctx, cancel := context.WithTimeout(panelRuntimeContext, 35*time.Minute)
 		defer cancel()
-		var err error
-		mode := nativePanelMode()
-		if mode != "" || operation == "migrate" || ((operation == "install" || operation == "update") && !installed()) {
-			// A legacy installer transaction must be recovered before any
-			// cutover. Native mode never runs Manager deployment code.
-			if mode == "" {
-				err = recoverPending(ctx)
-			}
-			if err == nil {
-				err = nativePanelOperation(ctx, operation)
-			}
-		} else if err = recoverPending(ctx); err == nil {
-			switch operation {
-			case "remove":
-				err = remove(ctx)
-			case "restart":
-				if !installed() {
-					err = errors.New("OlcRTC is not installed")
-				} else {
-					_, err = run(ctx, "systemctl", "restart", "olcrtc-manager")
-					if err == nil {
-						err = waitForManager(ctx)
-					}
-				}
-			default:
-				err = install(ctx) // compatibility update before explicit migration
-			}
-		}
+		err := nativePanelOperation(ctx, operation)
 		state.Lock()
 		state.busy = false
 		if err != nil {
@@ -403,7 +376,7 @@ func Start(operation string) error {
 // Upstream logs may include freshly generated admin credentials. Never expose
 // raw installer logs through the API: only allow-list executable names.
 var (
-	installerStage          = regexp.MustCompile(`(?m)^3XUI_OLCRTC_STAGE=(packages|toolchain|sources|dependencies-server|dependencies-manager|build-server|build-manager|deploy|config|service|health|rollback|complete)$`)
+	installerStage          = regexp.MustCompile(`(?m)^3XUI_OLCRTC_STAGE=(packages|toolchain|sources|dependencies-server|build-server|deploy|config|service|health|rollback|complete)$`)
 	installerMissingCommand = regexp.MustCompile(`(?m)line [0-9]+: ([A-Za-z0-9_.+-]{1,64}): command not found$`)
 )
 
@@ -429,7 +402,7 @@ func installerFailure(err error, logPath string) error {
 		if matches := installerStage.FindAllSubmatch(output, -1); len(matches) > 0 {
 			stage := string(matches[len(matches)-1][1])
 			hint := ""
-			if stage == "build-server" || stage == "build-manager" || strings.HasPrefix(stage, "dependencies-") {
+			if stage == "build-server" || strings.HasPrefix(stage, "dependencies-") {
 				switch {
 				case bytes.Contains(output, []byte("neither GOMODCACHE nor GOPATH is set")), bytes.Contains(output, []byte("GOCACHE is not defined")):
 					hint = "; Go cache paths are missing in the service environment"
@@ -445,25 +418,6 @@ func installerFailure(err error, logPath string) error {
 	return fmt.Errorf("OlcRTC installation failed before build initialization (%w)", err)
 }
 
-func deploymentPort() (int, error) {
-	cfg, err := readConfig()
-	if err == nil {
-		if cfg.Port < 1 || cfg.Port > 65535 {
-			return 0, errors.New("invalid OlcRTC manager port")
-		}
-		return cfg.Port, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return 0, fmt.Errorf("read existing OlcRTC config: %w", err)
-	}
-	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		return 0, fmt.Errorf("select OlcRTC manager port: %w", err)
-	}
-	defer listener.Close()
-	return listener.Addr().(*net.TCPAddr).Port, nil
-}
-
 func checkManagedDeployment() error {
 	if validRevisions(readRevisions()) {
 		return nil
@@ -474,97 +428,6 @@ func checkManagedDeployment() error {
 		}
 	}
 	return nil
-}
-
-func install(ctx context.Context) error {
-	if err := checkManagedDeployment(); err != nil {
-		return err
-	}
-	port, err := deploymentPort()
-	if err != nil {
-		return err
-	}
-	workDir, err := os.MkdirTemp("", "olcrtc-install-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(workDir)
-	for _, name := range []string{"manager.patch", "panel_safety.go.txt"} {
-		content, err := managerPatches.ReadFile("patches/" + name)
-		if err != nil {
-			return err
-		}
-		if err = os.WriteFile(filepath.Join(workDir, name), content, 0o600); err != nil {
-			return err
-		}
-	}
-
-	progressPath := filepath.Join(workDir, "stage")
-	state.Lock()
-	state.progressPath = progressPath
-	state.Unlock()
-	defer func() {
-		state.Lock()
-		state.progressPath = ""
-		state.Unlock()
-	}()
-
-	cmd := installerCommand(ctx, "main")
-	configureInstallerProcess(cmd)
-	cmd.Env = append(cmd.Env,
-		"PANEL_PORT="+strconv.Itoa(port), "OLCRTC_STAGE_FILE="+progressPath,
-		"MANAGER_PATCH_PATH="+filepath.Join(workDir, "manager.patch"),
-		"MANAGER_SAFETY_PATH="+filepath.Join(workDir, "panel_safety.go.txt"),
-	)
-	logPath := filepath.Join(workDir, "install.log")
-	logFile, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	defer logFile.Close()
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	if err := cmd.Run(); err != nil {
-		failure := installerFailure(err, logPath)
-		// Build and service output is untrusted. Keep the full log local.
-		if output, readErr := os.ReadFile(logPath); readErr == nil {
-			if os.MkdirAll(filepath.Dir(installLogPath), 0o700) == nil {
-				if os.WriteFile(installLogPath, output, 0o600) == nil {
-					return fmt.Errorf("%w; root-only log: %s", failure, installLogPath)
-				}
-			}
-		}
-		return failure
-	}
-	if readRevisions() != supportedRevision() {
-		return errors.New("installer did not record the expected revisions")
-	}
-	return nil
-}
-
-func remove(ctx context.Context) error {
-	// Refuse to delete unrelated services or components.
-	if _, err := os.Stat(revisionPath); err != nil {
-		return errors.New("this OlcRTC installation is not managed by 3x-ui")
-	}
-	data, err := os.ReadFile(servicePath)
-	if err != nil {
-		return fmt.Errorf("cannot verify managed service: %w", err)
-	}
-	if !bytes.Contains(data, []byte("ExecStart=/usr/local/bin/olcrtc-manager")) {
-		return errors.New("OlcRTC service was not created by the supported installer")
-	}
-	if _, err = run(ctx, "systemctl", "disable", "--now", "olcrtc-manager"); err != nil {
-		return fmt.Errorf("stopping olcrtc-manager: %w", err)
-	}
-	for _, name := range []string{servicePath, "/usr/local/bin/olcrtc-manager", "/usr/local/bin/olcrtc", revisionPath, engineRevisionPath} {
-		if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	_, err = run(ctx, "systemctl", "daemon-reload")
-	// Preserve client config and secrets for a future reinstall.
-	return err
 }
 
 func readConfig() (clientConfig, error) {
@@ -680,84 +543,8 @@ func normalize(input *ClientInput, defaults Defaults) error {
 	return nil
 }
 
-func credentials() (string, string, error) {
-	data, err := os.ReadFile(envPath)
-	if err != nil {
-		return "", "", err
-	}
-	result := map[string]string{}
-	for _, line := range strings.Split(string(data), "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok {
-			continue
-		}
-		if key == "OLCRTC_MANAGER_USER" || key == "OLCRTC_MANAGER_PASS" {
-			result[key] = strings.Trim(strings.TrimSpace(value), "'\"")
-		}
-	}
-	if result["OLCRTC_MANAGER_USER"] == "" || result["OLCRTC_MANAGER_PASS"] == "" {
-		return "", "", errors.New("OlcRTC manager credentials not initialized")
-	}
-	return result["OLCRTC_MANAGER_USER"], result["OLCRTC_MANAGER_PASS"], nil
-}
-
-func apiResponse(ctx context.Context, method, path string, payload any) ([]byte, error) {
-	if !installed() {
-		return nil, errors.New("OlcRTC is not installed")
-	}
-	output, activeErr := run(ctx, "systemctl", "is-active", "olcrtc-manager")
-	if activeErr != nil || output != "active" {
-		return nil, errors.New("OlcRTC manager service is not running")
-	}
-	cfg, err := readConfig()
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Port < 1 || cfg.Port > 65535 {
-		return nil, errors.New("invalid OlcRTC port")
-	}
-	username, password, err := credentials()
-	if err != nil {
-		return nil, err
-	}
-	var body io.Reader
-	if payload != nil {
-		data, err := json.Marshal(payload)
-		if err != nil {
-			return nil, err
-		}
-		body = bytes.NewReader(data)
-	}
-	// The target is fixed to loopback; no user URL reaches this HTTP client.
-	url := "http://127.0.0.1:" + strconv.Itoa(cfg.Port) + path
-	req, err := http.NewRequestWithContext(ctx, method, url, body)
-	if err != nil {
-		return nil, err
-	}
-	req.SetBasicAuth(username, password)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	response, err := managerHTTPClient().Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("OlcRTC manager is unavailable: %w", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode >= 200 && response.StatusCode < 300 {
-		return io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	}
-	msg, _ := io.ReadAll(io.LimitReader(response.Body, 2048))
-	return nil, fmt.Errorf("OlcRTC manager: HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(msg)))
-}
-
-func api(ctx context.Context, method, path string, payload any) error {
-	_, err := apiResponse(ctx, method, path, payload)
-	return err
-}
-
-// LiveStatus only exposes aggregate metrics and connection health. Upstream
-// /api/state includes sensitive room keys and proxy credentials, which must
-// never be forwarded to the browser as raw JSON.
+// LiveStatus only exposes aggregate metrics and connection health.
+// Sensitive room keys and proxy credentials never appear in these metrics.
 type LiveStatus struct {
 	RunningCount int          `json:"runningCount"`
 	PeerCount    int          `json:"peerCount"`
@@ -778,72 +565,10 @@ func Live(ctx context.Context) (LiveStatus, error) {
 		return LiveStatus{}, err
 	}
 	defer operationMu.RUnlock()
-	if nativePanelMode() != "" {
-		return nativePanelLive(ctx)
+	if nativePanelMode() != "active" {
+		return LiveStatus{}, errors.New("OlcRTC migration or installation is required")
 	}
-	body, err := apiResponse(ctx, http.MethodGet, "/api/state", nil)
-	if err != nil {
-		return LiveStatus{}, err
-	}
-	return decodeLive(body)
-}
-
-func decodeLive(body []byte) (LiveStatus, error) {
-	var result LiveStatus
-	var upstream struct {
-		Clients []struct {
-			ClientID  string `json:"client_id"`
-			Quota     *Quota `json:"quota"`
-			Locations []struct {
-				Running *bool `json:"running"`
-				Runtime struct {
-					PeerCount *int `json:"peer_count"`
-				} `json:"runtime"`
-			} `json:"locations"`
-		} `json:"clients"`
-	}
-	// A successful HTTP response is not proof of a complete status snapshot.
-	// Missing lists must not be interpreted as zero active clients.
-	if err := validateRoomDocumentKeys(body); err != nil {
-		return result, errors.New("invalid OlcRTC status response")
-	}
-	if err := json.Unmarshal(body, &upstream); err != nil || upstream.Clients == nil {
-		return result, errors.New("invalid OlcRTC status response")
-	}
-	result.Clients = make([]LiveClient, 0, len(upstream.Clients))
-	seen := make(map[string]bool, len(upstream.Clients))
-	for _, client := range upstream.Clients {
-		if strings.TrimSpace(client.ClientID) == "" || seen[client.ClientID] || len(client.Locations) == 0 {
-			return LiveStatus{}, errors.New("incomplete or duplicate OlcRTC client status")
-		}
-		seen[client.ClientID] = true
-		row := LiveClient{ID: client.ClientID, LocationCount: len(client.Locations)}
-		if client.Quota != nil {
-			if _, err := evaluateNativeQuota(*client.Quota, time.Now()); err == nil {
-				row.Quota = client.Quota
-			}
-		}
-		for _, location := range client.Locations {
-			if location.Running == nil || (location.Runtime.PeerCount != nil && *location.Runtime.PeerCount < 0) {
-				return LiveStatus{}, errors.New("invalid OlcRTC room status")
-			}
-			if !*location.Running {
-				row.FailedCount++
-				continue
-			}
-			row.Running = true
-			result.RunningCount++
-			if location.Runtime.PeerCount != nil && *location.Runtime.PeerCount > 0 {
-				if *location.Runtime.PeerCount > int(^uint(0)>>1)-result.PeerCount {
-					return LiveStatus{}, errors.New("OlcRTC session count overflow")
-				}
-				row.PeerCount += *location.Runtime.PeerCount
-				result.PeerCount += *location.Runtime.PeerCount
-			}
-		}
-		result.Clients = append(result.Clients, row)
-	}
-	return result, nil
+	return nativePanelLive(ctx)
 }
 
 func CreateClient(ctx context.Context, input ClientInput) (ClientInput, error) {
@@ -851,9 +576,10 @@ func CreateClient(ctx context.Context, input ClientInput) (ClientInput, error) {
 		return input, err
 	}
 	defer operationMu.RUnlock()
-	if nativePanelMode() != "" {
-		nativeEditMu.Lock()
-		defer nativeEditMu.Unlock()
+	nativeEditMu.Lock()
+	defer nativeEditMu.Unlock()
+	if nativePanelMode() != "active" {
+		return input, errors.New("OlcRTC migration or installation is required")
 	}
 	if err := ensureClientID(&input); err != nil {
 		return input, err
@@ -865,24 +591,21 @@ func CreateClient(ctx context.Context, input ClientInput) (ClientInput, error) {
 	if err := prepareRoom(ctx, &input, defaults); err != nil {
 		return input, err
 	}
-	if nativePanelMode() != "" {
-		loc, err := nativeLocationFromInput(input)
-		if err != nil {
-			return ClientInput{}, err
-		}
-		client := Client{ID: input.ClientID, Refresh: input.Refresh, Locations: []Location{loc}}
-		if input.Quota != nil {
-			client.Quota = *input.Quota
-			client.Quota.UsedBytes = 0
-			client.Quota.UsedGB = 0
-		}
-		err = nativePanelEdit(ctx, input.ClientID, func(d *roomDocument) (*roomDocument, error) { return d.createNativeClient(client) })
-		return input, err
-	}
-	if err := api(ctx, http.MethodPost, "/api/clients", input); err != nil {
+	loc, err := nativeLocationFromInput(input)
+	if err != nil {
 		return ClientInput{}, err
 	}
-	return input, nil
+	client := Client{ID: input.ClientID, Refresh: input.Refresh, Locations: []Location{loc}}
+	if input.Enable != nil {
+		client.Disabled = !*input.Enable
+	}
+	if input.Quota != nil {
+		client.Quota = *input.Quota
+		client.Quota.UsedBytes = 0
+		client.Quota.UsedGB = 0
+	}
+	err = nativePanelEdit(ctx, input.ClientID, func(d *roomDocument) (*roomDocument, error) { return d.createNativeClient(client) })
+	return input, err
 }
 
 func UpdateClient(ctx context.Context, id string, input ClientInput) (ClientInput, error) {
@@ -890,9 +613,10 @@ func UpdateClient(ctx context.Context, id string, input ClientInput) (ClientInpu
 		return input, err
 	}
 	defer operationMu.RUnlock()
-	if nativePanelMode() != "" {
-		nativeEditMu.Lock()
-		defer nativeEditMu.Unlock()
+	nativeEditMu.Lock()
+	defer nativeEditMu.Unlock()
+	if nativePanelMode() != "active" {
+		return input, errors.New("OlcRTC migration or installation is required")
 	}
 	if !idPattern.MatchString(id) {
 		return input, errors.New("invalid client ID")
@@ -912,48 +636,34 @@ func UpdateClient(ctx context.Context, id string, input ClientInput) (ClientInpu
 	if err := prepareRoom(ctx, &input, defaults); err != nil {
 		return input, err
 	}
-	if nativePanelMode() != "" {
-		loc, err := nativeLocationFromInput(input)
-		if err != nil {
-			return ClientInput{}, err
-		}
-		err = nativePanelEdit(ctx, id, func(d *roomDocument) (*roomDocument, error) { return d.updateNativeClient(id, loc, input.Quota) })
-		return input, err
-	}
-	if err := api(ctx, http.MethodPut, "/api/clients/"+id, input); err != nil {
+	loc, err := nativeLocationFromInput(input)
+	if err != nil {
 		return ClientInput{}, err
 	}
-	return input, nil
+	err = nativePanelEdit(ctx, id, func(d *roomDocument) (*roomDocument, error) {
+		next, err := d.updateNativeClient(id, loc, input.Quota)
+		if err != nil || input.Enable == nil {
+			return next, err
+		}
+		return next.setNativeClientEnabled(id, *input.Enable)
+	})
+	return input, err
 }
 
 func prepareRoom(ctx context.Context, input *ClientInput, defaults Defaults) error {
-	if !installed() {
-		return errors.New("OlcRTC is not installed")
+	if nativePanelMode() != "active" || !installed() {
+		return errors.New("OlcRTC native installation is required")
 	}
 	if err := normalizeClientInput(input, defaults); err != nil {
 		return err
 	}
+	rev, _ := recordNativePanelEngine()
 	provider, _ := findProvider(input.Carrier)
-	hasRoomOptions := input.Options != nil && *input.Options != (RoomOptions{})
-	current := readRevisions() == supportedRevision()
-	if nativePanelMode() != "" {
-		rev, _ := recordNativePanelEngine()
-		current = rev != nil && !rev.EngineUpdateAvailable && nativePanelMode() == "active"
-		if !current {
-			return errors.New("OlcRTC native engine is not ready; complete installation or update")
-		}
-	}
-	if (provider.RequiresUpdate || hasRoomOptions) && !current {
+	if (provider.RequiresUpdate || (input.Options != nil && *input.Options != (RoomOptions{}))) &&
+		(rev == nil || rev.EngineUpdateAvailable) {
 		return fmt.Errorf("update OlcRTC to %s before using this provider or these room options", serverVersion)
 	}
 	if input.RoomID == "" {
-		if nativePanelMode() == "" {
-			if err := api(ctx, http.MethodGet, "/api/settings", nil); err != nil {
-				return err
-			}
-		} else if !nativePanelRunning() {
-			return errors.New("OlcRTC native runtime is not running")
-		}
 		room, err := generateJazzRoom(ctx, input.DNS)
 		if err != nil {
 			return err
@@ -968,17 +678,32 @@ func DeleteClient(ctx context.Context, id string) error {
 		return err
 	}
 	defer operationMu.RUnlock()
-	if nativePanelMode() != "" {
-		nativeEditMu.Lock()
-		defer nativeEditMu.Unlock()
+	nativeEditMu.Lock()
+	defer nativeEditMu.Unlock()
+	if nativePanelMode() != "active" {
+		return errors.New("OlcRTC migration or installation is required")
 	}
 	if !idPattern.MatchString(id) {
 		return errors.New("invalid client ID")
 	}
-	if nativePanelMode() != "" {
-		return nativePanelEdit(ctx, id, func(d *roomDocument) (*roomDocument, error) { return d.deleteNativeClient(id) })
+	return nativePanelEdit(ctx, id, func(d *roomDocument) (*roomDocument, error) { return d.deleteNativeClient(id) })
+}
+
+// SetClientEnabled changes desired admission, not merely the engine's
+// current process status. Disabling preserves keys, settings and quotas.
+func SetClientEnabled(ctx context.Context, id string, enabled bool) error {
+	if err := beginClientOperation(); err != nil {
+		return err
 	}
-	return api(ctx, http.MethodDelete, "/api/clients/"+id, nil)
+	defer operationMu.RUnlock()
+	nativeEditMu.Lock()
+	defer nativeEditMu.Unlock()
+	if nativePanelMode() != "active" || !idPattern.MatchString(id) {
+		return errors.New("invalid or inactive OlcRTC client")
+	}
+	return nativePanelEdit(ctx, id, func(d *roomDocument) (*roomDocument, error) {
+		return d.setNativeClientEnabled(id, enabled)
+	})
 }
 
 func RotateKey(ctx context.Context, id string) error {
@@ -986,17 +711,15 @@ func RotateKey(ctx context.Context, id string) error {
 		return err
 	}
 	defer operationMu.RUnlock()
-	if nativePanelMode() != "" {
-		nativeEditMu.Lock()
-		defer nativeEditMu.Unlock()
+	nativeEditMu.Lock()
+	defer nativeEditMu.Unlock()
+	if nativePanelMode() != "active" {
+		return errors.New("OlcRTC migration or installation is required")
 	}
 	if !idPattern.MatchString(id) {
 		return errors.New("invalid client ID")
 	}
-	if nativePanelMode() != "" {
-		return nativePanelEdit(ctx, id, func(d *roomDocument) (*roomDocument, error) { return d.rotateNativeClientKey(id) })
-	}
-	return api(ctx, http.MethodPost, "/api/actions/rotate-key", map[string]string{"client_id": id})
+	return nativePanelEdit(ctx, id, func(d *roomDocument) (*roomDocument, error) { return d.rotateNativeClientKey(id) })
 }
 
 // An exported connection link is a client-side convention, not a sing-box
@@ -1043,64 +766,16 @@ func validRevisions(value string) bool {
 		revisionSHA.MatchString(parts[0]) && revisionSHA.MatchString(parts[1])
 }
 
-func managerHTTPClient() *http.Client {
-	return &http.Client{
-		Timeout:       25 * time.Second,
-		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
-
-// Require both the management endpoint and a complete status snapshot.
-// A reachable settings page alone does not establish monitoring readiness.
-func checkManagerReadiness(ctx context.Context, read func(context.Context, string) ([]byte, error)) error {
-	if _, err := read(ctx, "/api/settings"); err != nil {
-		return errors.New("OlcRTC settings are unavailable")
-	}
-	body, err := read(ctx, "/api/state")
-	if err != nil {
-		return errors.New("OlcRTC monitoring is unavailable")
-	}
-	_, err = decodeLive(body)
-	return err
-}
-
-func waitForManager(ctx context.Context) error {
-	check, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	var last error
-	for {
-		last = checkManagerReadiness(check, func(ctx context.Context, path string) ([]byte, error) {
-			return apiResponse(ctx, http.MethodGet, path, nil)
-		})
-		if last == nil {
-			return nil
-		}
-		select {
-		case <-check.Done():
-			return fmt.Errorf("OlcRTC manager did not become ready: %w", last)
-		case <-time.After(time.Second):
-		}
-	}
-}
-
 func installerCommand(ctx context.Context, action string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "bash")
 	cmd.Stdin = strings.NewReader(string(installerAdapter) + "\n" + action + "\n")
 	cmd.Env = append(os.Environ(),
 		"PATH=/usr/local/go/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"OLCRTC_PACKAGE_MANAGER="+installerPackageManager(),
-		"PANEL_REPO="+managerRepo, "OLCRTC_REPO="+serverRepo,
-		"PANEL_REF="+managerRevision, "OLCRTC_REF="+serverRevision, "OLCRTC_VERSION="+serverVersion,
-		"MANAGER_PATCH_VERSION="+managerPatchVersion,
-		"MANAGED_BIN_DIR="+binDir, "MANAGED_SERVICE_PATH="+servicePath,
-		"CONFIG_DIR="+filepath.Dir(configPath), "CONFIG_PATH="+configPath, "PANEL_ENV_PATH="+envPath,
+		"OLCRTC_REPO="+serverRepo, "OLCRTC_REF="+serverRevision, "OLCRTC_VERSION="+serverVersion,
 	)
 	return cmd
 }
-
-//go:embed patches/*
-var managerPatches embed.FS
 
 func supportedRevision() string {
 	return managerRevision + "|" + serverRevision + "|" + managerPatchVersion
@@ -1116,17 +791,6 @@ func beginClientOperation() error {
 	if busy {
 		operationMu.RUnlock()
 		return errors.New("OlcRTC maintenance is running; retry after it completes")
-	}
-	return nil
-}
-
-func recoverPending(ctx context.Context) error {
-	if _, err := os.Stat("/etc/olcrtc-manager/.3x-ui-transaction"); os.IsNotExist(err) {
-		return nil
-	}
-	cmd := installerCommand(ctx, "transaction=\"$CONFIG_DIR/.3x-ui-transaction\"; recover_install")
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("OlcRTC interrupted deployment recovery failed; snapshot retained: %w", err)
 	}
 	return nil
 }

@@ -233,3 +233,34 @@ func TestNativeInterfaceLifecycleFinalCheckpointOnCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNativeInterfaceExpiredCycleDoesNotCloseAdmission(t *testing.T) {
+	service, processes := isolatedQuotaFixture(t, testNativeRoomDocument(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := service.supervisor.enforceInterfaceQuotas(ctx, service.store, service.interfaceRoot, time.Now())
+	if !errors.Is(err, context.Canceled) || service.supervisor.closed || !processes[nativeRoomKey{clientID: "alice"}].running {
+		t.Fatalf("cancelled cycle caused a runtime failure: %v", err)
+	}
+}
+
+func TestNativeInterfaceCleanupRetryDoesNotResampleRetiredCounters(t *testing.T) {
+	service, processes := isolatedQuotaFixture(t, testNativeRoomDocument(t))
+	p := processes[nativeRoomKey{clientID: "alice"}]
+	setIsolatedCounter(t, service, p, 100)
+	p.stopFail = true
+	err := service.shutdownWithCheckpoint(context.Background(), time.Second)
+	if !errors.Is(err, errNativeResourceRetirement) || errors.Is(err, errNativeFinalAccounting) {
+		t.Fatalf("cleanup failure confused with accounting loss: %v", err)
+	}
+	// Real cleanup can delete the veth before a later step fails.
+	p.owned = false
+	p.stopFail = false
+	if err := service.shutdownWithCheckpoint(context.Background(), time.Second); err != nil {
+		t.Fatalf("cleanup retry tried to sample a removed veth: %v", err)
+	}
+	doc, err := service.store.read()
+	if err != nil || doc.config.Clients[0].Quota.UsedBytes != 223 || len(service.supervisor.rooms) != 0 {
+		t.Fatal("final usage lost or counted twice")
+	}
+}

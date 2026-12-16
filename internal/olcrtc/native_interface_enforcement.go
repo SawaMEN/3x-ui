@@ -25,7 +25,8 @@ type nativeIsolatedRoomProcess interface {
 }
 
 var errNativeInterfaceQuotaUnsafe = errors.New("native OlcRTC interface quota enforcement unavailable; admission closed")
-var errNativeFinalAccounting = errors.New("native OlcRTC final accounting or resource retirement could not be verified")
+var errNativeFinalAccounting = errors.New("native OlcRTC final accounting could not be verified")
+var errNativeResourceRetirement = errors.New("native OlcRTC resource retirement pending")
 
 // Validate the full owned registry against the saved configuration, not
 // only rooms that happen to publish counters. A missing measurement or an
@@ -40,6 +41,9 @@ func (s *nativeRoomSupervisor) interfaceAssignmentsLocked(doc *roomDocument) ([]
 	allocatedSpeed := make(map[string]int)
 	for _, key := range orderedNativeKeys(s.rooms) {
 		room := s.rooms[key]
+		if room != nil && room.finalAccounted {
+			continue
+		}
 		i, configured := indices[key.clientID]
 		if !configured || key.location < 0 || key.location >= len(doc.config.Clients[i].Locations) || room == nil || (!room.ready && !room.quiesced) {
 			return nil, errNativeInterfaceQuotaUnsafe
@@ -89,6 +93,9 @@ func (s *nativeRoomSupervisor) quiesceInterfaceRoomsLocked(ctx context.Context, 
 			continue
 		}
 		room := s.rooms[key]
+		if room != nil && room.finalAccounted {
+			continue
+		}
 		if room == nil || room.process == nil {
 			failures = append(failures, errNativeInterfaceQuotaUnsafe)
 			continue
@@ -101,12 +108,15 @@ func (s *nativeRoomSupervisor) quiesceInterfaceRoomsLocked(ctx context.Context, 
 			}
 		}
 		process, ok := room.process.(nativeIsolatedRoomProcess)
-		if ok && process.ownsQuotaInterface() && process.quiesceQuotaInterface(ctx) == nil && process.ownsQuotaInterface() {
+		// Even if firewall verification failed, the guard can independently
+		// verify and disable its own veth, retaining the final counters.
+		if ok && process.quiesceQuotaInterface(ctx) == nil && process.ownsQuotaInterface() {
 			room.quiesced = true
 			continue
 		}
 		// The interface could no longer be trusted. Stop the process even
 		// if its final counters are lost; never silently report success.
+		s.accountingLost = true
 		failures = append(failures, errNativeInterfaceQuotaUnsafe, s.stop(ctx, key))
 	}
 	return errors.Join(failures...)
@@ -141,6 +151,13 @@ func (s *nativeRoomSupervisor) checkpointInterfacesLocked(ctx context.Context, s
 		s.publicationUncertain = true
 		return nil, errNativePublicationUncertain
 	}
+	if err == nil {
+		for _, room := range s.rooms {
+			if room != nil && room.quiesced {
+				room.finalAccounted = true
+			}
+		}
+	}
 	return states, err
 }
 
@@ -157,6 +174,12 @@ func (s *nativeRoomSupervisor) enforceInterfaceQuotas(ctx context.Context, store
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A maintenance edit may have consumed this cycle's deadline while
+	// holding the supervisor lock. It performs its own checkpoints. Do
+	// not interpret an unstarted/cancelled cycle as an ownership failure.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s.closed {
 		return errNativeInterfaceQuotaUnsafe
 	}
@@ -164,10 +187,20 @@ func (s *nativeRoomSupervisor) enforceInterfaceQuotas(ctx context.Context, store
 		s.closed = true
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
+		// The lifecycle shutdown takes one final checkpoint and performs
+		// retirement; do not keep repeating already failed stops here.
+		if errors.Is(cause, errNativeInterfaceQuotaUnsafe) {
+			return errors.Join(cause, s.quiesceInterfaceRoomsLocked(cleanupCtx, nil))
+		}
 		return errors.Join(errNativeInterfaceQuotaUnsafe, cause, s.quiesceInterfaceRoomsLocked(cleanupCtx, nil))
 	}
 	states, err := s.checkpointInterfacesLocked(ctx, store, root, now)
 	if err != nil {
+		// Normal panel shutdown owns the final checkpoint with a fresh
+		// context. No new rooms may be admitted after lifetime cancellation.
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
 		return failClosed(err)
 	}
 	selected := make(map[nativeRoomKey]bool)
@@ -176,24 +209,28 @@ func (s *nativeRoomSupervisor) enforceInterfaceQuotas(ctx context.Context, store
 		if !ok {
 			return failClosed(errNativeInterfaceQuotaUnsafe)
 		}
-		if !state.active() || room.quiesced || !room.process.Running() {
+		if !state.active() || room.quiesced || room.finalAccounted || !room.process.Running() {
 			selected[key] = true
 		}
 	}
 	if len(selected) == 0 {
 		return nil
 	}
-	if err := s.quiesceInterfaceRoomsLocked(ctx, selected); err != nil {
+	// Once retirement starts it must finish independently of the cycle
+	// deadline. The interface remains down and the lease stays held.
+	retireCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
+	defer cancel()
+	if err := s.quiesceInterfaceRoomsLocked(retireCtx, selected); err != nil {
 		return failClosed(err)
 	}
 	// All selected interfaces are now non-forwarding. Counters stay valid
 	// until Stop, even if the engine has already exited.
-	if _, err := s.checkpointInterfacesLocked(ctx, store, root, now); err != nil {
+	if _, err := s.checkpointInterfacesLocked(retireCtx, store, root, now); err != nil {
 		return failClosed(err)
 	}
 	var failures []error
 	for _, key := range orderedNativeKeys(selected) {
-		if err := s.stop(ctx, key); err != nil {
+		if err := s.stop(retireCtx, key); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -215,9 +252,32 @@ func (s *nativeRoomSupervisor) shutdownInterfacesLocked(ctx context.Context, sto
 		_, checkpointErr = s.checkpointInterfacesLocked(checkpointCtx, store, root, time.Now())
 		cancel()
 	}
-	err := errors.Join(quiesceErr, checkpointErr, s.shutdownLocked(ctx))
-	if err != nil {
-		return errors.Join(errNativeFinalAccounting, err)
+	var accountingErr, retirementErr error
+	if err := errors.Join(quiesceErr, checkpointErr); s.accountingLost || err != nil {
+		accountingErr = errors.Join(errNativeFinalAccounting, err)
+	}
+	if err := s.shutdownLocked(ctx); err != nil {
+		retirementErr = errors.Join(errNativeResourceRetirement, err)
+	}
+	return errors.Join(accountingErr, retirementErr)
+}
+
+// Caller holds the supervisor lock. The selected interfaces remain down
+// until the entire final checkpoint is durable and their processes retire.
+func retireNativeSelection(ctx context.Context, s *nativeRoomSupervisor, store *nativeAccountingStore, sysfs string, selected map[nativeRoomKey]bool) error {
+	if len(selected) == 0 {
+		return nil
+	}
+	if err := s.quiesceInterfaceRoomsLocked(ctx, selected); err != nil {
+		return err
+	}
+	if _, err := s.checkpointInterfacesLocked(ctx, store, sysfs, time.Now()); err != nil {
+		return err
+	}
+	for _, key := range orderedNativeKeys(selected) {
+		if err := s.stop(ctx, key); err != nil {
+			return err
+		}
 	}
 	return nil
 }

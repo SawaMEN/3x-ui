@@ -49,7 +49,15 @@ export interface OlcRTCInboundRecord extends Omit<DBInboundRecord, 'id'> {
 }
 
 export type InboundRecord = DBInboundRecord | OlcRTCInboundRecord;
-export type OlcRTCAction = 'edit' | 'info' | 'qrcode' | 'copy' | 'rotate-key' | 'delete';
+export type OlcRTCAction =
+  | 'edit'
+  | 'info'
+  | 'qrcode'
+  | 'copy'
+  | 'rotate-key'
+  | 'delete'
+  | 'enable'
+  | 'disable';
 
 export interface ClientCountEntry {
   clients: number;

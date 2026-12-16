@@ -10,7 +10,7 @@ import type { NodeRecord } from '@/api/queries/useNodesQuery';
 import { coerceInboundJsonField } from '@/models/dbinbound';
 
 import { RowActionsCell } from './RowActions';
-import { OlcRTCActionsCell, OlcRTCProtocolTags, OlcRTCStatusTag } from './OlcRTCCells';
+import { OlcRTCActionsCell, OlcRTCProtocolTags, OlcRTCEnableCell } from './OlcRTCCells';
 import {
   SPEED_COLUMN_WIDTH,
   SPEED_TAG_CLASS_NAME,
@@ -162,7 +162,7 @@ export function useInboundColumns({
         width: 80,
         render: (_, record) =>
           'olcRTC' in record ? (
-            <OlcRTCStatusTag record={record} />
+            <OlcRTCEnableCell record={record} onAction={onOlcRTCAction} />
           ) : (
             <Switch
               aria-label={t('pages.inbounds.enable')}

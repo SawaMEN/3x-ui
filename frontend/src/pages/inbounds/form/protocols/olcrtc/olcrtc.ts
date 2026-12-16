@@ -50,6 +50,7 @@ export type Quota = {
 };
 export type ClientInput = {
   client_id: string;
+  enable?: boolean;
   carrier: string;
   transport: string;
   room_id: string;
@@ -72,6 +73,7 @@ export type Room = {
 
 export type Client = {
   id: string;
+  enable?: boolean;
   locations: Room[];
   quota?: Quota;
   link: string;

@@ -38,7 +38,12 @@ export default function OlcRTCProtocol({
   });
   const busy = Boolean(status?.busy || startService.isPending);
   const canStart = Boolean(
-    status?.installed && status.managed && status.supported && !status.running && !statusError,
+    status?.installed &&
+    status.managed &&
+    status.supported &&
+    !status.needsMigration &&
+    !status.running &&
+    !statusError,
   );
   const componentsLink = (
     <Link to="/settings#advanced/components">{t('pages.settings.advanced.components')}</Link>
@@ -94,7 +99,7 @@ export default function OlcRTCProtocol({
   const selectedProvider = data.providers.find((item) => item.id === data.defaults.carrier);
   const legacyEngine = status.updateAvailable || !status.managed;
   const useSavedProvider = selectedProvider && (!legacyEngine || !selectedProvider.requiresUpdate);
-  const ready = status.running && !busy && !statusError;
+  const ready = status.running && !status.needsMigration && !busy && !statusError;
 
   return (
     <Flex vertical gap={12}>

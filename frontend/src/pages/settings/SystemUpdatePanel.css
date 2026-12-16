@@ -188,3 +188,18 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Smooth only confirmed milestone changes. Respect reduced motion. */
+.system-component-progress .ant-progress-bg,
+.system-component-progress .ant-progress-success-bg {
+  transition:
+    width 0.8s ease-out,
+    background-color 0.2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .system-component-progress .ant-progress-bg,
+  .system-component-progress .ant-progress-success-bg {
+    transition: none;
+  }
+}

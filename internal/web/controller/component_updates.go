@@ -60,7 +60,7 @@ func componentLifecycleMiddleware() gin.HandlerFunc {
 			"/server/components/remove/:protocol", "/server/openflux/install",
 			"/oxidns/install", "/oxidns/update", "/oxidns/remove",
 			"/dnstt/install", "/dnstt/update", "/dnstt/remove",
-			"/olcrtc/install", "/olcrtc/update", "/olcrtc/remove", "/olcrtc/restart",
+			"/olcrtc/install", "/olcrtc/update", "/olcrtc/remove", "/olcrtc/restart", "/olcrtc/migration/activate",
 			"/telemt/install", "/telemt/remove", "/telemt/action":
 		default:
 			c.Next()

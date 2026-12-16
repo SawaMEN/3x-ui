@@ -130,6 +130,7 @@ export default function InboundsPage() {
   const refetchOlcRTCClients = olcRTCClients.refetch;
   const refetchOlcRTCLive = olcRTCLive.refetch;
   const refetchOlcRTCStatus = olcRTCStatus.refetch;
+  const [olcRTCToggling, setOlcRTCToggling] = useState<string[]>([]);
   const [olcRTCDialog, setOlcRTCDialog] = useState<{
     id: string;
     action: 'edit' | 'info' | 'qrcode';
@@ -152,7 +153,7 @@ export default function InboundsPage() {
         protocol: 'olcrtc',
         remark: client.locations[0]?.name || client.id,
         port: 0,
-        enable: live?.running === true,
+        enable: client.enable !== false,
         subSortIndex: 1,
         up: quota?.used_bytes ?? (quota?.used_gb ?? 0) * bytesPerGB,
         down: 0,
@@ -161,9 +162,9 @@ export default function InboundsPage() {
         _expiryTime: expiryTime > 0 ? new Date(expiryTime) : null,
         settings: null,
         streamSettings: null,
-        busy: olcRTCBusy,
+        busy: olcRTCBusy || olcRTCToggling.includes(client.id),
         statusUnknown: olcRTCStatusUnknown,
-        canEdit: olcRTCRunning && !olcRTCBusy,
+        canEdit: olcRTCRunning && !olcRTCBusy && !olcRTCToggling.includes(client.id),
         olcRTC: client,
         live,
       };
@@ -176,6 +177,7 @@ export default function InboundsPage() {
     olcRTCRunning,
     olcRTCBusy,
     olcRTCStatusUnknown,
+    olcRTCToggling,
   ]);
   const selectedOlcRTC = olcRTCInbounds.find((record) => record.id === olcRTCDialog?.id);
   const olcRTCUsage = olcRTCInbounds.reduce((sum, record) => sum + record.up, 0);
@@ -211,6 +213,26 @@ export default function InboundsPage() {
           ];
           if (!links.length && client.link) links.push(client.link);
           if (links.length) void copyOlcRTCLink(links.join('\n'));
+          break;
+        }
+        case 'enable':
+        case 'disable': {
+          setOlcRTCToggling((previous) => [...previous, client.id]);
+          void (async () => {
+            try {
+              const response = await HttpUtil.post(
+                `${OLCRTC_API}/clients/${encodeURIComponent(client.id)}/enable`,
+                { enable: action === 'enable' },
+                { silent: true },
+              );
+              if (!response.success) throw new Error(response.msg || t('somethingWentWrong'));
+              await refreshOlcRTC();
+            } catch (error) {
+              messageApi.error(error instanceof Error ? error.message : t('somethingWentWrong'));
+            } finally {
+              setOlcRTCToggling((previous) => previous.filter((id) => id !== client.id));
+            }
+          })();
           break;
         }
         case 'delete':

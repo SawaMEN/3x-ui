@@ -218,3 +218,19 @@ func (d *roomDocument) rotateNativeClientKey(id string) (*roomDocument, error) {
 	}
 	return d.withRows(rows)
 }
+
+func (d *roomDocument) setNativeClientEnabled(id string, enabled bool) (*roomDocument, error) {
+	rows, indices, err := d.clientRows()
+	if err != nil {
+		return nil, err
+	}
+	i, ok := indices[id]
+	if !ok {
+		return nil, errors.New("OlcRTC client not found")
+	}
+	rows[i]["panel_disabled"] = json.RawMessage("true")
+	if enabled {
+		delete(rows[i], "panel_disabled")
+	}
+	return d.withRows(rows)
+}

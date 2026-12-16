@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Alert, Button, Collapse, Flex, Form, Input, InputNumber, Space } from 'antd';
+import { useTranslation } from 'react-i18next';
+import { Alert, Button, Collapse, Flex, Form, Input, InputNumber, Space, Switch } from 'antd';
 import { OLCRTC_API } from '@/api/olcrtc';
 import { HttpUtil } from '@/utils';
 import { ProviderFields, RoomOptionFields } from './OlcRTCFields';
@@ -20,6 +21,7 @@ export default function OlcRTCClientForm({
   onCancel?: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation();
   const [form] = Form.useForm<ClientInput>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -49,11 +51,14 @@ export default function OlcRTCClientForm({
       {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} />}
       <Form<ClientInput>
         form={form}
-        initialValues={initialValues}
+        initialValues={{ ...initialValues, enable: initialValues.enable !== false }}
         layout="vertical"
         disabled={saving}
         onFinish={(value) => void save(value)}
       >
+        <Form.Item name="enable" label={t('enable')} valuePropName="checked">
+          <Switch aria-label={t('enable')} />
+        </Form.Item>
         <Form.Item name="client_id" label="Имя клиента">
           <Input disabled={!!id} maxLength={64} placeholder="Автоматически" autoComplete="off" />
         </Form.Item>
@@ -96,7 +101,11 @@ export default function OlcRTCClientForm({
                       placeholder={id ? 'Текущий ключ' : 'Автоматически'}
                     />
                   </Form.Item>
-                  <Form.Item name="dns" label="DNS сервера">
+                  <Form.Item
+                    name="dns"
+                    label="DNS сервера"
+                    extra="IPv4, порт 53 (например, 1.1.1.1:53)"
+                  >
                     <Input placeholder={settings.defaults.dns} />
                   </Form.Item>
                   {!legacyEngine && (
@@ -114,7 +123,7 @@ export default function OlcRTCClientForm({
               children: (
                 <Space wrap>
                   <Form.Item name={['quota', 'speed_mbps']} label="Скорость, Мбит/с">
-                    <InputNumber min={0} max={1000000} precision={0} placeholder="Без лимита" />
+                    <InputNumber min={0} max={10000} precision={0} placeholder="Без лимита" />
                   </Form.Item>
                   <Form.Item name={['quota', 'traffic_gb']} label="Трафик, ГБ">
                     <InputNumber min={0} max={1000000} precision={0} placeholder="Без лимита" />

@@ -112,7 +112,10 @@ type nativeGuardedRoomProcess struct {
 	shaper          *nativeLinuxRoomShaper
 	networkVerified func() bool
 	retired         bool
+	quiesced        bool
 }
+
+func (p *nativeGuardedRoomProcess) safeNativeStopErrors() {}
 
 func (p *nativeGuardedRoomProcess) Running() bool { return p.engine != nil && p.engine.Running() }
 func (p *nativeGuardedRoomProcess) quotaInterface() (string, string, uint64) {
@@ -122,10 +125,29 @@ func (p *nativeGuardedRoomProcess) quotaInterface() (string, string, uint64) {
 	return p.guard.generation, p.guard.name, p.guard.index
 }
 func (p *nativeGuardedRoomProcess) ownsQuotaInterface() bool {
-	return !p.retired && p.guard != nil && p.guard.owns() && (p.networkVerified == nil || p.networkVerified())
+	if p.retired || p.guard == nil {
+		return false
+	}
+	link, err := p.guard.inspect(context.Background())
+	if err != nil {
+		return false
+	}
+	// Once the data path is verifiably down, firewall/shaper health is
+	// no longer needed to read the owned veth's final counters.
+	if p.quiesced {
+		return !slices.Contains(link.Flags, "UP")
+	}
+	return p.networkVerified == nil || p.networkVerified()
 }
 func (p *nativeGuardedRoomProcess) quiesceQuotaInterface(ctx context.Context) error {
-	return p.guard.quiesce(ctx)
+	if p.guard == nil {
+		return errors.New("native OlcRTC interface guard unavailable")
+	}
+	if err := p.guard.quiesce(ctx); err != nil {
+		return err
+	}
+	p.quiesced = true
+	return nil
 }
 func (p *nativeGuardedRoomProcess) enforcedRoomSpeedMbps() int {
 	if p.shaper == nil || p.shaper.host != p.guard || p.shaper.verify(context.Background()) != nil {
@@ -142,7 +164,7 @@ func (p *nativeGuardedRoomProcess) Stop(ctx context.Context) error {
 		_ = p.guard.quiesce(ctx)
 	}
 	if p.engine != nil {
-		if err := p.engine.Stop(ctx); err != nil || p.engine.Running() {
+		if _ = p.engine.Stop(ctx); p.engine.Running() {
 			return errors.New("native OlcRTC isolated engine stop failed")
 		}
 	}

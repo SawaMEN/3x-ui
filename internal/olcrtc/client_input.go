@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// mergeClientEdit prepares an edit without accessing the Manager API or the
-// filesystem. Both backends must retain the saved identity, usage and fields
+// mergeClientEdit prepares a native edit without accessing the filesystem.
+// It retains the saved identity, usage and fields
 // that the simple editor does not submit.
 func mergeClientEdit(clients []Client, id string, input ClientInput) (ClientInput, error) {
 	if !idPattern.MatchString(id) {
@@ -85,7 +85,7 @@ func ensureClientID(input *ClientInput) error {
 }
 
 // normalizeClientInput applies shared validation and defaults without making
-// assumptions about which backend owns the room.
+// assumptions about the current room process.
 func normalizeClientInput(input *ClientInput, defaults Defaults) error {
 	if err := normalize(input, defaults); err != nil {
 		return err

@@ -32,6 +32,8 @@ type nativeRoomEntry struct {
 	ready   bool
 	// A quota retirement has permanently closed this process's data path.
 	quiesced bool
+	// Frozen counters have been durably committed; retries only retire resources.
+	finalAccounted bool
 }
 
 type nativeRoomSupervisor struct {
@@ -42,6 +44,8 @@ type nativeRoomSupervisor struct {
 	// A visible but not durably confirmed publication blocks further
 	// reconciliation until a lifecycle owner recovers the saved state.
 	publicationUncertain bool
+	// A room had to be stopped without a verified final checkpoint.
+	accountingLost bool
 }
 
 func newNativeRoomSupervisor(driver nativeRoomDriver) *nativeRoomSupervisor {
@@ -282,6 +286,11 @@ func (s *nativeRoomSupervisor) stop(ctx context.Context, key nativeRoomKey) erro
 		delete(s.rooms, key)
 	}
 	if err != nil || running {
+		if _, ok := room.process.(interface{ safeNativeStopErrors() }); ok {
+			if err != nil {
+				return fmt.Errorf("stop native OlcRTC room %q/%d failed: %w", key.clientID, key.location+1, err)
+			}
+		}
 		return fmt.Errorf("stop native OlcRTC room %q/%d failed", key.clientID, key.location+1)
 	}
 	return nil

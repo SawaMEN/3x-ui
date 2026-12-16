@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Button, Dropdown, Tag, type MenuProps } from 'antd';
+import { Button, Dropdown, Space, Switch, Tag, type MenuProps } from 'antd';
 import {
   CopyOutlined,
   DeleteOutlined,
@@ -17,6 +17,17 @@ export function OlcRTCStatusTag({ record }: { record: OlcRTCInboundRecord }) {
   const { t } = useTranslation();
   const live = record.live;
   if (record.busy) return <Tag color="processing">{t('pages.inbounds.olcrtc.serviceBusy')}</Tag>;
+  if (!record.enable) return <Tag>{t('disabled')}</Tag>;
+  if (record.expiryTime > 0 && record.expiryTime <= Date.now())
+    return <Tag color="red">{t('expired', { defaultValue: 'Expired' })}</Tag>;
+  if (record.total > 0 && record.up + record.down >= record.total)
+    return <Tag color="red">{t('depleted')}</Tag>;
+  if (live && live.failedCount > 0 && !live.running)
+    return (
+      <Tag color="warning">
+        {t('pages.inbounds.olcrtc.failedRooms', { count: live.failedCount })}
+      </Tag>
+    );
   if (record.statusUnknown || (!live && record.canEdit))
     return <Tag>{t('pages.inbounds.olcrtc.statusUnavailable')}</Tag>;
   if (live?.running && live.peerCountAvailable === false) {
@@ -123,5 +134,28 @@ export function OlcRTCActionsCell({
         />
       </Dropdown>
     </div>
+  );
+}
+
+export function OlcRTCEnableCell({
+  record,
+  onAction,
+}: {
+  record: OlcRTCInboundRecord;
+  onAction?: (action: OlcRTCAction, record: OlcRTCInboundRecord) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Space direction="vertical" align="center" size={4}>
+      <Switch
+        size="small"
+        aria-label={t('pages.inbounds.enable')}
+        checked={record.enable}
+        loading={record.busy}
+        disabled={!record.canEdit || !onAction}
+        onChange={(enabled) => onAction?.(enabled ? 'enable' : 'disable', record)}
+      />
+      <OlcRTCStatusTag record={record} />
+    </Space>
   );
 }
