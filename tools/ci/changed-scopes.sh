@@ -13,6 +13,10 @@ while IFS= read -r path || [[ -n "$path" ]]; do
     .github/workflows/ci.yml)
       backend=true
       frontend=true ;;
+    internal/web/translation/*)
+      # Locales are embedded in Go and checked by frontend i18n tests.
+      backend=true
+      frontend=true ;;
     frontend/*|.nvmrc)
       frontend=true ;;
     *.go|go.mod|go.sum|Makefile|deploy/*|internal/*|scripts/*|tools/*|install.sh|update.sh|.github/workflows/*)

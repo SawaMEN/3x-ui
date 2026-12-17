@@ -44,6 +44,15 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(event_paths.count(f'      - "{path}"'), 2)
                 self.assertEqual(self.classify(path), {"backend": "true", "frontend": "false"})
 
+    def test_translation_changes_trigger_both_suites(self):
+        workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
+        event_paths = workflow.split("\npermissions:", 1)[0]
+        self.assertEqual(event_paths.count('      - "internal/web/translation/**"'), 2)
+        for locale in ("en-US.json", "ru-RU.json", "new-locale.json"):
+            with self.subTest(locale=locale):
+                self.assertEqual(self.classify(f"internal/web/translation/{locale}"), {
+                    "backend": "true", "frontend": "true"})
+
     def test_unknown_changes_fail_open(self):
         self.assertEqual(self.classify("LICENSE"), {
             "backend": "true", "frontend": "true"})
