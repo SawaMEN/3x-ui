@@ -36,3 +36,20 @@ func TestUpdateTuicInboundDoesNotResyncForProfileOnlyChange(t *testing.T) {
 		t.Fatalf("profile-only update triggered %d Xray restarts, want 0", resyncs)
 	}
 }
+
+func TestNativeCoreOwnsTuic(t *testing.T) {
+	for core, want := range map[string]bool{
+		"xray":              false,
+		"sing-box":          true,
+		"hiddify-core":      true,
+		"sing-box-upstream": true,
+	} {
+		local := NewLocal(LocalDeps{CoreType: func() string { return core }})
+		if got := local.nativeCoreOwnsTuic(); got != want {
+			t.Fatalf("core %q: nativeCoreOwnsTuic = %v, want %v", core, got, want)
+		}
+	}
+	if NewLocal(LocalDeps{}).nativeCoreOwnsTuic() {
+		t.Fatal("an unset CoreType must keep the embedded TUIC server")
+	}
+}

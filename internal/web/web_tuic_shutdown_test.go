@@ -20,12 +20,17 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/tuic"
 	"github.com/SawaMEN/3x-ui/v3/internal/web/job"
+	"github.com/SawaMEN/3x-ui/v3/internal/web/service"
 )
 
 func TestGracefulShutdownPersistsFinalTuicTraffic(t *testing.T) {
 	dbDir := t.TempDir()
 	t.Setenv("XUI_DB_FOLDER", dbDir)
 	dbtest.InitDB(t, filepath.Join(dbDir, "x-ui.db"))
+	// The embedded TUIC server only runs under Xray; native cores own the port.
+	if err := (&service.SettingService{}).SetCoreType(service.CoreTypeXray); err != nil {
+		t.Fatalf("select xray core: %v", err)
+	}
 
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

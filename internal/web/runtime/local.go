@@ -266,12 +266,25 @@ func (l *Local) updateTuicInbound(ctx context.Context, oldIb, newIb *model.Inbou
 			l.deps.SetNeedRestart()
 		}
 	}
+	if l.nativeCoreOwnsTuic() {
+		// The native core listens on this UDP port itself; an embedded server
+		// would race it for the bind and make the core fail to start.
+		tuic.GetManager().Remove(newIb.Id)
+		return nil
+	}
 	inst, ok := tuic.InstanceFromInbound(newIb)
 	if !ok {
 		tuic.GetManager().Remove(newIb.Id)
 		return nil
 	}
 	return tuic.GetManager().Ensure(inst)
+}
+
+// nativeCoreOwnsTuic is true when a non-Xray core is selected. The runtime
+// package cannot import service, so Xray is recognised by its core name; an
+// unset CoreType keeps the embedded server (legacy behaviour).
+func (l *Local) nativeCoreOwnsTuic() bool {
+	return l.deps.CoreType != nil && l.deps.CoreType() != "xray"
 }
 
 func (l *Local) updateMieruInbound(ctx context.Context, oldIb, newIb *model.Inbound) error {

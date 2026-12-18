@@ -17,6 +17,7 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/tuic"
+	"github.com/SawaMEN/3x-ui/v3/internal/web/service"
 )
 
 func generateTestCertForJob(t *testing.T) (certPEM, keyPEM []byte) {
@@ -46,6 +47,12 @@ func TestTuicJob_TrafficAccounting(t *testing.T) {
 		t.Fatalf("database.InitDB failed: %v", err)
 	}
 	t.Cleanup(func() { _ = database.CloseDB() })
+
+	// The embedded TUIC server is the Xray-side implementation. Under a native
+	// core (the default) the core owns the UDP port and this job must stay idle.
+	if err := (&service.SettingService{}).SetCoreType(service.CoreTypeXray); err != nil {
+		t.Fatalf("select xray core: %v", err)
+	}
 
 	certPEM, keyPEM := generateTestCertForJob(t)
 
@@ -135,6 +142,86 @@ func TestTuicJob_TrafficAccounting(t *testing.T) {
 	if dbInbound.Up != 0 || dbInbound.Down != 0 {
 		t.Fatalf("expected inbound traffic to remain 0 in TuicJob (metered by Xray bridge), got up=%d down=%d", dbInbound.Up, dbInbound.Down)
 	}
+}
+
+// A native core (sing-box / VetrOFF-Core) listens on the TUIC UDP port itself.
+// The embedded server must not bind it, otherwise the two race on every core
+// restart and the core dies with "listen udp4 ...: bind: address already in use".
+func TestTuicJob_NativeCoreKeepsUDPPortFree(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "tuic_job_native.db")); err != nil {
+		t.Fatalf("database.InitDB failed: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	settings := &service.SettingService{}
+	if err := settings.SetCoreType(service.CoreTypeXray); err != nil {
+		t.Fatalf("select xray core: %v", err)
+	}
+
+	certPEM, keyPEM := generateTestCertForJob(t)
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := pc.LocalAddr().(*net.UDPAddr).Port
+	_ = pc.Close()
+
+	email := "tuic-native@example.com"
+	inbound := &model.Inbound{
+		Id:       43,
+		Tag:      "tuic-in-43",
+		Protocol: model.TUIC,
+		Listen:   "127.0.0.1",
+		Port:     port,
+		Enable:   true,
+		Settings: fmt.Sprintf(`{
+			"certificate": %q,
+			"private_key": %q,
+			"clients": [{"uuid": "a0000000-0000-0000-0000-000000000043", "password": "password123", "email": %q, "enable": true}]
+		}`, string(certPEM), string(keyPEM), email),
+	}
+	if err := database.GetDB().Create(inbound).Error; err != nil {
+		t.Fatalf("create inbound failed: %v", err)
+	}
+	if err := database.GetDB().Create(&coremodel.ClientTraffic{InboundId: inbound.Id, Email: email, Enable: true}).Error; err != nil {
+		t.Fatalf("create clientTraffic failed: %v", err)
+	}
+
+	mgr := tuic.GetManager()
+	mgr.StopAll()
+	mgr.CollectAllTraffic()
+	t.Cleanup(mgr.StopAll)
+
+	job := NewTuicJob()
+	job.Run()
+	if !mgr.HasRunning() {
+		t.Fatal("embedded TUIC server must run under the Xray core")
+	}
+
+	// Switching to a native core hands the port over: the job stops the embedded
+	// listener and never starts it again.
+	if err := settings.SetCoreType(service.CoreTypeSingBox); err != nil {
+		t.Fatalf("select native core: %v", err)
+	}
+	job.Run()
+	job.Run()
+	if mgr.HasRunning() {
+		t.Fatal("embedded TUIC server still running under a native core")
+	}
+
+	addr := net.JoinHostPort("127.0.0.1", fmt.Sprint(port))
+	var probe net.PacketConn
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		probe, err = net.ListenPacket("udp", addr)
+		if err == nil || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("UDP port %d is not free for the native core: %v", port, err)
+	}
+	_ = probe.Close()
 }
 
 func TestAggregateTuicClientTrafficSumsAcrossInbounds(t *testing.T) {
