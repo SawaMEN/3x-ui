@@ -18,31 +18,6 @@ func NewTuicJob() *TuicJob {
 	return new(TuicJob)
 }
 
-// nativeCoreSelected reports whether sing-box / VetrOFF-Core is the selected
-// core. Read errors keep the legacy behaviour (embedded server enabled).
-func nativeCoreSelected() bool {
-	core, err := (&service.SettingService{}).GetCoreType()
-	return err == nil && service.IsNativeCore(core)
-}
-
-// desiredTuicInstances lists the embedded TUIC servers that must be running.
-//
-// The embedded server is the Xray-side implementation: Xray has no TUIC
-// inbound, so the panel terminates TUIC itself and relays through a loopback
-// SOCKS bridge. A native core already owns every TUIC port through its own
-// inbound (see singBoxTUICInbound), so binding the same UDP port here as well
-// races the core on every restart: whichever side loses fails with "bind:
-// address already in use". A slow core start (large ad-block rule sets,
-// rule-set downloads) widens that window enough for this job to win it, and the
-// core then exits with that FATAL error. Returning nothing under a native core
-// makes Reconcile stop any embedded listener and keep the port free.
-func (j *TuicJob) desiredTuicInstances() ([]tuic.Instance, error) {
-	if nativeCoreSelected() {
-		return nil, nil
-	}
-	return j.inboundService.DesiredTuicInstances()
-}
-
 func (j *TuicJob) Run() {
 	tuicJournalMu.Lock()
 	journalErr := j.replayTuicJournal()
@@ -51,9 +26,9 @@ func (j *TuicJob) Run() {
 		logger.Warning("tuic job: recover traffic journal failed:", journalErr)
 	}
 
-	desired, err := j.desiredTuicInstances()
+	desired, err := j.inboundService.ReconcileTuicInstances()
 	if err != nil {
-		logger.Warning("tuic job: get desired instances failed:", err)
+		logger.Warning("tuic job: reconcile listeners failed:", err)
 		return
 	}
 
@@ -63,8 +38,6 @@ func (j *TuicJob) Run() {
 	}
 
 	mgr := tuic.GetManager()
-	mgr.Reconcile(desired)
-
 	_, clientDeltas := mgr.CollectAllTraffic()
 	onlineEmails, _ := mgr.GetActiveClients(30 * time.Second)
 
@@ -78,8 +51,8 @@ func (j *TuicJob) Run() {
 			logger.Warning("tuic job: add traffic failed:", err)
 			mgr.RequeueClientTraffic(clientDeltas)
 		} else if needRestart {
-			if desired, err := j.desiredTuicInstances(); err == nil {
-				mgr.Reconcile(desired)
+			if _, err := j.inboundService.ReconcileTuicInstances(); err != nil {
+				logger.Warning("tuic job: reconcile after traffic update failed:", err)
 			}
 		}
 	}

@@ -244,3 +244,42 @@ func containsString(values []string, target string) bool {
 	}
 	return false
 }
+
+// ConfigureRuleSetHTTPClient makes the pre-1.16 default explicit in the
+// generated VetrOFF config. The core can initialize its HTTP client even
+// for inline sets. Preserve named clients and per-set download policies.
+func (c *Config) ConfigureRuleSetHTTPClient() {
+	if c.Route["rule_set"] == nil || rawString(c.Route, "default_http_client") != "" {
+		return
+	}
+	if len(c.HTTPClients) > 0 {
+		// With no explicit default, sing-box uses the first defined client.
+		if tag := rawString(c.HTTPClients[0], "tag"); tag != "" {
+			c.Route["default_http_client"] = tag
+		}
+		return
+	}
+
+	const tag = "xui-rule-sets"
+	client := map[string]any{"tag": tag}
+	final := rawString(c.Route, "final")
+	if final == "" && len(c.Outbounds) > 0 {
+		final = rawString(c.Outbounds[0], "tag")
+	}
+	if final != "" {
+		client["detour"] = final
+		for _, ob := range c.Outbounds {
+			if ob["tag"] != final || ob["type"] != "direct" {
+				continue
+			}
+			// An empty direct detour is rejected by sing-box. Preserve
+			// configured direct outbounds (e.g. bound to an interface).
+			if len(ob) == 2 || (len(ob) == 3 && ob[xrayFreedomPrivateFinalRulesMarker] == true) {
+				delete(client, "detour")
+			}
+			break
+		}
+	}
+	c.HTTPClients = []map[string]any{client}
+	c.Route["default_http_client"] = tag
+}

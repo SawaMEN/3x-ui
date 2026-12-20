@@ -1,12 +1,14 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -151,7 +153,14 @@ if test -f "$(dirname "$0")/hold-check"; then
  touch "$(dirname "$0")/checking"
  while test -f "$(dirname "$0")/hold-check"; do sleep 0.02; done
 fi ;;
-srun) echo started >> %q; if grep -q stage5-fail "$3"; then exit 7; fi; exec sleep 60 ;;
+srun) echo started >> %q
+if grep -q stage5-fail "$3"; then exit 7; fi
+if grep -q late-tuic-failure.example "$3"; then
+ sleep 1
+ echo 'TUIC bind: address already in use' >&2
+ exit 1
+fi
+exec sleep 60 ;;
 *) exit 9 ;;
 esac
 `, hiddify.TargetVersion, hiddify.TargetRevision, starts)
@@ -550,5 +559,37 @@ func TestInboundEditsDoNotRestartUnchangedNativeConfiguration(t *testing.T) {
 	svc.ApplyPendingRestart(context.Background())
 	if stage5Starts(t, starts) != 3 || !svc.IsRunning() || !strings.Contains(string(svc.process().AppliedConfig()), "24144") {
 		t.Fatal("listener edit was not applied exactly once")
+	}
+}
+
+func TestAdBlockDelayedTUICFailureRestoresRunningConfig(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux TUIC socket readiness")
+	}
+	svc, starts, _ := stage5ProcessFixture(t)
+	previous := svc.process().AppliedConfig()
+	socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := socket.LocalAddr().(*net.UDPAddr).Port
+	_ = socket.Close()
+	cert, key := writeTestCertificate(t)
+	ib := seedHiddifyConfigInbound(t, model.TUIC, fmt.Sprintf(`{"server":{"certificate":%q,"private_key":%q,"alpn":["h3"]}}`, cert, key), `{}`)
+	if err := database.GetDB().Model(ib).Updates(map[string]any{"port": port, "listen": "127.0.0.1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := singBoxSettingService.SaveAdBlockSettings(t.Context(), AdBlockSettings{Enabled: true, CustomDomains: "late-tuic-failure.example"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := svc.Restart(ctx); err == nil || !strings.Contains(err.Error(), "address already in use") {
+		t.Fatalf("delayed failure was lost: %v", err)
+	}
+	disk, err := os.ReadFile(svc.ProcessConfigPath())
+	if err != nil || !svc.IsRunning() || stage5Starts(t, starts) != 3 ||
+		!bytes.Equal(previous, disk) || !bytes.Equal(previous, svc.process().AppliedConfig()) {
+		t.Fatalf("failed TUIC candidate displaced the last working config: %v", err)
 	}
 }

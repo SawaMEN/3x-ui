@@ -27,7 +27,8 @@ func TestMASQUEEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !configUsesProtocol(data, "masque-server") {
+	var parsed processConfig
+	if json.Unmarshal(data, &parsed) != nil || !parsed.usesProtocol("masque-server") {
 		t.Fatal("endpoint not detected")
 	}
 	if _, err := TranslateXrayInbound(raw); err == nil {
@@ -41,7 +42,8 @@ func TestMASQUEEndpoint(t *testing.T) {
 
 func TestMASQUEProtocolDetection(t *testing.T) {
 	data, _ := json.Marshal(map[string]any{"endpoints": []any{map[string]any{"type": "masque-client"}}})
-	if !configUsesProtocol(data, "masque-client") {
+	var parsed processConfig
+	if json.Unmarshal(data, &parsed) != nil || !parsed.usesProtocol("masque-client") {
 		t.Fatal("client endpoint not detected")
 	}
 }

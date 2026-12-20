@@ -193,6 +193,12 @@ func TestTuicJob_NativeCoreKeepsUDPPortFree(t *testing.T) {
 	t.Cleanup(mgr.StopAll)
 
 	job := NewTuicJob()
+	finishSwitch := service.BeginCoreSwitch()
+	job.Run()
+	finishSwitch()
+	if mgr.HasRunning() {
+		t.Fatal("embedded TUIC server claimed the port during a core switch")
+	}
 	job.Run()
 	if !mgr.HasRunning() {
 		t.Fatal("embedded TUIC server must run under the Xray core")

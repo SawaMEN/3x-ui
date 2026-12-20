@@ -289,33 +289,50 @@ func (p *Process) GetUptime() uint64 {
 
 func (p *Process) ConfigPath() string { return p.config }
 
-func (p *Process) Validate(ctx context.Context) error { return p.validate(ctx, false) }
+func (p *Process) Validate(ctx context.Context) error {
+	_, err := p.validate(ctx, false)
+	return err
+}
 
-func (p *Process) validate(ctx context.Context, versionChecked bool) error {
+func (p *Process) validate(ctx context.Context, versionChecked bool) ([]tuicListener, error) {
 	binary := resolvePath(p.binaryPath())
 	cfg := resolvePath(p.config)
 	if _, err := os.Stat(binary); err != nil {
 		err = fmt.Errorf("%s binary is not installed: %w", p.coreName(), err)
 		p.setErr(err)
-		return err
+		return nil, err
 	}
 	if _, err := os.Stat(cfg); err != nil {
 		err = fmt.Errorf("%s config does not exist: %w", p.coreName(), err)
 		p.setErr(err)
-		return err
+		return nil, err
 	}
 	data, err := os.ReadFile(cfg)
-	needsMASQUE := err == nil && (configUsesProtocol(data, "masque-server") || configUsesProtocol(data, "masque-client"))
+	if err != nil {
+		p.setErr(err)
+		return nil, err
+	}
+	var listeners []tuicListener
+	var config processConfig
+	// Keep the binary authoritative for non-panel formats (e.g. JSON with comments).
+	if (p.profile == nil || !p.profile.Xray) && json.Unmarshal(data, &config) == nil {
+		listeners, err = config.tuicListeners()
+		if err != nil {
+			p.setErr(err)
+			return nil, err
+		}
+	}
+	needsMASQUE := config.usesProtocol("masque-server") || config.usesProtocol("masque-client")
 	if !versionChecked && (p.profile != nil || needsMASQUE) {
 		if _, err := p.Version(ctx); err != nil {
 			p.setErr(err)
-			return err
+			return nil, err
 		}
 	}
 	if needsMASQUE && !p.SupportsMASQUE() {
 		err := fmt.Errorf("MASQUE is unavailable in the configured Sing-box profile; installed: %s", p.GetVersion())
 		p.setErr(err)
-		return err
+		return nil, err
 	}
 
 	cmdCtx, cancel := context.WithTimeout(ctx, defaultCommandTimeout)
@@ -331,10 +348,10 @@ func (p *Process) validate(ctx context.Context, versionChecked bool) error {
 	if err != nil {
 		err = fmt.Errorf("%s config check failed: %w: %s", p.coreName(), err, strings.TrimSpace(string(output)))
 		p.setErr(err)
-		return err
+		return nil, err
 	}
 	p.setErr(nil)
-	return nil
+	return listeners, nil
 }
 
 func (p *Process) Version(ctx context.Context) (string, error) {
@@ -431,7 +448,12 @@ func (p *Process) startLocked(ctx context.Context) error {
 		p.rememberAppliedConfig()
 		return nil
 	}
-	if err := p.validate(ctx, p.profile != nil); err != nil {
+	listeners, err := p.validate(ctx, p.profile != nil)
+	if err != nil {
+		return err
+	}
+	if err := checkTUICPorts(ctx, listeners); err != nil {
+		p.setErr(err)
 		return err
 	}
 	binary, cfg := resolvePath(p.binaryPath()), resolvePath(p.config)
@@ -487,17 +509,24 @@ func (p *Process) startLocked(ctx context.Context) error {
 	defer timer.Stop()
 	select {
 	case <-done:
-		if err := p.GetErr(); err != nil {
-			return fmt.Errorf("%s exited during startup: %w", p.coreName(), err)
+	case <-ctx.Done():
+	case <-timer.C:
+		err = waitForTUIC(ctx, cmd.Process.Pid, done, listeners)
+	}
+	select {
+	case <-done:
+		if exit := p.GetErr(); exit != nil {
+			return fmt.Errorf("%s exited during startup: %w", p.coreName(), exit)
 		}
 		return fmt.Errorf("%s exited during startup", p.coreName())
-	case <-ctx.Done():
-		_ = p.stopLocked()
-		return ctx.Err()
-	case <-timer.C:
+	default:
 	}
-	if err := ctx.Err(); err != nil {
-		_ = p.stopLocked()
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		err = errors.Join(err, p.stopLocked())
+		p.setErr(err)
 		return err
 	}
 	p.rememberAppliedConfig()
@@ -770,21 +799,24 @@ func (p *Process) managedPID() int {
 	return findRunningPID(p.binaryPath(), p.config, p.runCommand())
 }
 
-func configUsesProtocol(data []byte, protocol string) bool {
-	var cfg struct {
-		Endpoints []struct {
-			Type string `json:"type"`
-		} `json:"endpoints"`
-		Inbounds []struct {
-			Type string `json:"type"`
-		} `json:"inbounds"`
-		Outbounds []struct {
-			Type string `json:"type"`
-		} `json:"outbounds"`
-	}
-	if json.Unmarshal(data, &cfg) != nil {
-		return false
-	}
+// Read only the fields needed by the supervisor. Large inline rule sets
+// and client lists do not need to be decoded separately for each check.
+type processConfig struct {
+	Endpoints []struct {
+		Type string `json:"type"`
+	} `json:"endpoints"`
+	Inbounds []struct {
+		Type       string `json:"type"`
+		Tag        string `json:"tag"`
+		Listen     string `json:"listen"`
+		ListenPort uint16 `json:"listen_port"`
+	} `json:"inbounds"`
+	Outbounds []struct {
+		Type string `json:"type"`
+	} `json:"outbounds"`
+}
+
+func (cfg *processConfig) usesProtocol(protocol string) bool {
 	for _, endpoint := range cfg.Endpoints {
 		if endpoint.Type == protocol {
 			return true

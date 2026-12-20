@@ -10,6 +10,31 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/tuic"
 )
 
+// ReconcileTuicInstances serializes the ownership decision with the native
+// core's StopAll/start sequence. A job that saw Xray before a switch must
+// never rebind its old listeners while the new core is loading rule sets.
+func (s *InboundService) ReconcileTuicInstances() ([]tuic.Instance, error) {
+	singBoxApplyMu.Lock()
+	defer singBoxApplyMu.Unlock()
+	if CoreSwitchInProgress() {
+		// The switch owns the handoff and may still abort during validation.
+		return nil, nil
+	}
+	core, err := (&SettingService{}).GetCoreType()
+	if err != nil {
+		return nil, err
+	}
+	var desired []tuic.Instance
+	if core == CoreTypeXray {
+		desired, err = s.DesiredTuicInstances()
+		if err != nil {
+			return nil, err
+		}
+	}
+	tuic.GetManager().Reconcile(desired)
+	return desired, nil
+}
+
 func (s *InboundService) DesiredTuicInstances() ([]tuic.Instance, error) {
 	db := database.GetDB()
 	var inbounds []*model.Inbound

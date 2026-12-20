@@ -7,6 +7,7 @@ import (
 
 	"github.com/SawaMEN/3x-ui/v3/internal/amneziawg"
 	"github.com/SawaMEN/3x-ui/v3/internal/amneziawgnet"
+	"github.com/SawaMEN/3x-ui/v3/internal/config"
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/externalvpn"
@@ -772,6 +773,9 @@ func (s *SingBoxService) generateNativeConfig(snapshot *nativeConfigSnapshot, ed
 		}
 		if err := applyNativeDomesticBlock(cfg, snapshot, inbounds); err != nil {
 			return nil, err
+		}
+		if s.coreType() == CoreTypeSingBox && config.UseVetrOFFOwnerCore() {
+			cfg.ConfigureRuleSetHTTPClient()
 		}
 		if err := hiddify.FinalizeServerConfig(cfg, unmeteredTags...); err != nil {
 			return nil, err

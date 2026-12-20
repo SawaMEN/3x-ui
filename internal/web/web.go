@@ -657,10 +657,8 @@ func (s *Server) start(restartXray bool, startTgBot bool) (err error) {
 			return s.xrayService.RestartXray(false)
 		},
 		CoreType: func() string {
-			core, err := s.settingService.GetCoreType()
-			if err != nil {
-				return service.CoreTypeXray
-			}
+			// Only a confirmed Xray selection may start an embedded TUIC listener.
+			core, _ := s.settingService.GetCoreType()
 			return core
 		},
 		RequestConfigApply: func(ctx context.Context) error {

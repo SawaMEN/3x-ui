@@ -159,3 +159,74 @@ func testRawRuntimeAndStatistics(t *testing.T, binary string, newRuntime func(st
 		t.Fatal("core did not stop")
 	}
 }
+
+// Exercise the released binary in the existing native-core CI job. The
+// loopback server deliberately delays rule loading beyond the startup grace.
+func TestVetrOFFTUICRuleSetRestart(t *testing.T) {
+	binary := os.Getenv("HIDDIFY_CONFIG_CHECK_BINARY")
+	if !strings.HasPrefix(filepath.Base(binary), "vetroff-core-") {
+		t.Skip("requires the packaged VetrOFF core")
+	}
+	t.Setenv("XUI_OWNER_CORE", "vetroff")
+	t.Setenv("XUI_BIN_FOLDER", filepath.Dir(binary))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(800 * time.Millisecond)
+		_, _ = io.WriteString(w, `{"version":3,"rules":[{"domain_suffix":["ads.example"]}]}`)
+	}))
+	defer server.Close()
+
+	socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := socket.LocalAddr().String()
+	port := socket.LocalAddr().(*net.UDPAddr).Port
+	_ = socket.Close()
+	dir := t.TempDir()
+	cert, key := testCertificate(t, dir)
+	path := filepath.Join(dir, "core.json")
+	proc := NewProcess(path, true)
+	t.Cleanup(func() { _ = proc.Stop() })
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	for _, enabled := range []bool{false, true, false} {
+		cfg := singbox.NewConfig()
+		cfg.Log = map[string]any{"level": "warn"}
+		cfg.Inbounds = []map[string]any{{
+			"type": "tuic", "tag": "vpn", "listen": "127.0.0.1", "listen_port": port,
+			"users": []map[string]any{{"name": "test", "uuid": "11111111-1111-4111-8111-111111111111", "password": "test"}},
+			"tls":   map[string]any{"enabled": true, "certificate_path": cert, "key_path": key, "alpn": []string{"h3"}},
+		}}
+		if enabled {
+			cfg.Route["rule_set"] = []map[string]any{{"type": "remote", "format": "source", "tag": "ads", "url": server.URL + "/ads.json"}}
+			cfg.Route["rules"] = []map[string]any{{"action": "reject", "rule_set": []string{"ads"}}}
+		}
+		cfg.ConfigureRuleSetHTTPClient()
+		data, err := cfg.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := proc.Restart(ctx); err != nil {
+			if strings.Contains(err.Error(), "create netlink socket: operation not permitted") {
+				t.Skip("binary passed check, but network initialization requires netlink")
+			}
+			t.Fatalf("restart with rule set enabled=%v: %v", enabled, err)
+		}
+		if probe, err := net.ListenPacket("udp4", addr); err == nil {
+			_ = probe.Close()
+			t.Fatal("core returned before TUIC was listening")
+		}
+		if enabled {
+			output, err := os.ReadFile(proc.ConsoleLogPath())
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(output), "implicit default HTTP client") {
+				t.Fatalf("deprecated HTTP client: %s", output)
+			}
+		}
+	}
+}

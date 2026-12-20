@@ -172,3 +172,35 @@ func TestDisabledPanelRulesNeverReachRuntime(t *testing.T) {
 		t.Fatal("stored rules changed")
 	}
 }
+
+func TestRuleSetHTTPClientPreservesDownloadRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name, final, wantDetour string
+		outbound                map[string]any
+	}{
+		{"direct", "direct", "", map[string]any{"type": "direct", "tag": "direct", xrayFreedomPrivateFinalRulesMarker: true}},
+		{"default proxy", "", "exit", map[string]any{"type": "socks", "tag": "exit"}},
+		{"bound interface", "wan", "wan", map[string]any{"type": "direct", "tag": "wan", "bind_interface": "eth1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set := map[string]any{"type": "remote", "tag": "ads", "url": "https://example.org/ads.srs"}
+			cfg := Config{Outbounds: []map[string]any{tc.outbound}, Route: map[string]any{"final": tc.final, "rule_set": []map[string]any{set}}}
+			cfg.ConfigureRuleSetHTTPClient()
+			cfg.ConfigureRuleSetHTTPClient()
+			if len(cfg.HTTPClients) != 1 || cfg.Route["default_http_client"] != "xui-rule-sets" || cfg.HTTPClients[0]["tag"] != "xui-rule-sets" || rawString(cfg.HTTPClients[0], "detour") != tc.wantDetour {
+				t.Fatalf("unexpected client settings: %v %v", cfg.HTTPClients, cfg.Route)
+			}
+		})
+	}
+	set := map[string]any{"type": "remote", "tag": "ads", "http_client": "manual"}
+	cfg := Config{HTTPClients: []map[string]any{{"tag": "first"}, {"tag": "manual", "detour": "exit"}}, Route: map[string]any{"rule_set": []any{set}}}
+	cfg.ConfigureRuleSetHTTPClient()
+	if cfg.Route["default_http_client"] != "first" {
+		t.Fatal("default client changed")
+	}
+	cfg.Route["default_http_client"] = "manual"
+	cfg.ConfigureRuleSetHTTPClient()
+	if cfg.Route["default_http_client"] != "manual" || len(cfg.HTTPClients) != 2 || cfg.HTTPClients[1]["detour"] != "exit" || set["http_client"] != "manual" {
+		t.Fatal("explicit client selection was overwritten")
+	}
+}

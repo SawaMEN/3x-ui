@@ -3,10 +3,13 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/adblock"
+	"github.com/SawaMEN/3x-ui/v3/internal/database"
+	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/singbox"
 	"github.com/SawaMEN/3x-ui/v3/internal/util/json_util"
 	"github.com/SawaMEN/3x-ui/v3/internal/xray"
@@ -158,5 +161,43 @@ func TestCanceledAdBlockSavePreservesProtection(t *testing.T) {
 	raw, _ := s.GetAdBlockDomains()
 	if raw != "ads.example" {
 		t.Fatalf("canceled update changed list: %s", raw)
+	}
+}
+
+func TestVetrOFFAdBlockKeepsOneTUICListener(t *testing.T) {
+	setupBulkDB(t)
+	t.Setenv("XUI_OWNER_CORE", "vetroff")
+	t.Setenv("XUI_BIN_FOLDER", t.TempDir())
+	cert, key := writeTestCertificate(t)
+	ib := seedHiddifyConfigInbound(t, model.TUIC, fmt.Sprintf(`{"server":{"certificate":%q,"private_key":%q,"alpn":["h3"]}}`, cert, key), `{}`)
+	if err := database.GetDB().Model(ib).Updates(map[string]any{"port": 12718, "tag": "in-12718-udp", "listen": "0.0.0.0"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	settings := &SettingService{}
+	for _, enabled := range []bool{false, true, true, false} {
+		if err := settings.SaveAdBlockSettings(t.Context(), AdBlockSettings{Enabled: enabled, CustomDomains: "ads.example.com"}); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := (&HiddifyConfigGenerator{}).Generate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := checkGeneratedHiddifyConfig(t, cfg)
+		count := 0
+		for _, in := range cfg.Inbounds {
+			if in["type"] != "tuic" {
+				continue
+			}
+			count++
+			if in["tag"] != "in-12718-udp" || in["listen"] != "0.0.0.0" || singBoxInboundPort(in) != 12718 {
+				t.Fatalf("TUIC address changed with AdBlock=%v", enabled)
+			}
+		}
+		if count != 1 || strings.Contains(string(data), adblock.OutboundTag) != enabled {
+			t.Fatalf("AdBlock=%v: %d TUIC listeners or wrong filter state", enabled, count)
+		}
+		if enabled && (len(cfg.HTTPClients) != 1 || cfg.Route["default_http_client"] != cfg.HTTPClients[0]["tag"]) {
+			t.Fatal("missing explicit rule-set HTTP client")
+		}
 	}
 }
