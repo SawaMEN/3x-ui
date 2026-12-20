@@ -196,7 +196,7 @@ func TestVetrOFFAdBlockKeepsOneTUICListener(t *testing.T) {
 		if count != 1 || strings.Contains(string(data), adblock.OutboundTag) != enabled {
 			t.Fatalf("AdBlock=%v: %d TUIC listeners or wrong filter state", enabled, count)
 		}
-		if enabled && (len(cfg.HTTPClients) != 1 || cfg.Route["default_http_client"] != cfg.HTTPClients[0]["tag"]) {
+		if len(cfg.HTTPClients) != 1 || cfg.Route["default_http_client"] != cfg.HTTPClients[0]["tag"] {
 			t.Fatal("missing explicit rule-set HTTP client")
 		}
 	}

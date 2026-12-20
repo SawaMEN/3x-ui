@@ -169,9 +169,19 @@ func TestVetrOFFTUICRuleSetRestart(t *testing.T) {
 	}
 	t.Setenv("XUI_OWNER_CORE", "vetroff")
 	t.Setenv("XUI_BIN_FOLDER", filepath.Dir(binary))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	downloaded := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/ads.json" {
+			http.NotFound(w, req)
+			return
+		}
 		time.Sleep(800 * time.Millisecond)
-		_, _ = io.WriteString(w, `{"version":3,"rules":[{"domain_suffix":["ads.example"]}]}`)
+		if _, err := io.WriteString(w, `{"version":3,"rules":[{"domain_suffix":["ads.example"]}]}`); err == nil {
+			select {
+			case downloaded <- struct{}{}:
+			default:
+			}
+		}
 	}))
 	defer server.Close()
 
@@ -220,13 +230,18 @@ func TestVetrOFFTUICRuleSetRestart(t *testing.T) {
 			t.Fatal("core returned before TUIC was listening")
 		}
 		if enabled {
-			output, err := os.ReadFile(proc.ConsoleLogPath())
-			if err != nil && !os.IsNotExist(err) {
-				t.Fatal(err)
+			select {
+			case <-downloaded:
+			case <-ctx.Done():
+				t.Fatal("the core did not download the rule set")
 			}
-			if strings.Contains(string(output), "implicit default HTTP client") {
-				t.Fatalf("deprecated HTTP client: %s", output)
-			}
+		}
+		output, err := os.ReadFile(proc.ConsoleLogPath())
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(output), "implicit default HTTP client") {
+			t.Fatalf("deprecated HTTP client with filtering enabled=%v: %s", enabled, output)
 		}
 	}
 }

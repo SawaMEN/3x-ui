@@ -246,10 +246,13 @@ func containsString(values []string, target string) bool {
 }
 
 // ConfigureRuleSetHTTPClient makes the pre-1.16 default explicit in the
-// generated VetrOFF config. The core can initialize its HTTP client even
-// for inline sets. Preserve named clients and per-set download policies.
+// generated VetrOFF config. VetrOFF initializes this client even when
+// the last rule set is disabled. Preserve explicit client selections.
 func (c *Config) ConfigureRuleSetHTTPClient() {
-	if c.Route["rule_set"] == nil || rawString(c.Route, "default_http_client") != "" {
+	if c.Route == nil {
+		c.Route = make(map[string]any)
+	}
+	if rawString(c.Route, "default_http_client") != "" {
 		return
 	}
 	if len(c.HTTPClients) > 0 {
