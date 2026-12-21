@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - "**.go"
+      - "internal/externalvpn/testdata/vetroff-release.json"
       - "deploy/mieru/**"
       - "tools/fetch-mieru.py"
       - "deploy/hiddify/**"
@@ -40,6 +41,7 @@ on:
       - domen
     paths:
       - "**.go"
+      - "internal/externalvpn/testdata/vetroff-release.json"
       - "deploy/mieru/**"
       - "tools/fetch-mieru.py"
       - "deploy/hiddify/**"
@@ -665,7 +667,7 @@ jobs:
   official-vetroff-native:
     needs: [changes]
     if: needs.changes.outputs.backend == 'true'
-    name: Official VetroffProxy 0.1.5 integration (${{ matrix.arch }})
+    name: Official VetroffProxy integration (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -673,10 +675,8 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-24.04
-            sha256: c1ce432b44d2c0b871449e41397d0e2a69fa77da5442e1ce8a19d5e37e701c6c
           - arch: arm64
             runner: ubuntu-24.04-arm
-            sha256: d7623e4211efcb906d12b18cb2c2903e303b8fe397a49f8426b38f668618367d
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -686,9 +686,13 @@ jobs:
       - name: Download and verify pinned official VetroffProxy bundle
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/vetroff_0.1.5_linux_${{ matrix.arch }}.tar.gz"
-          curl -fL --retry 5 --retry-all-errors --connect-timeout 20 -o "$archive" "https://github.com/SawaMEN/VetroffProxy/releases/download/v0.1.5/vetroff_0.1.5_linux_${{ matrix.arch }}.tar.gz"
-          printf '%s  %s\n' '${{ matrix.sha256 }}' "$archive" | sha256sum -c -
+          lock=internal/externalvpn/testdata/vetroff-release.json
+          version=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' "$lock")
+          digest=$(jq -er --arg arch '${{ matrix.arch }}' '.sha256[$arch] | select(test("^[0-9a-f]{64}$"))' "$lock")
+          name="vetroff_${version}_linux_${{ matrix.arch }}.tar.gz"
+          archive="$RUNNER_TEMP/$name"
+          curl -fL --retry 5 --retry-all-errors --connect-timeout 20 -o "$archive" "https://github.com/SawaMEN/VetroffProxy/releases/download/v$version/$name"
+          printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/vetroff-bundle"
           tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$RUNNER_TEMP/vetroff-bundle"
           test -x "$RUNNER_TEMP/vetroff-bundle/vetroff-necko/vetroff"
@@ -699,7 +703,7 @@ jobs:
         run: |
           mkdir -p internal/web/dist
           touch internal/web/dist/.gitkeep
-          go test ./internal/externalvpn -run '^(TestOfficialVetroffBundle|TestVetroffConfigurationAndLink|TestStage8VetroffNativePayload)$' -count=1 -timeout=5m -v
+          go test ./internal/externalvpn -run '^(TestOfficialVetroffBundle|TestVetroffConfigurationAndLink|TestVetroffAllTransportProfilesAndServerOptions|TestVetroffBondClusterGeneratedAndChecked|TestStage8VetroffNativePayload)$' -count=1 -timeout=5m -v
           go test ./internal/sub -run '^TestVetroffHTTPSubscriptionAndNativeBinary$' -count=1 -timeout=5m -v
 
   telemt-web-frontends:

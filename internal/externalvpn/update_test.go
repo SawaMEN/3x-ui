@@ -58,7 +58,7 @@ func TestPickReleaseAsset(t *testing.T) {
 	}
 }
 
-func TestVetroffV014ReleaseAssets(t *testing.T) {
+func TestVetroffOfficialReleaseAssets(t *testing.T) {
 	spec, err := releaseSpecFor(model.VetroffProxy)
 	if err != nil {
 		t.Fatal(err)
@@ -66,19 +66,20 @@ func TestVetroffV014ReleaseAssets(t *testing.T) {
 	if spec.api != "https://api.github.com/repos/SawaMEN/VetroffProxy/releases/latest" {
 		t.Fatalf("unexpected VetroffProxy release source: %s", spec.api)
 	}
-	release := githubRelease{TagName: "v0.1.4"}
+	version := pinnedVetroffRelease(t).Version
+	release := githubRelease{TagName: "v" + version}
 	for _, arch := range []string{"amd64", "arm64"} {
 		for _, suffix := range []string{"_go", ""} {
-			name := fmt.Sprintf("vetroff_0.1.4_linux_%s%s.tar.gz", arch, suffix)
+			name := fmt.Sprintf("vetroff_%s_linux_%s%s.tar.gz", version, arch, suffix)
 			release.Assets = append(release.Assets, releaseAsset{
 				Name: name,
-				URL:  "https://github.com/SawaMEN/VetroffProxy/releases/download/v0.1.4/" + name,
+				URL:  "https://github.com/SawaMEN/VetroffProxy/releases/download/" + release.TagName + "/" + name,
 			})
 		}
 	}
 	for _, arch := range []string{"amd64", "arm64"} {
 		t.Run(arch, func(t *testing.T) {
-			want := fmt.Sprintf("vetroff_0.1.4_linux_%s.tar.gz", arch)
+			want := fmt.Sprintf("vetroff_%s_linux_%s.tar.gz", version, arch)
 			asset, err := pickReleaseAsset(spec, release, arch)
 			if err != nil || asset.Name != want {
 				t.Fatalf("selected %q, want %q; error: %v", asset.Name, want, err)

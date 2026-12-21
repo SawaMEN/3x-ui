@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -293,12 +294,36 @@ func TestVetroffBundleExtraction(t *testing.T) {
 	}
 }
 
+type vetroffReleaseLock struct {
+	Version string            `json:"version"`
+	SHA256  map[string]string `json:"sha256"`
+}
+
+func pinnedVetroffRelease(t *testing.T) vetroffReleaseLock {
+	t.Helper()
+	data, err := os.ReadFile("testdata/vetroff-release.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lock vetroffReleaseLock
+	if err := json.Unmarshal(data, &lock); err != nil || lock.Version == "" {
+		t.Fatal("invalid VetroffProxy release lock")
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		if digest, err := hex.DecodeString(lock.SHA256[arch]); err != nil || len(digest) != sha256.Size {
+			t.Fatalf("invalid VetroffProxy %s digest", arch)
+		}
+	}
+	return lock
+}
+
 func TestOfficialVetroffBundle(t *testing.T) {
 	archive := os.Getenv("VETROFF_TEST_ARCHIVE")
 	if archive == "" {
 		t.Skip("set VETROFF_TEST_ARCHIVE to verify the complete official binary release")
 	}
-	digest := map[string]string{"amd64": "c1ce432b44d2c0b871449e41397d0e2a69fa77da5442e1ce8a19d5e37e701c6c", "arm64": "d7623e4211efcb906d12b18cb2c2903e303b8fe397a49f8426b38f668618367d"}[runtime.GOARCH]
+	lock := pinnedVetroffRelease(t)
+	digest := lock.SHA256[runtime.GOARCH]
 	if digest == "" {
 		t.Fatal("unsupported Vetroff archive architecture")
 	}
@@ -310,7 +335,7 @@ func TestOfficialVetroffBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	version, err := binaryVersion(t.Context(), filepath.Join(folder, "vetroff-necko/vetroff"), []string{"version"})
-	if err != nil || version != "0.1.5" {
+	if err != nil || version != lock.Version {
 		t.Fatalf("official release: %s, %v", version, err)
 	}
 }
