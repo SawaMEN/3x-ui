@@ -498,7 +498,7 @@ func TestVetroffAllTransportProfilesAndServerOptions(t *testing.T) {
 			if len(args) != 3 || args[0] != "server" || args[1] != "--config" || strings.Contains(args[2], "test-secret") {
 				t.Fatal("server credentials or settings exposed in command arguments")
 			}
-			if stat, err := os.Stat(args[2]); err != nil || stat.Mode().Perm() != 0600 {
+			if stat, err := os.Stat(args[2]); err != nil || stat.Mode().Perm() != 0o600 {
 				t.Fatal("server settings require a private file")
 			}
 			data, err := os.ReadFile(args[2])
