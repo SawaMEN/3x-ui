@@ -150,6 +150,8 @@ export default function LocalCertificateAssistant({
   useEffect(() => {
     if (!fields || !certField || !keyField || !certificate || !validSni || disabled) return;
     if (certificate.domain && certificate.domain !== normalized) return;
+    // Vetroff resolves managed paths on the selected node at save time.
+    if (autoTLSField && getValues(autoTLSField) === true) return;
     if (
       rsaOnly &&
       (String(getValues('settings.certificatePEM') || '') ||

@@ -65,6 +65,7 @@ type Settings struct {
 }
 
 type Instance struct {
+	remoteNode     bool
 	Revision       string `json:"-"`
 	ClientRevision string `json:"-"`
 	ID             int
@@ -90,7 +91,7 @@ func FromInbound(ib *model.Inbound) (Instance, error) {
 	if err := json.Unmarshal([]byte(ib.Settings), &settings); err != nil {
 		return Instance{}, fmt.Errorf("%s settings: %w", ib.Protocol, err)
 	}
-	inst := Instance{Revision: sidecartraffic.RevisionOf(ib), ClientRevision: ib.RuntimeClientRevision, ID: ib.Id, Tag: ib.Tag, Protocol: ib.Protocol, Listen: ib.Listen, Port: ib.Port, Settings: settings}
+	inst := Instance{remoteNode: ib.NodeID != nil && *ib.NodeID != 0, Revision: sidecartraffic.RevisionOf(ib), ClientRevision: ib.RuntimeClientRevision, ID: ib.Id, Tag: ib.Tag, Protocol: ib.Protocol, Listen: ib.Listen, Port: ib.Port, Settings: settings}
 	if ib.Protocol == model.TrustTunnel {
 		inst.TrustTunnelQUICBind = settings.TrustTunnelQUICBind
 	}

@@ -35,6 +35,7 @@ type VetroffSettings struct {
 	AutoPin               bool                `json:"autoPin"`
 	Transport             string              `json:"transport"`
 	TLSBackend            string              `json:"tlsBackend"`
+	BrowserProfile        string              `json:"browserProfile,omitempty"`
 	HTTP3                 bool                `json:"http3"`
 	EnableUDP             bool                `json:"enableUDP"`
 	H3Listen              string              `json:"h3Listen"`
@@ -166,6 +167,36 @@ func vetroffPin(pin string) bool {
 	return err == nil && len(raw) == 32 && "sha256/"+base64.StdEncoding.EncodeToString(raw) == pin
 }
 
+// An omitted profile preserves v1. New inbounds use auto. The bundled
+// Linux runtime supports Firefox profiles on H2 and XHTTP without Neqo.
+func vetroffBrowserProfile(name, transport, backend string) (string, error) {
+	supported := backend != "go" && (transport == "" || transport == "h2-connect" || transport == "h2-post" || strings.HasPrefix(transport, "xhttp-"))
+	switch name {
+	case "", "none":
+		return "", nil
+	case "auto":
+		if supported {
+			return "firefox-162", nil
+		}
+		return "", nil
+	}
+	if !supported {
+		return "", fmt.Errorf("VetroffProxy Firefox requires H2 or XHTTP and auto or NSS TLS in the Linux bundle")
+	}
+	return vetroffFirefoxName(name)
+}
+
+func vetroffFirefoxName(name string) (string, error) {
+	switch name {
+	case "firefox-162.0.1", "firefox-162":
+		return "firefox-162", nil
+	case "firefox-158":
+		return name, nil
+	default:
+		return "", fmt.Errorf("invalid VetroffProxy browser profile")
+	}
+}
+
 func validateVetroffOptions(inst Instance) error {
 	v := vetroffOptions(inst)
 	if v.ProtocolPolicy != "builtin" && v.ProtocolPolicy != "strict" {
@@ -184,6 +215,9 @@ func validateVetroffOptions(inst Instance) error {
 	}
 	if strings.HasPrefix(v.Transport, "h3-") && (!v.HTTP3 || v.TLSBackend == "nss") {
 		return fmt.Errorf("HTTP/3 requires its listener and auto/Go TLS")
+	}
+	if _, err := vetroffBrowserProfile(v.BrowserProfile, v.Transport, v.TLSBackend); err != nil {
+		return err
 	}
 	if v.H3Listen != "" {
 		host, port, err := net.SplitHostPort(v.H3Listen)

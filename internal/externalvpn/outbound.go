@@ -556,11 +556,17 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 			cancel()
 			return fmt.Errorf("VetroffProxy outbound requires an installed VetroffProxy bundle: %w", err)
 		}
-		args := []string{"client", "--link-file", connection, "--listen", net.JoinHostPort("127.0.0.1", strconv.Itoa(proc.port))}
+		profileArgs := []string{"--link-file", connection}
 		if s.CACert != "" {
-			args = append(args, "--ca-cert", s.CACert)
+			profileArgs = append(profileArgs, "--ca-cert", s.CACert)
 		}
-		if s.BrowserProfile != "" && s.BrowserProfile != "none" {
+		if err := checkVetroffConfig(parent, command, profileArgs...); err != nil {
+			cancel()
+			return err
+		}
+		args := append([]string{"client"}, profileArgs...)
+		args = append(args, "--listen", net.JoinHostPort("127.0.0.1", strconv.Itoa(proc.port)))
+		if s.BrowserProfile != "" && s.BrowserProfile != "none" && s.BrowserProfile != "auto" {
 			args = append(args, "--browser-profile", s.BrowserProfile)
 		}
 		if s.EnableUDP {
@@ -574,7 +580,7 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 		proc.cmd.Dir = filepath.Dir(command)
 		// The core uses a local unauthenticated SOCKS bridge. Do not inherit
 		// unrelated host SOCKS credentials, and never expose this listener on LAN.
-		proc.cmd.Env = append(os.Environ(), "VETROFF_SOCKS_USER=", "VETROFF_SOCKS_PASSWORD=")
+		proc.cmd.Env = vetroffEnvironment()
 		prepareVetroffCommand(proc.cmd)
 	} else if strings.EqualFold(p, "openflux") {
 		secret := filepath.Join(folder, "secret")

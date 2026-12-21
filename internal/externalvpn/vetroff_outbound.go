@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,7 +36,7 @@ func validateVetroffQUICOptions(s OutboundSettings, transport, tlsBackend string
 		return nil
 	}
 	if (transport != "h3-connect" && transport != "h3-post") || tlsBackend != "go" ||
-		(s.BrowserProfile != "" && s.BrowserProfile != "none") {
+		(s.BrowserProfile != "" && s.BrowserProfile != "none" && s.BrowserProfile != "auto") {
 		return fmt.Errorf("VetroffProxy QUIC options require an HTTP/3 profile with explicit Go TLS and no browser profile")
 	}
 	if s.QUICHandshakeTimeout != "" {
@@ -75,35 +76,19 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	if err != nil || !utf8.Valid(raw) {
 		return fmt.Errorf("%s", bad)
 	}
-	// Duplicate JSON fields are rejected by the official profile parser,
-	// including case variants. Do the same before any data reaches the CLI.
-	fields := json.NewDecoder(bytes.NewReader(raw))
-	start, err := fields.Token()
-	if err != nil || start != json.Delim('{') {
-		return fmt.Errorf("%s", bad)
-	}
-	seen := make(map[string]bool)
-	for fields.More() {
-		key, err := fields.Token()
-		name, ok := key.(string)
-		if err != nil || !ok || name != strings.ToLower(name) || seen[name] {
-			return fmt.Errorf("%s", bad)
-		}
-		seen[name] = true
-		var value json.RawMessage
-		if fields.Decode(&value) != nil {
-			return fmt.Errorf("%s", bad)
-		}
-	}
-	end, err := fields.Token()
-	if err != nil || end != json.Delim('}') {
+	seen := vetroffObjectFields(raw)
+	if seen == nil {
 		return fmt.Errorf("%s", bad)
 	}
 	var extra any
-	if fields.Decode(&extra) != io.EOF {
-		return fmt.Errorf("%s", bad)
-	}
 	var profile struct {
+		Security       string `json:"security"`
+		BrowserProfile string `json:"browser_profile"`
+		Reality        *struct {
+			ServerName string `json:"server_name"`
+			PublicKey  string `json:"public_key"`
+			ShortID    string `json:"short_id"`
+		} `json:"reality"`
 		Version               int      `json:"v"`
 		Servers               []string `json:"servers"`
 		Username              string   `json:"username"`
@@ -135,7 +120,7 @@ func validateVetroffOutbound(s OutboundSettings) error {
 		return fmt.Errorf("%s", bad)
 	}
 	policy := ""
-	if seen["protocol_policy"] {
+	if seen["protocol_policy"] != nil {
 		if profile.ProtocolPolicy == nil || (*profile.ProtocolPolicy != "builtin" && *profile.ProtocolPolicy != "strict") {
 			return fmt.Errorf("%s", bad)
 		}
@@ -144,16 +129,54 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	if err := validateVetroffExtensions(profile.Padding, profile.AdaptivePadding, profile.AdaptiveFragmentation, profile.TrafficShaping, profile.TimingJitter, profile.ProbeKey, policy); err != nil {
 		return err
 	}
-	switch s.BrowserProfile {
-	case "", "none":
-	case "firefox-158":
-		if profile.TLSBackend == "go" || (profile.Transport != "" && profile.Transport != "h2-connect" && profile.Transport != "h2-post") {
-			return fmt.Errorf("VetroffProxy Firefox 158 requires H2 CONNECT/POST and auto or NSS TLS")
+	for _, name := range []string{"security", "browser_profile", "reality"} {
+		if value, ok := seen[name]; ok && (profile.Version != 2 || bytes.Equal(value, []byte("null"))) {
+			return fmt.Errorf("%s", bad)
 		}
-	default:
-		return fmt.Errorf("invalid VetroffProxy browser profile")
 	}
-	if profile.Version != 1 || len(profile.Servers) == 0 || len(profile.Servers) > 8 ||
+	if profile.Version == 2 {
+		switch profile.Security {
+		case "tls":
+			if profile.Reality != nil {
+				return fmt.Errorf("%s", bad)
+			}
+		case "reality":
+			// Links may only carry client identity fields. The installed
+			// core must also verify native support before startup.
+			r := profile.Reality
+			if r == nil || vetroffObjectFields(seen["reality"]) == nil || len(profile.Servers) != 1 || profile.Bond || profile.Discover ||
+				profile.SNI != "" || profile.Pin != "" || profile.Transport == "wss" || profile.TLSBackend == "go" || s.CACert != "" ||
+				!vetroffSNI(r.ServerName) || strings.ToLower(r.ServerName) != r.ServerName {
+				return fmt.Errorf("%s", bad)
+			}
+			pub, err := base64.RawURLEncoding.Strict().DecodeString(r.PublicKey)
+			id, hexErr := hex.DecodeString(r.ShortID)
+			if err != nil || len(pub) != 32 || base64.RawURLEncoding.EncodeToString(pub) != r.PublicKey || hexErr != nil || len(id) != 8 || hex.EncodeToString(id) != r.ShortID {
+				return fmt.Errorf("%s", bad)
+			}
+		default:
+			return fmt.Errorf("%s", bad)
+		}
+	} else if profile.Version != 1 {
+		return fmt.Errorf("%s", bad)
+	}
+	local, err := vetroffBrowserProfile(s.BrowserProfile, profile.Transport, profile.TLSBackend)
+	if err != nil {
+		return err
+	}
+	if profile.BrowserProfile != "" {
+		if profile.Transport == "wss" || profile.TLSBackend == "go" {
+			return fmt.Errorf("%s", bad)
+		}
+		embedded, err := vetroffFirefoxName(profile.BrowserProfile)
+		if err != nil {
+			return err
+		}
+		if s.BrowserProfile != "auto" && local != "" && local != embedded {
+			return fmt.Errorf("VetroffProxy browser profile conflicts with the connection link")
+		}
+	}
+	if len(profile.Servers) == 0 || len(profile.Servers) > 8 ||
 		len(profile.Username) == 0 || len(profile.Username) > 256 ||
 		strings.ContainsRune(profile.Username, ':') ||
 		strings.IndexFunc(profile.Username, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 ||
@@ -188,7 +211,7 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	default:
 		return fmt.Errorf("%s", bad)
 	}
-	if (strings.HasPrefix(profile.Transport, "h3-") && profile.TLSBackend == "nss") ||
+	if (profile.Version == 1 && strings.HasPrefix(profile.Transport, "h3-") && profile.TLSBackend == "nss") ||
 		(policy == "strict" && (profile.Bond || profile.Discover)) ||
 		(profile.Discover && (!profile.Bond || len(profile.Servers) != 1)) ||
 		(profile.Bond && (!profile.Discover && len(profile.Servers) < 2 || profile.Padding || profile.AdaptivePadding || profile.Balance == "adaptive" || s.EnableUDP)) {
@@ -225,4 +248,30 @@ func validateVetroffOutbound(s OutboundSettings) error {
 		}
 	}
 	return nil
+}
+
+// Reject duplicate and mixed-case keys at both object levels before
+// decoding into Go structs, where field matching is case-insensitive.
+func vetroffObjectFields(data []byte) map[string]json.RawMessage {
+	d := json.NewDecoder(bytes.NewReader(data))
+	if token, err := d.Token(); err != nil || token != json.Delim('{') {
+		return nil
+	}
+	fields := make(map[string]json.RawMessage)
+	for d.More() {
+		token, err := d.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || name != strings.ToLower(name) || fields[name] != nil {
+			return nil
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return nil
+		}
+		fields[name] = value
+	}
+	if token, err := d.Token(); err != nil || token != json.Delim('}') {
+		return nil
+	}
+	return fields
 }

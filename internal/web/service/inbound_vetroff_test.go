@@ -38,6 +38,16 @@ func TestVetroffAutomaticTLSAndCredentials(t *testing.T) {
 	if len(settings.Clients) != 1 || len(settings.Clients[0].Password) < 24 || settings.Clients[0].SubID != "keep-sub" || settings.Clients[0].Comment != "keep-comment" || settings.Clients[0].ExpiryTime != 1900000000000 {
 		t.Fatalf("client metadata lost: %+v", settings.Clients)
 	}
+	if settings.Vetroff.BrowserProfile != "auto" || settings.Vetroff.HTTP3 {
+		t.Fatal("new H2 inbounds should select a profile without binding UDP for H3")
+	}
+	newCert, newKey := writeTestCertificate(t)
+	if err := svc.SetCertFile(newCert); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetKeyFile(newKey); err != nil {
+		t.Fatal(err)
+	}
 	previous := ib.Settings
 	if err := prepareExternalVPN(ib, previous); err != nil {
 		t.Fatal(err)
@@ -45,6 +55,9 @@ func TestVetroffAutomaticTLSAndCredentials(t *testing.T) {
 	var repeated externalvpn.Settings
 	if err := json.Unmarshal([]byte(ib.Settings), &repeated); err != nil {
 		t.Fatal(err)
+	}
+	if !repeated.Vetroff.AutoTLS || repeated.Certificate != newCert || repeated.PrivateKey != newKey {
+		t.Fatal("automatic TLS did not follow the updated panel certificate")
 	}
 	if repeated.Clients[0].Password != settings.Clients[0].Password {
 		t.Fatal("automatic settings rotated existing credentials")
@@ -136,5 +149,53 @@ func TestVetroffExplicitTLSPathsTakePrecedence(t *testing.T) {
 	}
 	if saved.Certificate != panelCert || saved.PrivateKey != panelKey || !saved.Vetroff.AutoTLS {
 		t.Fatal("empty paths did not restore automatic TLS")
+	}
+}
+
+func TestVetroffAutomaticTransportAndNodeSelection(t *testing.T) {
+	setupConflictDB(t)
+	cert, key := writeTestCertificate(t)
+	svc := &SettingService{}
+	if err := svc.SetCertFile(cert); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetKeyFile(key); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		config     string
+		old, http3 bool
+		profile    string
+	}{
+		{`{"transport":"h3-post","http3":false}`, false, true, "auto"},
+		{`{"transport":"wss","h3Listen":"127.0.0.1:9443"}`, false, true, "auto"},
+		{`{"transport":"h2-connect","http3":true,"browserProfile":"none"}`, false, true, "none"},
+		{`{"transport":"h2-connect","http3":false}`, true, false, ""},
+	} {
+		ib := &model.Inbound{Protocol: model.VetroffProxy, Port: 18443, Settings: `{"clients":[],"custom":"keep","vetroff":` + tc.config + `}`}
+		previous := ""
+		if tc.old {
+			previous = ib.Settings
+		}
+		if err := prepareExternalVPN(ib, previous); err != nil {
+			t.Fatal(err)
+		}
+		var s externalvpn.Settings
+		if err := json.Unmarshal([]byte(ib.Settings), &s); err != nil {
+			t.Fatal(err)
+		}
+		if s.Vetroff.HTTP3 != tc.http3 || s.Vetroff.BrowserProfile != tc.profile || !strings.Contains(ib.Settings, `"custom":"keep"`) {
+			t.Fatalf("unexpected settings for %s", tc.config)
+		}
+	}
+	ib := &model.Inbound{Protocol: model.VetroffProxy, Port: 18443, Settings: `{"clients":[],"vetroff":{"publicServer":"https://other.example.com"}}`}
+	if err := prepareExternalVPN(ib, ""); err == nil {
+		t.Fatal("selected a certificate for the wrong public endpoint")
+	}
+	node := 123
+	ib.NodeID = &node
+	ib.Settings = `{"clients":[],"hostname":"golden-fixture.test"}`
+	if err := prepareExternalVPN(ib, ""); err == nil || !strings.Contains(err.Error(), "selected node") {
+		t.Fatalf("missing node must not fall back to panel-local files: %v", err)
 	}
 }

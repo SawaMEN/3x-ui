@@ -447,6 +447,7 @@ func TestVetroffAllTransportProfilesAndServerOptions(t *testing.T) {
 			options := DefaultVetroffSettings()
 			options.AutoTLS = false
 			options.Transport = transport
+			options.BrowserProfile = "auto"
 			options.ProtocolPolicy = "strict"
 			options.MaxConnections = 123
 			options.MaxTunnels = 61
@@ -456,7 +457,8 @@ func TestVetroffAllTransportProfilesAndServerOptions(t *testing.T) {
 			options.Pipeline = "4"
 			options.ConnectTimeout = "13s"
 			options.AttemptTimeout = "4s"
-			options.EgressProxy = "socks5://127.0.0.1:19080"
+			options.EgressProxy = "socks5://trusted:test-secret@127.0.0.1:19080"
+			options.Padding, options.AllowPrivate = true, true
 			options.EgressDNS = "9.9.9.9:53"
 			options.UserPolicies = []VetroffUserPolicy{{Email: "alice", MaxRequests: 17, MaxTunnels: 9, RequestsPerSecond: 30, Burst: 60, QuotaBytes: 4096}}
 			options.FallbackServers = []string{"https://backup.example.com:18443"}
@@ -468,6 +470,12 @@ func TestVetroffAllTransportProfilesAndServerOptions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if len(args) != 3 || args[0] != "server" || args[1] != "--config" || strings.Contains(args[2], "test-secret") {
+				t.Fatal("server credentials or settings exposed in command arguments")
+			}
+			if stat, err := os.Stat(args[2]); err != nil || stat.Mode().Perm() != 0600 {
+				t.Fatal("server settings require a private file")
+			}
 			data, err := os.ReadFile(args[2])
 			if err != nil {
 				t.Fatal(err)
@@ -476,8 +484,11 @@ func TestVetroffAllTransportProfilesAndServerOptions(t *testing.T) {
 			if err := json.Unmarshal(data, &conf); err != nil {
 				t.Fatal(err)
 			}
+			if conf["allow_private"] != true || conf["padding"] != true {
+				t.Fatal("server JSON dropped explicit private destination or padding settings")
+			}
 			if conf["max_connections"] != float64(123) || conf["max_tunnels"] != float64(61) || conf["egress_proxy"] != options.EgressProxy || conf["xhttp_host"] != options.XHTTPHost {
-				t.Fatalf("server options lost: %s", data)
+				t.Fatal("server options lost")
 			}
 			data, err = os.ReadFile(conf["users_file"].(string))
 			if err != nil {
@@ -498,6 +509,24 @@ func TestVetroffAllTransportProfilesAndServerOptions(t *testing.T) {
 			link, err := exportVetroffLink(inst, "alice", "vpn.example.com", 18443)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if err := validateVetroffOutbound(OutboundSettings{Link: link}); err != nil {
+				t.Fatalf("panel rejected its own link: %v", err)
+			}
+			raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, "vetroff://"))
+			var profile map[string]any
+			if err != nil || json.Unmarshal(raw, &profile) != nil {
+				t.Fatal("invalid link encoding")
+			}
+			if strings.HasPrefix(transport, "h2-") || strings.HasPrefix(transport, "xhttp-") {
+				if profile["v"] != float64(2) || profile["security"] != "tls" || profile["browser_profile"] != "firefox-162" {
+					t.Fatal("automatic browser profile missing")
+				}
+			} else if profile["v"] != float64(1) || profile["browser_profile"] != nil || profile["security"] != nil {
+				t.Fatal("incompatible transport gained a browser profile")
+			}
+			if strings.HasPrefix(transport, "h3-") && profile["tls"] != "go" {
+				t.Fatal("strict HTTP/3 requires an available QUIC backend")
 			}
 			file := filepath.Join(t.TempDir(), "connection.txt")
 			if err := os.WriteFile(file, []byte(link), 0o600); err != nil {

@@ -156,7 +156,11 @@ func TestVetroffManagedOutboundSidecarWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("XUI_TEST_VETROFF_BINARY", binary)
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PWD/argv.txt\"\nlisten=''\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = '--listen' ]; then shift; listen=\"$1\"; fi\n  shift\ndone\nexport XUI_TEST_VETROFF_LISTEN=\"$listen\"\nexec \"$XUI_TEST_VETROFF_BINARY\" -test.run=^TestVetroffFakeSocksSidecar$\n"
+	script := "#!/bin/sh\n" + `if [ "$1" = check-config ]; then
+ echo '{"schema":1,"role":"client","ok":true,"checks":[{"code":"client_profile","ok":true}]}'
+ exit 0
+fi
+` + "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"\nlisten=''\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = '--listen' ]; then shift; listen=\"$1\"; fi\n  shift\ndone\nexport XUI_TEST_VETROFF_LISTEN=\"$listen\"\nexec \"$XUI_TEST_VETROFF_BINARY\" -test.run=^TestVetroffFakeSocksSidecar$\n"
 	if err := os.WriteFile(filepath.Join(bundle, "vetroff"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -273,5 +277,81 @@ func TestVetroffFakeSocksSidecar(t *testing.T) {
 				_, _ = conn.Write([]byte{5, 0})
 			}
 		}(client)
+	}
+}
+
+func TestVetroffV2LinkValidation(t *testing.T) {
+	const prefix = `{"v":2,"servers":["https://vpn.example.com"],"username":"alice","password":"do-not-log",`
+	const identity = `"reality":{"server_name":"vpn.example.com","public_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","short_id":"0011223344556677"}`
+	const browser = `"security":"tls","browser_profile":"firefox-162"`
+	for _, fields := range []string{
+		browser,
+		`"security":"tls","browser_profile":"firefox-162.0.1","transport":"h2-post"`,
+		`"security":"tls","browser_profile":"firefox-158","transport":"xhttp-stream-up"`,
+		browser + `,"transport":"h3-connect","tls":"nss"`,
+		`"security":"reality",` + identity,
+	} {
+		if err := validateVetroffOutbound(OutboundSettings{Link: vetroffOutboundTestLink(prefix + fields + "}")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, fields := range map[string]string{
+		"missing security":     `"browser_profile":"firefox-162"`,
+		"noncanonical":         `"Security":"tls"`,
+		"unknown browser":      `"security":"tls","browser_profile":"firefox-999"`,
+		"null browser":         `"security":"tls","browser_profile":null`,
+		"duplicate":            browser + `,"security":"tls"`,
+		"Go with Firefox":      browser + `,"tls":"go"`,
+		"WSS with Firefox":     browser + `,"transport":"wss"`,
+		"mixed security":       browser + "," + identity,
+		"absent identity":      `"security":"reality"`,
+		"duplicate nested key": `"security":"reality",` + strings.Replace(identity, `"server_name":`, `"server_name":"duplicate.test","server_name":`, 1),
+		"private field":        `"security":"reality",` + strings.Replace(identity, `"public_key"`, `"private_key"`, 1),
+		"bad key":              `"security":"reality",` + strings.Replace(identity, `AQEBAQ`, `x`, 1),
+		"bad short id":         `"security":"reality",` + strings.Replace(identity, `0011223344556677`, `0011`, 1),
+		"local SNI":            `"security":"reality","sni":"other.test",` + identity,
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := validateVetroffOutbound(OutboundSettings{Link: vetroffOutboundTestLink(prefix + fields + "}")})
+			if err == nil || strings.Contains(err.Error(), "do-not-log") || strings.Contains(err.Error(), "vetroff://") {
+				t.Fatal("invalid link accepted or sensitive error")
+			}
+		})
+	}
+	settings := OutboundSettings{Link: vetroffOutboundTestLink(prefix + browser + "}"), BrowserProfile: "firefox-158"}
+	if validateVetroffOutbound(settings) == nil {
+		t.Fatal("accepted conflicting local profile")
+	}
+	settings.BrowserProfile = "firefox-162.0.1"
+	if err := validateVetroffOutbound(settings); err != nil {
+		t.Fatal(err)
+	}
+	settings.Link = vetroffOutboundTestLink(strings.Replace(prefix, `"v":2`, `"v":1`, 1) + browser + "}")
+	if validateVetroffOutbound(settings) == nil {
+		t.Fatal("v2-only fields allowed in v1")
+	}
+}
+
+func TestVetroffChecksFailClosedWithoutLeakingOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell fixtures")
+	}
+	path := filepath.Join(t.TempDir(), "vetroff")
+	for _, report := range []string{
+		"do-not-log",
+		`{"schema":1,"role":"server","ok":true,"checks":[{"code":"other","ok":true}]}`,
+		`{"schema":1,"role":"client","ok":true,"checks":[{"code":"server_config","ok":true}]}`,
+		`{"schema":2,"role":"server","ok":true,"checks":[{"code":"engine","ok":true}]}`,
+		`{"schema":1,"role":"server","ok":true,"checks":[]}`,
+		`{"schema":1,"role":"server","ok":true,"checks":[{"code":"do-not-log","ok":false}]}`,
+		`{"schema":1,"role":"server","ok":false,"checks":[{"code":"engine","ok":false,"message":"do-not-log"}]}`,
+	} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho do-not-log >&2\necho '"+report+"'\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		err := checkVetroffConfig(t.Context(), path, "--config", "do-not-log")
+		if err == nil || strings.Contains(err.Error(), "do-not-log") {
+			t.Fatal("failed preflight accepted or sensitive error")
+		}
 	}
 }

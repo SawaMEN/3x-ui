@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Alert, Button, Collapse, Input, InputNumber, Select, Switch } from 'antd';
 import { useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
+import { supportsVetroffFirefox, VETROFF_FIREFOX_OPTIONS } from '@/lib/xray/vetroff-profile';
 import { FormField } from '@/components/form/rhf';
 import SniSearchInput from '../security/SniSearchInput';
 import {
@@ -28,6 +29,17 @@ export function VetroffFields() {
     | undefined;
   const isH3 = options?.transport?.startsWith('h3-');
   const isXHTTP = options?.transport?.startsWith('xhttp-');
+  const supportsBrowser = supportsVetroffFirefox(
+    options?.transport ?? 'h2-connect',
+    options?.tlsBackend ?? 'auto',
+  );
+  const automaticH3 = useRef(false);
+  const selectedBrowser =
+    options?.browserProfile === 'auto' && supportsBrowser ? 'firefox-162' : options?.browserProfile;
+  const browser = VETROFF_FIREFOX_OPTIONS.find(
+    ({ value }) =>
+      value === (selectedBrowser === 'firefox-162.0.1' ? 'firefox-162' : selectedBrowser),
+  );
   const nodeId = useWatch({ control, name: 'nodeId' }) as number | null | undefined;
   const nodes = useFieldArray({ control, name: `${prefix}.nodes` });
   const policies = useFieldArray({ control, name: `${prefix}.userPolicies` });
@@ -45,6 +57,8 @@ export function VetroffFields() {
     defaultTLSChecked.current = true;
     if (
       nodeId ||
+      getValues('shareAddr') ||
+      getValues(`${prefix}.publicServer`) ||
       getValues('settings.hostname') ||
       getValues('settings.certificate') ||
       getValues('settings.privateKey')
@@ -60,9 +74,7 @@ export function VetroffFields() {
     if (!domain) return;
     const opts = { shouldDirty: true, shouldValidate: true };
     setValue('settings.hostname', domain.name, opts);
-    setValue('settings.certificate', domain.certFile, opts);
-    setValue('settings.privateKey', domain.keyFile, opts);
-    setValue(`${prefix}.autoTLS`, false, opts);
+    setValue(`${prefix}.autoTLS`, true, opts);
   }, [getValues, managedDomains, nodeId, setValue]);
   const certificateChanged = () =>
     set('autoTLS', !getValues('settings.certificate') && !getValues('settings.privateKey'));
@@ -121,10 +133,20 @@ export function VetroffFields() {
         label={label('transport')}
         extra={isH3 ? label('http3TransportHint') : undefined}
         onAfterChange={(value) => {
-          if (String(value).startsWith('h3-')) {
+          const next = String(value);
+          if (next.startsWith('h3-')) {
+            if (!getValues(`${prefix}.http3`)) automaticH3.current = true;
             set('http3', true);
             if (getValues(`${prefix}.tlsBackend`) === 'nss') set('tlsBackend', 'auto');
+          } else if (automaticH3.current) {
+            if (!getValues(`${prefix}.h3Listen`)) set('http3', false);
+            automaticH3.current = false;
           }
+          if (
+            !supportsVetroffFirefox(next, options?.tlsBackend ?? 'auto') &&
+            options?.browserProfile?.startsWith('firefox-')
+          )
+            set('browserProfile', 'auto');
         }}
       >
         <Select
@@ -132,6 +154,26 @@ export function VetroffFields() {
             value,
             label: t(`pages.inbounds.form.vetroffOptions.transportNames.${value}`),
           }))}
+        />
+      </FormField>
+      <FormField
+        name={`${prefix}.browserProfile`}
+        label={label('browserProfile')}
+        transform={{
+          input: (value) => (value === 'firefox-162.0.1' ? 'firefox-162' : value || 'none'),
+        }}
+        extra={
+          browser && supportsBrowser
+            ? t('pages.inbounds.form.vetroffOptions.linkV2', { browser: browser.label })
+            : label('linkV1')
+        }
+      >
+        <Select
+          options={[
+            { value: 'auto', label: label('automatic') },
+            { value: 'none', label: label('compatible') },
+            ...(supportsBrowser ? VETROFF_FIREFOX_OPTIONS : []),
+          ]}
         />
       </FormField>
       <FormField name="settings.hostname" label={label('tlsName')}>
@@ -147,9 +189,9 @@ export function VetroffFields() {
                 nodeId,
               )
             ) {
-              set('autoTLS', false);
-              setValue('settings.certificate', domain.certFile, { shouldDirty: true });
-              setValue('settings.privateKey', domain.keyFile, { shouldDirty: true });
+              set('autoTLS', true);
+              setValue('settings.certificate', '', { shouldDirty: true });
+              setValue('settings.privateKey', '', { shouldDirty: true });
             }
           }}
         />
@@ -211,7 +253,21 @@ export function VetroffFields() {
             label: label('profile'),
             children: (
               <>
-                {select('tlsBackend', isH3 ? ['auto', 'go'] : ['auto', 'go', 'nss'])}
+                <FormField
+                  name={`${prefix}.tlsBackend`}
+                  label={label('tlsBackend')}
+                  onAfterChange={(value) => {
+                    if (value === 'go' && options?.browserProfile?.startsWith('firefox-'))
+                      set('browserProfile', 'auto');
+                  }}
+                >
+                  <Select
+                    options={(isH3 ? ['auto', 'go'] : ['auto', 'go', 'nss']).map((value) => ({
+                      value,
+                      label: value,
+                    }))}
+                  />
+                </FormField>
                 <FormField
                   name={`${prefix}.protocolPolicy`}
                   label={label('protocolPolicy')}

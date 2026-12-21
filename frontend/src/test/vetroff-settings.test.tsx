@@ -1,6 +1,7 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { FormProvider, useForm, useWatch } from 'react-hook-form';
 import { describe, expect, it } from 'vitest';
+import { vetroffLinkInfo, vetroffLinkChange } from '@/lib/xray/vetroff-profile';
 import { createDefaultInboundSettings } from '@/lib/xray/inbound-defaults';
 import { VetroffInboundSettingsSchema } from '@/schemas/protocols/inbound/external-vpn';
 import { VetroffFields } from '@/pages/inbounds/form/protocols/vetroff';
@@ -42,6 +43,7 @@ describe('Vetroff automatic settings', () => {
     const defaults = VetroffInboundSettingsSchema.parse(createDefaultInboundSettings('vetroff'));
     expect(defaults.vetroff).toMatchObject({
       transport: 'h2-connect',
+      browserProfile: 'auto',
       http3: false,
       autoTLS: true,
     });
@@ -60,6 +62,7 @@ describe('Vetroff automatic settings', () => {
   });
   it('configures HTTP/3 without resetting manual certificates or unrelated settings', () => {
     renderWithProviders(<VetroffTestForm />);
+    expect(values().vetroff.browserProfile).toBe('none');
     const transportId = screen.getByRole('combobox', { name: 'Transport' }).id;
     chooseSelectOption(transportId, 'HTTP/3 CONNECT');
     expect(values()).toMatchObject({
@@ -79,9 +82,30 @@ describe('Vetroff automatic settings', () => {
     chooseSelectOption(transportId, 'XHTTP Stream Up');
     expect(values().vetroff).toMatchObject({
       transport: 'xhttp-stream-up',
+      http3: false,
       autoTLS: false,
       maxConnections: 1234,
     });
+  });
+  it('selects a compatible profile when switching transports', () => {
+    renderWithProviders(<VetroffTestForm />);
+    const transport = screen.getByRole('combobox', { name: 'Transport' }).id;
+    const profile = screen.getByRole('combobox', { name: 'Browser profile' }).id;
+    chooseSelectOption(transport, 'HTTP/2 CONNECT (recommended)');
+    chooseSelectOption(profile, 'Automatic settings');
+    expect(screen.getByText(/v2 link and QR code include the Firefox 162.0.1/)).toBeTruthy();
+    chooseSelectOption(profile, 'Firefox 158');
+    expect(values().vetroff.browserProfile).toBe('firefox-158');
+    chooseSelectOption(transport, 'HTTP/3 POST');
+    expect(values().vetroff).toMatchObject({
+      browserProfile: 'auto',
+      http3: true,
+      tlsBackend: 'auto',
+    });
+    expect(screen.getByText(/v1 link has no browser profile/)).toBeTruthy();
+    chooseSelectOption(transport, 'XHTTP Stream Up');
+    expect(values().vetroff).toMatchObject({ browserProfile: 'auto', http3: false });
+    expect(screen.getByText(/v2 link and QR code include the Firefox 162.0.1/)).toBeTruthy();
   });
   it('always shows certificate paths and preserves manual edits without a mode selector', () => {
     renderWithProviders(<VetroffTestForm />);
@@ -154,5 +178,55 @@ describe('Vetroff automatic settings', () => {
       adaptiveFragmentation: false,
       timingJitter: '',
     });
+  });
+});
+
+describe('Vetroff outbound link settings', () => {
+  function makeLink(fields: Record<string, unknown>) {
+    return (
+      'vetroff://' +
+      btoa(JSON.stringify({ username: 'alice', password: 'private-value', ...fields }))
+        .replaceAll('+', '-')
+        .replaceAll('/', '_')
+        .replace(/=+$/, '')
+    );
+  }
+  it('reads only display fields and clears incompatible overrides', () => {
+    const link = makeLink({
+      v: 2,
+      security: 'tls',
+      browser_profile: 'firefox-162.0.1',
+      transport: 'xhttp-stream-up',
+    });
+    expect(vetroffLinkInfo(link)).toEqual({
+      version: 2,
+      transport: 'xhttp-stream-up',
+      browser: 'Firefox 162.0.1',
+      reality: false,
+      allowBrowser: false,
+      allowQUIC: false,
+      bond: false,
+    });
+    expect(vetroffLinkChange(link)).toEqual({
+      link,
+      browserProfile: '',
+      h3Fallback: '',
+      quicHandshakeTimeout: '',
+    });
+    const h3 = makeLink({ v: 1, transport: 'h3-connect', tls: 'go' });
+    expect(vetroffLinkChange(h3)).toEqual({ link: h3, browserProfile: '' });
+    const bond = makeLink({ v: 1, bond: true });
+    expect(vetroffLinkChange(bond)).toMatchObject({ enableUDP: false, udpStream: false });
+  });
+  it('preserves local settings while the link is incomplete or unsupported', () => {
+    for (const link of [
+      'vetroff://...',
+      makeLink({ v: 1, security: 'tls' }),
+      makeLink({ v: 2, security: 'unknown' }),
+      makeLink({ v: 5 }),
+    ]) {
+      expect(vetroffLinkInfo(link)).toBeNull();
+      expect(vetroffLinkChange(link)).toEqual({ link });
+    }
   });
 });

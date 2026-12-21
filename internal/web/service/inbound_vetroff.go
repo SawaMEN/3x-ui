@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -20,38 +21,67 @@ func prepareVetroff(ib *model.Inbound, previous string) error {
 	if err := json.Unmarshal([]byte(ib.Settings), &settings); err != nil {
 		return err
 	}
-	if settings.Vetroff == nil {
-		v := externalvpn.DefaultVetroffSettings()
-		settings.Vetroff = &v
-	}
-	// A supplied pair always takes precedence over the legacy autoTLS flag.
-	// Clearing both paths restores automatic certificate discovery.
-	settings.Certificate = strings.TrimSpace(settings.Certificate)
-	settings.PrivateKey = strings.TrimSpace(settings.PrivateKey)
-	settings.Vetroff.AutoTLS = settings.Certificate == "" && settings.PrivateKey == ""
-	if err := resolveVetroffTLS(ib, &settings); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(settings)
-	if err != nil {
-		return err
-	}
-	// Keep the full panel client records; runtime credentials are a smaller view.
+	// Only replace managed fields. The runtime view of a client omits the
+	// subscription metadata held in the original panel record.
 	var original map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(ib.Settings), &original); err != nil {
 		return err
 	}
 	if original == nil {
-		original = map[string]json.RawMessage{}
+		return fmt.Errorf("VetroffProxy requires settings")
 	}
-	var prepared map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &prepared); err != nil {
+	var old externalvpn.Settings
+	if previous != "" {
+		_ = json.Unmarshal([]byte(previous), &old)
+	}
+	if settings.Vetroff == nil {
+		defaults := externalvpn.DefaultVetroffSettings()
+		settings.Vetroff = &defaults
+	}
+	v := settings.Vetroff
+	// Old subscriptions remain v1. New inbounds opt in to profile
+	// selection and only bind HTTP/3 when requested.
+	if previous == "" {
+		var input map[string]json.RawMessage
+		if raw := original["vetroff"]; raw != nil {
+			if err := json.Unmarshal(raw, &input); err != nil {
+				return err
+			}
+		}
+		if input["browserProfile"] == nil {
+			v.BrowserProfile = "auto"
+		}
+		if input["http3"] == nil {
+			v.HTTP3 = v.H3Listen != ""
+		}
+	}
+	if strings.HasPrefix(v.Transport, "h3-") {
+		v.HTTP3 = true
+	}
+	settings.Hostname = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(settings.Hostname)), ".")
+	settings.Certificate = strings.TrimSpace(settings.Certificate)
+	settings.PrivateKey = strings.TrimSpace(settings.PrivateKey)
+	// An unchanged managed pair should follow certificate rotation.
+	unchangedManaged := v.AutoTLS && old.Vetroff != nil && old.Vetroff.AutoTLS &&
+		settings.Certificate == old.Certificate && settings.PrivateKey == old.PrivateKey
+	v.AutoTLS = settings.Certificate == "" && settings.PrivateKey == "" || unchangedManaged
+	if (settings.Certificate == "") != (settings.PrivateKey == "") {
+		return fmt.Errorf("VetroffProxy requires both TLS certificate and private key paths")
+	}
+	if err := resolveVetroffTLS(ib, &settings); err != nil {
 		return err
 	}
-	for _, key := range []string{"hostname", "certificate", "privateKey", "vetroff"} {
-		original[key] = prepared[key]
+	for key, value := range map[string]any{
+		"hostname": settings.Hostname, "certificate": settings.Certificate,
+		"privateKey": settings.PrivateKey, "vetroff": v,
+	} {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		original[key] = raw
 	}
-	raw, err = json.Marshal(original)
+	raw, err := json.Marshal(original)
 	if err != nil {
 		return err
 	}
@@ -61,22 +91,40 @@ func prepareVetroff(ib *model.Inbound, previous string) error {
 
 func resolveVetroffTLS(ib *model.Inbound, settings *externalvpn.Settings) error {
 	if !settings.Vetroff.AutoTLS {
-		if settings.Hostname == "" {
+		if settings.Hostname == "" && (ib.NodeID == nil || *ib.NodeID == 0) {
 			settings.Hostname = certificateHost(settings.Certificate, "")
 		}
+		return nil
+	}
+	host := settings.Hostname
+	if host == "" && settings.Vetroff.PublicServer != "" {
+		if u, err := url.Parse(settings.Vetroff.PublicServer); err == nil && net.ParseIP(u.Hostname()) == nil {
+			host = strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+		}
+	}
+	if host == "" {
+		candidate := strings.TrimSuffix(strings.ToLower(strings.Trim(strings.TrimSpace(ib.ShareAddr), "[]")), ".")
+		if net.ParseIP(candidate) == nil && !strings.ContainsAny(candidate, "/: ") {
+			host = candidate
+		}
+	}
+	if ib.NodeID != nil && *ib.NodeID != 0 {
+		if host == "" {
+			return fmt.Errorf("VetroffProxy requires a TLS domain on the selected node")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cert, err := ResolveTLSCertificate(ctx, *ib.NodeID, host, false)
+		if err != nil {
+			return fmt.Errorf("VetroffProxy: no valid matching TLS certificate on the selected node: %w", err)
+		}
+		settings.Hostname, settings.Certificate, settings.PrivateKey = cert.Domain, cert.CertFile, cert.KeyFile
 		return nil
 	}
 	svc := &SettingService{}
 	all, err := svc.GetAllSetting()
 	if err != nil {
 		return err
-	}
-	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(settings.Hostname)), ".")
-	if host == "" {
-		candidate := strings.Trim(ib.ShareAddr, "[]")
-		if net.ParseIP(candidate) == nil && !strings.ContainsAny(candidate, "/: ") {
-			host = candidate
-		}
 	}
 	type tlsCandidate struct {
 		domainfront.CertificateFiles

@@ -35,6 +35,10 @@ export const VetroffOptionsSchema = z.object({
   autoPin: z.boolean().default(true),
   transport: z.enum(VETROFF_TRANSPORTS).default('h2-connect'),
   tlsBackend: z.enum(['auto', 'go', 'nss']).default('auto'),
+  // Keep old subscriptions on v1 unless explicitly switched to auto.
+  browserProfile: z
+    .enum(['auto', 'none', 'firefox-162', 'firefox-162.0.1', 'firefox-158'])
+    .default('none'),
   http3: z.boolean().default(true),
   enableUDP: z.boolean().default(true),
   h3Listen: z.string().default(''),

@@ -125,6 +125,7 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 	}{
 		{name: "h2-connect", transport: "h2-connect"},
 		{name: "wss", transport: "wss"},
+		{name: "firefox-162-xhttp", transport: "xhttp-stream-up"},
 		{name: "h3-connect", transport: "h3-connect"},
 		{name: "adaptive-probe-firefox", transport: "h2-post", adaptive: true},
 	} {
@@ -134,6 +135,9 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 			current.Settings.Vetroff = &copyOptions
 			copyOptions.Transport = test.transport
 			copyOptions.TLSBackend = "auto"
+			if test.transport == "xhttp-stream-up" {
+				copyOptions.BrowserProfile = "auto"
+			}
 			if test.transport == "h3-connect" {
 				copyOptions.TLSBackend = "go"
 			}

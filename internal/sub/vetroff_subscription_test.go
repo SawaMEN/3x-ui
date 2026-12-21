@@ -30,6 +30,7 @@ func seedVetroffSubscription(t *testing.T) (*model.Inbound, string, string) {
 	}
 	options := externalvpn.DefaultVetroffSettings()
 	options.AutoTLS = false
+	options.BrowserProfile = "auto"
 	options.Transport = "xhttp-stream-up"
 	options.XHTTPPath = "/carrier/"
 	options.XHTTPHost = "front.example.com"
@@ -65,11 +66,14 @@ func decodeVetroffProfile(t *testing.T, link string) map[string]any {
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		t.Fatal(err)
 	}
+	if profile["v"] != float64(2) || profile["security"] != "tls" || profile["browser_profile"] != "firefox-162" {
+		t.Fatal("automatic Firefox profile missing from subscription")
+	}
 	if profile["password"] != strings.Repeat("v", 48) || profile["sni"] != "vpn.example.com" || profile["transport"] != "xhttp-stream-up" || profile["xhttp_path"] != "/carrier/" || profile["xhttp_host"] != "front.example.com" || profile["protocol_policy"] != "strict" || profile["connect_timeout"] != "12s" || !strings.HasPrefix(profile["pin_sha256"].(string), "sha256/") {
 		t.Fatalf("lost client settings: %s", raw)
 	}
 	if profile["adaptive_padding"] != true || profile["adaptive_fragmentation"] != true || profile["traffic_shaping"] != true || profile["timing_jitter"] != "2ms" || profile["probe_key"] != base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("k", 32))) {
-		t.Fatal("lost VetroffProxy 0.1.1 subscription settings")
+		t.Fatal("lost VetroffProxy 0.1.6 subscription settings")
 	}
 	return profile
 }
@@ -89,7 +93,7 @@ func TestVetroffHTTPSubscriptionAndNativeBinary(t *testing.T) {
 
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/sub/"+subID+"?format=all", nil)
-			req.Header.Set("User-Agent", "VetroffProxy/0.1.1")
+			req.Header.Set("User-Agent", "VetroffProxy/0.1.6")
 			router.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("subscription: %d %s", rec.Code, rec.Body.String())

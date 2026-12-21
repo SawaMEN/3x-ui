@@ -1046,6 +1046,10 @@
         "pingtunnelCongestion": "Congestion control",
         "pingtunnelNoCongestion": "Disabled",
         "vetroffOptions": {
+          "linkV2": "The v2 link and QR code include the {browser} profile.",
+          "linkV1": "The v1 link has no browser profile.",
+          "compatible": "No browser profile (v1)",
+          "realityRuntime": "REALITY requires a patched Mozilla build. The panel checks support before startup.",
           "absoluteTLSPath": "Enter an absolute path on the server.",
           "tlsSource": "TLS certificate",
           "managedTLS": "Choose automatically",
@@ -1136,7 +1140,7 @@
           "nativeQuota": "Native quotas are enforced by VetroffProxy and survive restart. They are separate from panel traffic counters. Entries below override the default policy for the named inbound client.",
           "addPolicy": "Override one user policy"
         },
-        "vetroffHint": "Choose a transport and add clients. Automatic TLS uses a matching certificate from the panel or a configured domain.",
+        "vetroffHint": "Choose a transport and add clients. For VetroffProxy 0.1.6 or later, the panel selects a certificate, pins its local public key and configures the connection profile.",
         "trusttunnelHint": "TCP and UDP use the configured port. A self-signed TLS certificate is generated unless certificate paths are supplied. Add accounts in Clients.",
         "trusttunnelHostname": "TLS hostname",
         "trusttunnelHostnameHint": "The name verified by the client during TLS. For a self-signed certificate, the panel embeds it in the tt://? link. Do not include a scheme or port.",

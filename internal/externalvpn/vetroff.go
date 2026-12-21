@@ -67,6 +67,13 @@ func vetroffFiles(inst Instance) ([]string, error) {
 	}
 	conf := map[string]any{"v": 1, "listen": inst.Bind(), "enable_udp": v.EnableUDP, "cert": cert, "key": key, "users_file": usersPath, "users_state": filepath.Join(folder, "vetroff-usage.json"), "max_tunnels": v.MaxTunnels, "max_connections": v.MaxConnections, "protocol_policy": v.ProtocolPolicy}
 	addVetroffExtensions(conf, v)
+	// 0.1.6 supports both options in the private configuration file.
+	if v.Padding {
+		conf["padding"] = true
+	}
+	if v.AllowPrivate {
+		conf["allow_private"] = true
+	}
 	if v.HTTP3 {
 		conf["h3_listen"] = v.H3Listen
 		if v.H3Listen == "" {
@@ -117,25 +124,7 @@ func vetroffFiles(inst Instance) ([]string, error) {
 	if err := writePrivate(path, raw); err != nil {
 		return nil, err
 	}
-	if !v.Padding && !v.AllowPrivate {
-		return []string{"server", "--config", path}, nil
-	}
-	args := []string{"server"}
-	for _, name := range []string{"listen", "h3_listen", "cert", "key", "users_file", "users_state", "max_tunnels", "max_connections", "protocol_policy", "xhttp_path", "xhttp_host", "web_root", "egress_proxy", "egress_dns", "bond_upstream", "bond_ca", "bond_sni", "bond_pin_sha256", "cluster_file", "timing_jitter"} {
-		if value, ok := conf[name]; ok {
-			flag := strings.ReplaceAll(name, "_", "-")
-			if name == "bond_ca" {
-				flag = "bond-ca-cert"
-			}
-			args = append(args, "--"+flag, fmt.Sprint(value))
-		}
-	}
-	for name, enabled := range map[string]bool{"enable-udp": v.EnableUDP, "bond-hub": v.BondHub, "padding": v.Padding, "allow-private": v.AllowPrivate, "adaptive-padding": v.AdaptivePadding, "adaptive-fragmentation": v.AdaptiveFragmentation, "traffic-shaping": v.TrafficShaping} {
-		if enabled {
-			args = append(args, "--"+name)
-		}
-	}
-	return args, nil
+	return []string{"server", "--config", path}, nil
 }
 
 func exportVetroffLink(inst Instance, email, address string, port int) (string, error) {
@@ -176,11 +165,9 @@ func exportVetroffLink(inst Instance, email, address string, port int) (string, 
 				origin = v.PublicServer
 			}
 			pin := v.Pin
-			if v.AutoPin && pin == "" {
-				// On a managed remote node the TLS certificate path belongs to
-				// that node; the panel generating subscriptions cannot read it.
-				// Omitting the optional auto-pin preserves regular trusted-CA
-				// certificate verification rather than dropping the whole link.
+			// A remote path can refer to an unrelated local certificate.
+			// Without an explicit pin, keep standard CA verification.
+			if v.AutoPin && pin == "" && !inst.remoteNode {
 				if computed, err := vetroffCertificatePin(inst.Settings.Certificate); err == nil {
 					pin = computed
 				}
@@ -190,6 +177,19 @@ func exportVetroffLink(inst Instance, email, address string, port int) (string, 
 				return "", err
 			}
 			profile := map[string]any{"v": 1, "servers": servers, "username": FPTNUsername(c.Email), "password": c.Password, "sni": inst.Settings.Hostname, "transport": v.Transport, "tls": v.TLSBackend, "encryption": "tls13", "balance": v.Balance, "bond": v.Bond, "discover": v.Discover, "pipeline": v.Pipeline, "padding": v.Padding, "connect_timeout": v.ConnectTimeout, "attempt_timeout": v.AttemptTimeout}
+			browser, err := vetroffBrowserProfile(v.BrowserProfile, v.Transport, v.TLSBackend)
+			if err != nil {
+				return "", err
+			}
+			if browser != "" {
+				profile["v"], profile["security"], profile["browser_profile"] = 2, "tls", browser
+			}
+			// Strict and padded H3 profiles may bypass Necko. The Linux
+			// bundle has Go QUIC but no standalone Neqo.
+			if strings.HasPrefix(v.Transport, "h3-") && v.TLSBackend == "auto" &&
+				(v.ProtocolPolicy == "strict" || v.Padding || v.AdaptivePadding) {
+				profile["tls"] = "go"
+			}
 			addVetroffExtensions(profile, v)
 			if v.ProtocolPolicy == "strict" {
 				profile["protocol_policy"] = "strict"

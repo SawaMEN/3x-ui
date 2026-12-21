@@ -605,8 +605,13 @@ func (m *Manager) prepareInboundCommand(inst Instance, metricsAddr string) (*exe
 		cmd = exec.CommandContext(ctx, binary(inst.Protocol), args...)
 	}
 	if inst.Protocol == model.VetroffProxy {
-		cmd.Dir = filepath.Dir(binary(inst.Protocol))
-		cmd.Env = append(os.Environ(), "VETROFF_PROBE_KEY="+vetroffOptions(inst).ProbeKey)
+		cmd.Dir = filepath.Dir(cmd.Path)
+		cmd.Env = vetroffEnvironment()
+		// Check the private server configuration before stopping the active listener.
+		if err := checkVetroffConfig(ctx, cmd.Path, cmd.Args[2:]...); err != nil {
+			cancel()
+			return nil, nil, err
+		}
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	prepareVetroffCommand(cmd)
