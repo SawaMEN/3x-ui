@@ -172,7 +172,7 @@ func effectiveVKTurnLinks(settings *VKTurnProxySettings, client *VKTurnProxyClie
 		return nil
 	}
 	seen := map[string]struct{}{}
-	out := make([]string, 0, 1+len(settings.Links))
+	out := make([]string, 0, len(settings.Links))
 	add := func(link string) {
 		link = strings.TrimSpace(link)
 		if link == "" {
@@ -1267,8 +1267,8 @@ func (s *InboundService) buildVKTurnProxyExportConfig(inbound *model.Inbound, se
 }
 
 func mustParseUint32(raw string) uint32 {
-	port, err := strconv.Atoi(raw)
-	if err != nil || port <= 0 {
+	port, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || port == 0 {
 		return 0
 	}
 	return uint32(port)

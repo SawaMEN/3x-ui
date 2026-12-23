@@ -221,6 +221,9 @@ func TestOfficialNaiveRoutesEachUserThroughAuthenticatedBridge(t *testing.T) {
 	}
 	t.Setenv("XUI_BIN_FOLDER", t.TempDir())
 	t.Cleanup(func() { _ = StopAll() })
+	if err := os.Symlink(binaryPath, BinaryPath(model.NaiveProxy)); err != nil {
+		t.Fatal(err)
+	}
 	cert, key, roots := testCertificate(t)
 	ports := testPorts(t, 4)
 	raw := map[string]any{"type": "naive", "tag": "naive-test", "network": "tcp", "listen": "127.0.0.1", "listen_port": ports[0], "tls": map[string]any{"certificate_path": cert, "key_path": key}, "users": []map[string]any{{"username": "alice", "password": "one"}, {"username": "bob", "password": "two"}}}
@@ -228,7 +231,6 @@ func TestOfficialNaiveRoutesEachUserThroughAuthenticatedBridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan.Binary = binaryPath
 	if bridge["tag"] != "naive-test" || bridge["type"] != "socks" {
 		t.Fatalf("invalid bridge: %#v", bridge)
 	}
@@ -283,6 +285,9 @@ func TestOfficialHysteriaAuthenticatesRoutesAndReportsClientTraffic(t *testing.T
 	}
 	t.Setenv("XUI_BIN_FOLDER", t.TempDir())
 	t.Cleanup(func() { _ = StopAll() })
+	if err := os.Symlink(binaryPath, BinaryPath(model.Hysteria)); err != nil {
+		t.Fatal(err)
+	}
 	cert, key, _ := testCertificate(t)
 	ports := testPorts(t, 5)
 	raw := map[string]any{"type": "hysteria2", "tag": "hysteria-test", "listen": "127.0.0.1", "listen_port": ports[0], "tls": map[string]any{"certificate_path": cert, "key_path": key}, "users": []map[string]any{{"name": "alice", "password": "secret-token"}}}
@@ -290,7 +295,6 @@ func TestOfficialHysteriaAuthenticatesRoutesAndReportsClientTraffic(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan.Binary = binaryPath
 	users := echoSOCKS(t, ports[1])
 	if err := Start(context.Background(), []Plan{plan}); err != nil {
 		t.Fatal(err)
@@ -392,6 +396,9 @@ func TestOfficialNaiveQUICOnlyDoesNotOccupyTCP(t *testing.T) {
 	}
 	t.Setenv("XUI_BIN_FOLDER", t.TempDir())
 	t.Cleanup(func() { _ = StopAll() })
+	if err := os.Symlink(binaryPath, BinaryPath(model.NaiveProxy)); err != nil {
+		t.Fatal(err)
+	}
 	cert, key, _ := testCertificate(t)
 	ports := testPorts(t, 4)
 	certPEM, err := os.ReadFile(cert)
@@ -407,7 +414,6 @@ func TestOfficialNaiveQUICOnlyDoesNotOccupyTCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan.Binary = binaryPath
 	if err := Check(context.Background(), []Plan{plan}); err != nil {
 		t.Fatal(err)
 	}

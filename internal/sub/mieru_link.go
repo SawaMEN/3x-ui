@@ -3,6 +3,7 @@ package sub
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -37,8 +38,8 @@ func mieruFullConfigLink(address, username, password string, entries []struct {
 			binding.PortRange = proto.String(entry.port)
 		} else {
 			port, err := strconv.Atoi(entry.port)
-			if err != nil {
-				return "", err
+			if err != nil || port < 1 || port > 65535 {
+				return "", fmt.Errorf("invalid Mieru port %q", entry.port)
 			}
 			binding.Port = proto.Int32(int32(port))
 		}
@@ -51,6 +52,9 @@ func mieruFullConfigLink(address, username, password string, entries []struct {
 	mode, ok := pb.HandshakeMode_value[handshake]
 	if !ok {
 		return "", fmt.Errorf("invalid Mieru handshake %q", handshake)
+	}
+	if mtu < 0 || mtu > math.MaxInt32 {
+		return "", fmt.Errorf("invalid Mieru MTU %d", mtu)
 	}
 	config := &pb.ClientConfig{
 		Profiles: []*pb.ClientProfile{{

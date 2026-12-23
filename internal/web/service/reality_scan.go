@@ -1090,12 +1090,34 @@ func (s *ServerService) probeRealityAddrContext(parent context.Context, dialHost
 		}
 	}
 
+	// This diagnostic scanner inspects peer certificates even when untrusted,
+	// so it delegates verification to VerifyConnection and records the result.
 	cfg := &tls.Config{
 		ServerName:         sni,
 		InsecureSkipVerify: true,
 		NextProtos:         []string{"h2", "http/1.1"},
 		CurvePreferences:   []tls.CurveID{tls.X25519, tls.X25519MLKEM768},
 		MinVersion:         tls.VersionTLS12,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return nil
+			}
+			leaf := cs.PeerCertificates[0]
+			opts := x509.VerifyOptions{Intermediates: x509.NewCertPool()}
+			for _, c := range cs.PeerCertificates[1:] {
+				opts.Intermediates.AddCert(c)
+			}
+			res.CertChainValid = leafVerifies(leaf, opts)
+			hostToVerify := sni
+			if hostToVerify == "" {
+				hostToVerify = firstUsableName(leaf)
+			}
+			if hostToVerify != "" {
+				opts.DNSName = hostToVerify
+				res.CertValid = leafVerifies(leaf, opts)
+			}
+			return nil
+		},
 	}
 	tlsStart := time.Now()
 	tlsConn := tls.Client(conn, cfg)

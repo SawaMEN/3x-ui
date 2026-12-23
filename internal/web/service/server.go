@@ -1183,7 +1183,9 @@ func (s *ServerService) GetXrayLogs(
 	if err != nil || countInt < 1 {
 		countInt = 100
 	}
-	countInt = min(countInt, 2000)
+	if countInt > 2000 {
+		countInt = 2000
+	}
 
 	pathToAccessLog, err := selectedXrayAccessLogPath()
 	if err != nil || pathToAccessLog == "" || pathToAccessLog == "none" {
@@ -1197,7 +1199,11 @@ func (s *ServerService) GetXrayLogs(
 		logger.Warningf("Cannot read Xray access log %s: %v", pathToAccessLog, err)
 		return nil
 	}
-	entries := make([]LogEntry, 0, min(countInt, len(lines)))
+	capSize := countInt
+	if capSize > len(lines) {
+		capSize = len(lines)
+	}
+	entries := make([]LogEntry, 0, capSize)
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.Contains(line, "api -> api") {

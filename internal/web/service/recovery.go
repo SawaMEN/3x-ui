@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/config"
@@ -122,8 +123,34 @@ func CreateRecoveryBundle(ctx context.Context, password string) ([]byte, error) 
 	return recovery.Encode(b, password)
 }
 
-func recoveryReadFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
+func readValidatedLocalFile(path string, maxBytes int64) ([]byte, error) {
+	if path == "" || strings.ContainsRune(path, 0) || !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("invalid file path")
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(path), "/") {
+		if seg == ".." {
+			return nil, fmt.Errorf("path traversal is not allowed")
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(path))
+	if err != nil {
+		return nil, err
+	}
+	resolved = filepath.Clean(resolved)
+	if !filepath.IsAbs(resolved) {
+		return nil, fmt.Errorf("invalid resolved file path")
+	}
+	for _, blocked := range []string{"/proc/", "/sys/", "/dev/"} {
+		if strings.HasPrefix(resolved, blocked) {
+			return nil, fmt.Errorf("reading system pseudo-filesystem paths is not allowed")
+		}
+	}
+	root, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(filepath.Base(resolved))
 	if err != nil {
 		return nil, err
 	}
@@ -132,8 +159,12 @@ func recoveryReadFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > 8<<20 {
-		return nil, fmt.Errorf("not a regular recovery file smaller than 8 MiB")
+	if !info.Mode().IsRegular() || info.Size() > maxBytes {
+		return nil, fmt.Errorf("not a regular recovery file smaller than %d bytes", maxBytes)
 	}
-	return io.ReadAll(io.LimitReader(f, 8<<20))
+	return io.ReadAll(io.LimitReader(f, maxBytes))
+}
+
+func recoveryReadFile(path string) ([]byte, error) {
+	return readValidatedLocalFile(path, 8<<20)
 }

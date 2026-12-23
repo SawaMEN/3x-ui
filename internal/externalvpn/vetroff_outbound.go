@@ -57,7 +57,7 @@ func validateVetroffOutbound(s OutboundSettings) error {
 		if !filepath.IsAbs(s.CACert) {
 			return fmt.Errorf("VetroffProxy CA path must be absolute")
 		}
-		data, err := os.ReadFile(s.CACert)
+		data, err := readValidatedCACertFile(s.CACert)
 		if err != nil || !x509.NewCertPool().AppendCertsFromPEM(data) {
 			return fmt.Errorf("VetroffProxy CA file must contain trusted PEM certificates")
 		}
@@ -274,4 +274,47 @@ func vetroffObjectFields(data []byte) map[string]json.RawMessage {
 		return nil
 	}
 	return fields
+}
+
+func readValidatedCACertFile(path string) ([]byte, error) {
+	if path == "" || strings.ContainsRune(path, 0) || !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("VetroffProxy CA path must be absolute")
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(path), "/") {
+		if seg == ".." {
+			return nil, fmt.Errorf("VetroffProxy CA path must not contain traversal")
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(path))
+	if err != nil {
+		return nil, err
+	}
+	resolved = filepath.Clean(resolved)
+	if !filepath.IsAbs(resolved) {
+		return nil, fmt.Errorf("VetroffProxy CA path must be absolute")
+	}
+	for _, blocked := range []string{"/proc/", "/sys/", "/dev/"} {
+		if strings.HasPrefix(resolved, blocked) {
+			return nil, fmt.Errorf("VetroffProxy CA path cannot point to system pseudo-filesystem")
+		}
+	}
+	root, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(filepath.Base(resolved))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	const maxCertBytes int64 = 4 << 20
+	if !info.Mode().IsRegular() || info.Size() > maxCertBytes {
+		return nil, fmt.Errorf("VetroffProxy CA file must be a regular file smaller than 4 MiB")
+	}
+	return io.ReadAll(io.LimitReader(f, maxCertBytes))
 }

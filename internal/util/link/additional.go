@@ -1,6 +1,7 @@
 package link
 
 import (
+	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -34,6 +35,9 @@ func parseAdditionalVPN(link string, protocol string) (*ParseResult, error) {
 		return nil, err
 	}
 	raw, _ := json.Marshal(settings)
-	sum := sha256.Sum256(raw)
-	return &ParseResult{Outbound: outbound, Identity: protocol + "|" + hex.EncodeToString(sum[:])}, nil
+	key, err := pbkdf2.Key(sha256.New, string(raw), []byte("3x-ui-link-identity:"+protocol), 4096, sha256.Size)
+	if err != nil {
+		return nil, err
+	}
+	return &ParseResult{Outbound: outbound, Identity: protocol + "|" + hex.EncodeToString(key)}, nil
 }

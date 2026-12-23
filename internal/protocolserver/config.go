@@ -1,6 +1,7 @@
 package protocolserver
 
 import (
+	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -81,8 +82,11 @@ func objects(value any) []map[string]any {
 
 func secret(raw map[string]any, purpose string) string {
 	data, _ := json.Marshal(raw)
-	sum := sha256.Sum256(append([]byte(purpose+":"), data...))
-	return hex.EncodeToString(sum[:])
+	key, err := pbkdf2.Key(sha256.New, string(data), []byte("3x-ui-protocolserver:"+purpose), 10000, sha256.Size)
+	if err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(key)
 }
 
 // Build replaces the public native listener with an authenticated loopback bridge.

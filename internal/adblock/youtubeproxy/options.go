@@ -56,9 +56,17 @@ func NewWithOptions(dir string, options Options) (*Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
+	maxConnections := options.MaxConnections
+	if maxConnections < 8 || maxConnections > 512 {
+		return nil, fmt.Errorf("invalid maxConnections %d", maxConnections)
+	}
+	workers := options.Workers
+	if workers < 1 || workers > 8 {
+		return nil, fmt.Errorf("invalid workers %d", workers)
+	}
 	p.options = options
-	p.permits = make(chan struct{}, options.MaxConnections)
-	p.filterSlots = make(chan struct{}, options.Workers)
+	p.permits = make(chan struct{}, maxConnections)
+	p.filterSlots = make(chan struct{}, workers)
 	if options.SOCKSAddress != "" {
 		host, _, err := net.SplitHostPort(options.SOCKSAddress)
 		if err != nil || !net.ParseIP(host).IsLoopback() {

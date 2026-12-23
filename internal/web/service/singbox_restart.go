@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -135,7 +136,13 @@ func (s *SingBoxService) ApplyPendingRestart(ctx context.Context) {
 			s.SetToNeedRestart()
 			return
 		}
-		candidateHash = sha256.Sum256(append(data, metadata...))
+		derived, err := pbkdf2.Key(sha256.New, string(bytes.Join([][]byte{data, metadata}, nil)), []byte("3x-ui-native-apply-retry"), 4096, sha256.Size)
+		if err != nil {
+			s.process().SetError(err)
+			s.SetToNeedRestart()
+			return
+		}
+		copy(candidateHash[:], derived)
 		if nativeApplyRetry.delay > 0 && nativeApplyRetry.hash == candidateHash && time.Now().Before(nativeApplyRetry.next) {
 			s.SetToNeedRestart()
 			return

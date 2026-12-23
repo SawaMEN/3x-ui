@@ -498,7 +498,7 @@ func (c *Config) MarshalJSON() ([]byte, error) {
 			clone.Route["default_domain_resolver"] = final
 		}
 	}
-	seen := make(map[string]string, len(normalizedOutbounds)+len(c.Endpoints))
+	seen := make(map[string]string, len(normalizedOutbounds))
 
 	for _, source := range normalizedOutbounds {
 		outbound := maps.Clone(source)

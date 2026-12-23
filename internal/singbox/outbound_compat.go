@@ -477,7 +477,7 @@ func translateRoutingMark(out map[string]any, sockopt map[string]any, tag string
 		if err != nil {
 			return fmt.Errorf("outbound %q has invalid routing mark %q", tag, mark)
 		}
-		out["routing_mark"] = int(parsed)
+		out["routing_mark"] = uint32(parsed)
 	default:
 		numericMark := rawInt(sockopt, "mark")
 		if numericMark < 0 {

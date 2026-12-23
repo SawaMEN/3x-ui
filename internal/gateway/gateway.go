@@ -347,7 +347,7 @@ func replaceTaggedItem(cfg map[string]any, key, tag string, replacement any) err
 	if err != nil {
 		return err
 	}
-	filtered := make([]any, 0, len(items)+1)
+	filtered := make([]any, 0, len(items))
 	for _, item := range items {
 		if itemTag(item) != tag {
 			filtered = append(filtered, item)

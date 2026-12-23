@@ -24,12 +24,21 @@ var (
 	adKeys        = []string{"adPlacements", "playerAds", "adSlots", "adBreakHeartbeatParams"}
 )
 
-func interceptedHost(host string) bool {
+func canonicalInterceptedHost(host string) (string, bool) {
 	switch strings.ToLower(host) {
-	case "youtube.com", "www.youtube.com", "m.youtube.com":
-		return true
+	case "youtube.com":
+		return "youtube.com", true
+	case "www.youtube.com":
+		return "www.youtube.com", true
+	case "m.youtube.com":
+		return "m.youtube.com", true
 	}
-	return false
+	return "", false
+}
+
+func interceptedHost(host string) bool {
+	_, ok := canonicalInterceptedHost(host)
+	return ok
 }
 
 func cleanPlayer(value any, depth int) bool {

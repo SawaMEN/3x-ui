@@ -214,7 +214,26 @@ func download(ctx context.Context, url, dst string) error {
 	return err
 }
 
+const maxSudokuBinaryBytes int64 = 256 << 20
+
+func safeArchiveEntryName(entryName string) (string, error) {
+	if entryName == "" || strings.ContainsRune(entryName, 0) {
+		return "", fmt.Errorf("unsafe archive entry %q", entryName)
+	}
+	normalized := strings.ReplaceAll(entryName, "\\", "/")
+	if strings.HasPrefix(normalized, "/") {
+		return "", fmt.Errorf("unsafe archive entry %q", entryName)
+	}
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("unsafe archive entry %q", entryName)
+		}
+	}
+	return filepath.Base(normalized), nil
+}
+
 func extractBinary(archivePath, dir string) (string, error) {
+	cleanDir := filepath.Clean(dir)
 	lower := strings.ToLower(archivePath)
 	if strings.HasSuffix(lower, ".zip") {
 		z, err := zip.OpenReader(archivePath)
@@ -223,30 +242,50 @@ func extractBinary(archivePath, dir string) (string, error) {
 		}
 		defer z.Close()
 		for _, f := range z.File {
-			baseName := filepath.Base(f.Name)
-			if baseName == "sudoku" || baseName == "sudoku.exe" ||
-				baseName == "sudoku-tunnel" || baseName == "sudoku-tunnel.exe" {
-				dst := filepath.Join(dir, filepath.Base(f.Name))
-				r, err := f.Open()
-				if err != nil {
-					return "", err
-				}
-				out, err := os.Create(dst)
-				if err != nil {
-					r.Close()
-					return "", err
-				}
-				_, copyErr := io.Copy(out, r)
-				closeErr := out.Close()
-				r.Close()
-				if copyErr != nil {
-					return "", copyErr
-				}
-				if closeErr != nil {
-					return "", closeErr
-				}
-				return dst, nil
+			if f.FileInfo().IsDir() {
+				continue
 			}
+			baseName, err := safeArchiveEntryName(f.Name)
+			if err != nil {
+				return "", err
+			}
+			var targetName string
+			switch baseName {
+			case "sudoku":
+				targetName = "sudoku"
+			case "sudoku.exe":
+				targetName = "sudoku.exe"
+			case "sudoku-tunnel":
+				targetName = "sudoku-tunnel"
+			case "sudoku-tunnel.exe":
+				targetName = "sudoku-tunnel.exe"
+			default:
+				continue
+			}
+			dst := filepath.Join(cleanDir, targetName)
+			r, err := f.Open()
+			if err != nil {
+				return "", err
+			}
+			out, err := os.Create(dst)
+			if err != nil {
+				r.Close()
+				return "", err
+			}
+			written, copyErr := io.Copy(out, io.LimitReader(r, maxSudokuBinaryBytes+1))
+			closeErr := out.Close()
+			r.Close()
+			if copyErr != nil {
+				return "", copyErr
+			}
+			if closeErr != nil {
+				return "", closeErr
+			}
+			if written > maxSudokuBinaryBytes {
+				_ = os.Remove(dst)
+				return "", fmt.Errorf("sudoku-tunnel binary exceeds maximum size")
+			}
+			return dst, nil
 		}
 		return "", fmt.Errorf("sudoku-tunnel binary not found in archive")
 	}
@@ -270,21 +309,32 @@ func extractBinary(archivePath, dir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		baseName := filepath.Base(h.Name)
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		baseName, err := safeArchiveEntryName(h.Name)
+		if err != nil {
+			return "", err
+		}
 		if baseName != "sudoku" && baseName != "sudoku-tunnel" {
 			continue
 		}
-		dst := filepath.Join(dir, "sudoku-tunnel")
+		dst := filepath.Join(cleanDir, "sudoku-tunnel")
 		out, err := os.Create(dst)
 		if err != nil {
 			return "", err
 		}
-		if _, err := io.Copy(out, tr); err != nil {
+		written, copyErr := io.Copy(out, io.LimitReader(tr, maxSudokuBinaryBytes+1))
+		if copyErr != nil {
 			out.Close()
-			return "", err
+			return "", copyErr
 		}
 		if err := out.Close(); err != nil {
 			return "", err
+		}
+		if written > maxSudokuBinaryBytes {
+			_ = os.Remove(dst)
+			return "", fmt.Errorf("sudoku-tunnel binary exceeds maximum size")
 		}
 		return dst, nil
 	}

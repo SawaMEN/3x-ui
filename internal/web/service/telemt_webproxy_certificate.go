@@ -54,6 +54,9 @@ func telemtWebRenewalArguments(data []byte, frontend, domain string) []string {
 }
 
 func telemtWebPrepareCertificateRenewal(ctx context.Context, state TelemtWebProxyState, domain, cert string) error {
+	if !telemtWebDomainPattern.MatchString(domain) {
+		return errors.New("invalid WEB domain")
+	}
 	if cert != "/etc/letsencrypt/live/"+domain+"/fullchain.pem" {
 		return nil
 	}

@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -44,6 +46,12 @@ func ObservePublicHTTP01(ctx context.Context, name, token string) (HTTP01Observa
 			}
 		}
 	}
+	hexSuffix, hasPrefix := strings.CutPrefix(token, "3xui-reach-")
+	decodedToken, err := hex.DecodeString(hexSuffix)
+	if !hasPrefix || err != nil || len(decodedToken) != 24 {
+		return result, errors.New("invalid HTTP-01 observation request")
+	}
+	safeToken := "3xui-reach-" + hex.EncodeToString(decodedToken)
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, name)
@@ -76,24 +84,42 @@ func ObservePublicHTTP01(ctx context.Context, name, token string) (HTTP01Observa
 			return errors.New("HTTP-01 diagnostic redirect refused")
 		},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		"http://"+name+"/.well-known/acme-challenge/"+token, nil)
-	if err != nil {
-		return result, fmt.Errorf("invalid HTTP-01 probe URL")
+	var resp *http.Response
+	for _, addr := range result.Addresses {
+		probeURL := &url.URL{
+			Scheme: "http",
+			Host:   net.JoinHostPort(addr, "80"),
+			Path:   "/.well-known/acme-challenge/" + safeToken,
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, probeURL.String(), nil)
+		if reqErr != nil {
+			return result, fmt.Errorf("invalid HTTP-01 probe URL")
+		}
+		req.Host = name
+		req.Header.Set("Cache-Control", "no-store")
+		candidateResp, doErr := client.Do(req)
+		if doErr != nil {
+			if candidateResp != nil && candidateResp.Body != nil {
+				_ = candidateResp.Body.Close()
+			}
+			err = doErr
+			continue
+		}
+		resp = candidateResp
+		err = nil
+		break
 	}
-	req.Header.Set("Cache-Control", "no-store")
-	resp, err := client.Do(req)
-	if err != nil {
+	if err != nil || resp == nil {
 		result.Detail = "Public TCP 80 did not return a valid HTTP-01 proof from this observer"
 		return result, nil
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-3xui-Reachability") != token {
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-3xui-Reachability") != safeToken {
 		result.Detail = "Public HTTP-01 path did not return the expected proof"
 		return result, nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256))
-	if err != nil || strings.TrimSpace(string(raw)) != token {
+	if err != nil || strings.TrimSpace(string(raw)) != safeToken {
 		result.Detail = "HTTP-01 proof content does not match"
 		return result, nil
 	}
