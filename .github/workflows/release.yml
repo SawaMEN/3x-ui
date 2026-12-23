@@ -28,6 +28,9 @@ on:
       - "v*.*.*"
     paths: *release_paths
 
+permissions:
+  contents: read
+
 # Keep only the newest pushed development-branch build. Obsolete update audit
 # builds must not block the next fixed revision. Explicit version tags and
 # manually dispatched runs are never cancelled here.

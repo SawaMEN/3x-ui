@@ -218,7 +218,7 @@ func (s *SubClashService) getClash(subId string, host string, legacy, coreOnly b
 
 	ensureUniqueProxyNames(proxies)
 
-	proxyNames := make([]string, 0, len(proxies)+1)
+	proxyNames := make([]string, 0, len(proxies))
 	for _, proxy := range proxies {
 		if isDummyProxy(proxy) && len(proxies) > 1 {
 			continue
@@ -1711,8 +1711,8 @@ func mergeClashProxyGroups(baseValue any, remoteGroups []any) []any {
 		baseOrder = append(baseOrder, name)
 	}
 
-	merged := make([]any, 0, len(remoteGroups)+len(baseGroups))
-	seen := make(map[string]struct{}, len(remoteGroups)+len(baseGroups))
+	merged := make([]any, 0, len(remoteGroups))
+	seen := make(map[string]struct{}, len(remoteGroups))
 	for _, group := range remoteGroups {
 		name := clashProxyGroupName(group)
 		if name == "" {
@@ -1753,7 +1753,7 @@ func mergeClashRules(base map[string]any, customRules []any) {
 		return
 	}
 
-	merged := make([]any, 0, len(customRules)+len(baseRules))
+	merged := make([]any, 0, len(customRules))
 	merged = append(merged, customRules...)
 	merged = append(merged, baseRules...)
 	base["rules"] = merged

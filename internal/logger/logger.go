@@ -247,12 +247,19 @@ func GetLogs(c int, level string) []string {
 	if c < 1 {
 		return nil
 	}
+	if c > maxLogBufferSize {
+		c = maxLogBufferSize
+	}
 	logLevel, _ := logging.LogLevel(level)
 
 	logBufferMu.Lock()
 	// Snapshot only the requested matching records. Formatting stays outside
 	// the lock, without copying all 4096 entries for a one-record query.
-	snapshot := make([]bufferedLog, 0, min(c, len(logBuffer)))
+	capSize := c
+	if capSize > len(logBuffer) {
+		capSize = len(logBuffer)
+	}
+	snapshot := make([]bufferedLog, 0, capSize)
 	for i := len(logBuffer) - 1; i >= 0 && len(snapshot) < c; i-- {
 		entry := logBuffer[(logBufferHead+i)%len(logBuffer)]
 		if entry.level <= logLevel {
@@ -278,11 +285,21 @@ func GetFileLogs(c int, level string) []string {
 }
 
 func getFileLogs(c int, logLevel logging.Level) []string {
+	if c < 1 {
+		return nil
+	}
+	if c > maxLogBufferSize {
+		c = maxLogBufferSize
+	}
 	lines, err := tail.ReadTailLines(filepath.Join(config.GetLogFolder(), LogFileName), 0, tail.DefaultTailBytes)
 	if err != nil {
 		return nil
 	}
-	output := make([]string, 0, min(c, len(lines)))
+	capSize := c
+	if capSize > len(lines) {
+		capSize = len(lines)
+	}
+	output := make([]string, 0, capSize)
 	for _, line := range lines {
 		if len(output) >= c {
 			break

@@ -177,8 +177,8 @@ func (s *SettingService) GetHiddifyLegacySubscriptionAliases() ([]HiddifyLegacyS
 		return nil, fmt.Errorf("decode legacy Hiddify subscription aliases: %w", err)
 	}
 
-	out := make([]HiddifyLegacySubscriptionAlias, 0, len(stored)+1)
-	seenPaths := make(map[string]int, len(stored)+1)
+	out := make([]HiddifyLegacySubscriptionAlias, 0, len(stored))
+	seenPaths := make(map[string]int, len(stored))
 	for _, item := range stored {
 		alias, err := normalizeHiddifyLegacySubscriptionAlias(item)
 		if err != nil || alias.Path == "" {
@@ -455,8 +455,8 @@ func (s *SettingService) saveHiddifyLegacySubscriptionAliases(aliases []HiddifyL
 }
 
 func mergeHiddifyDomains(left, right []string) []string {
-	seen := make(map[string]struct{}, len(left)+len(right))
-	out := make([]string, 0, len(left)+len(right))
+	seen := make(map[string]struct{}, len(left))
+	out := make([]string, 0, len(left))
 	for _, list := range [][]string{left, right} {
 		for _, value := range list {
 			domain, err := normalizeHiddifyLegacyDomain(value)

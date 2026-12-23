@@ -168,8 +168,8 @@ func (s *SingBoxService) GetConfig() (*singbox.Config, error) {
 // WireGuard and VK TURN endpoints must be selectable just like MASQUE inbounds;
 // subscription/manual endpoints stay in the editable outbound list.
 func editorRoutingInbounds(cfg *singbox.Config, inbounds []*model.Inbound) ([]string, []map[string]any) {
-	tags := make([]string, 0, len(cfg.Inbounds)+len(cfg.Endpoints))
-	seen := make(map[string]bool, cap(tags))
+	tags := make([]string, 0, len(cfg.Inbounds))
+	seen := make(map[string]bool, len(cfg.Inbounds))
 	appendTag := func(tag string) {
 		if tag != "" && !seen[tag] {
 			seen[tag] = true
@@ -1011,13 +1011,20 @@ func (s *SingBoxService) GetLogs(count string, filter string) []LogEntry {
 	if err != nil || limit <= 0 {
 		limit = 100
 	}
+	if limit > 2000 {
+		limit = 2000
+	}
 	lines, err := tail.ReadTailLines(s.logPath(), 0, tail.DefaultTailBytes)
 	if err != nil {
 		return []LogEntry{}
 	}
 	filter = strings.TrimSpace(filter)
 	filterLower := strings.ToLower(filter)
-	entries := make([]LogEntry, 0, min(limit, len(lines)))
+	capSize := limit
+	if capSize > len(lines) {
+		capSize = len(lines)
+	}
+	entries := make([]LogEntry, 0, capSize)
 	for _, rawLine := range lines {
 		if len(entries) >= limit {
 			break

@@ -56,12 +56,21 @@ type RoutingListInput struct {
 	UpdateInterval int    `json:"updateInterval"`
 }
 
-func validateRoutingListURL(raw string) error {
+func validateRoutingListURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(raw) > 4096 {
-		return errors.New("list URL must be HTTPS without credentials or fragment")
+		return nil, errors.New("list URL must be HTTPS without credentials or fragment")
 	}
-	return nil
+	if _, err := netsafe.NormalizeHost(u.Hostname()); err != nil {
+		return nil, errors.New("list URL must use a valid hostname or IP")
+	}
+	if port := u.Port(); port != "" {
+		p, portErr := strconv.Atoi(port)
+		if portErr != nil || p < 1 || p > 65535 {
+			return nil, errors.New("list URL port must be 1–65535")
+		}
+	}
+	return u, nil
 }
 
 func (*RoutingCatalogService) List() ([]model.RoutingList, error) {
@@ -81,22 +90,29 @@ func (*RoutingCatalogService) Entries(id int) (routingcatalog.Entries, error) {
 }
 
 func downloadRoutingList(ctx context.Context, rawURL string) (routingcatalog.Entries, error) {
-	if err := validateRoutingListURL(rawURL); err != nil {
+	parsedURL, err := validateRoutingListURL(rawURL)
+	if err != nil {
 		return routingcatalog.Entries{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	// Catalog sources never inherit another operation's private-network opt-in.
 	ctx = netsafe.ContextWithAllowPrivate(ctx, false)
-	transport := &http.Transport{DialContext: netsafe.SSRFGuardedDialContext, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second}
+	transport := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           netsafe.SSRFGuardedDialContext,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
+	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("too many list redirects")
 		}
-		return validateRoutingListURL(req.URL.String())
+		_, err := validateRoutingListURL(req.URL.String())
+		return err
 	}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
 		return routingcatalog.Entries{}, err
 	}
@@ -104,8 +120,6 @@ func downloadRoutingList(ctx context.Context, rawURL string) (routingcatalog.Ent
 	// Administrators intentionally choose source hosts. The guarded dialer
 	// resolves, validates and dials the same public IP on every connection;
 	// redirects remain HTTPS and the transport has no proxy bypass.
-	// codeql[go/request-forgery]
-
 	resp, err := client.Do(req)
 	if err != nil {
 		// The URL can contain a private subscription token. Never persist it
@@ -140,7 +154,7 @@ func (*RoutingCatalogService) Save(ctx context.Context, in RoutingListInput) (*m
 	if in.UpdateInterval != 0 && (in.UpdateInterval < 3600 || in.UpdateInterval > 604800) {
 		return nil, errors.New("update interval must be 0 or 3600–604800 seconds")
 	}
-	if err := validateRoutingListURL(in.URL); err != nil {
+	if _, err := validateRoutingListURL(in.URL); err != nil {
 		return nil, err
 	}
 	if err := routingListWriteMu.Acquire(ctx, 1); err != nil {

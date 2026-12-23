@@ -2,11 +2,13 @@ package protocolserver
 
 import (
 	"context"
+	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net"
 	"net/http"
@@ -40,17 +42,36 @@ var state = struct {
 
 func selection() [2]bool { return [2]bool{Installed(model.NaiveProxy), Installed(model.Hysteria)} }
 func identifier(tag string) string {
-	sum := sha256.Sum256([]byte(tag))
-	return hex.EncodeToString(sum[:12])
+	key, err := pbkdf2.Key(sha256.New, tag, []byte("3x-ui-protocolserver-dir"), 4096, 12)
+	if err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(key)
+}
+
+func resolvedBinary(protocol model.Protocol) (string, error) {
+	switch protocol {
+	case model.NaiveProxy:
+		return BinaryPath(model.NaiveProxy), nil
+	case model.Hysteria:
+		return BinaryPath(model.Hysteria), nil
+	default:
+		return "", fmt.Errorf("unsupported standalone protocol %q", protocol)
+	}
 }
 
 func fingerprint(plan Plan) string {
 	data, _ := json.Marshal(plan)
-	if info, err := os.Stat(plan.Binary); err == nil {
-		data = append(data, []byte(fmt.Sprintf(":%d:%d", info.Size(), info.ModTime().UnixNano()))...)
+	if binary, err := resolvedBinary(plan.Protocol); err == nil {
+		if info, statErr := os.Stat(binary); statErr == nil {
+			data = append(data, []byte(fmt.Sprintf(":%d:%d", info.Size(), info.ModTime().UnixNano()))...)
+		}
 	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	key, err := pbkdf2.Key(sha256.New, string(data), []byte("3x-ui-protocolserver-fp"), 4096, sha256.Size)
+	if err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(key)
 }
 
 func alive(p *process) bool {
@@ -163,11 +184,16 @@ func Check(ctx context.Context, plans []Plan) error {
 		path := filepath.Join(dir, "config.json")
 		err = os.WriteFile(path, plan.Config, 0o600)
 		if err == nil {
-			checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			output, checkErr := exec.CommandContext(checkCtx, plan.Binary, "validate", "--config", path).CombinedOutput()
-			cancel()
-			if checkErr != nil {
-				err = fmt.Errorf("validate standalone Naive %s: %w: %s", plan.Tag, checkErr, output)
+			binary, binErr := resolvedBinary(model.NaiveProxy)
+			if binErr != nil {
+				err = binErr
+			} else {
+				checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				output, checkErr := exec.CommandContext(checkCtx, binary, "validate", "--config", path).CombinedOutput()
+				cancel()
+				if checkErr != nil {
+					err = fmt.Errorf("validate standalone Naive %s: %w: %s", plan.Tag, checkErr, output)
+				}
 			}
 		}
 		_ = os.RemoveAll(dir)
@@ -207,11 +233,15 @@ func start(ctx context.Context, plan Plan) (*process, error) {
 		p.auth = &http.Server{Handler: authHandler(plan), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 5 * time.Second}
 		go func() { _ = network.ServeHTTP(p.auth, listener, "Hysteria authentication "+plan.Tag) }()
 	}
+	binary, err := resolvedBinary(plan.Protocol)
+	if err != nil {
+		return nil, err
+	}
 	args := []string{"server", "--disable-update-check", "--config", path}
 	if plan.Protocol == model.NaiveProxy {
 		args = []string{"run", "--config", path}
 	}
-	p.cmd = exec.CommandContext(context.Background(), plan.Binary, args...)
+	p.cmd = exec.CommandContext(context.Background(), binary, args...)
 	prepareCommand(p.cmd)
 	log, err := os.OpenFile(filepath.Join(dir, "server.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -428,8 +458,9 @@ func Presence(ctx context.Context) (map[string]map[string]struct{}, []string, er
 }
 
 func Port(seed string, occupied map[int]bool) (int, error) {
-	hash := sha256.Sum256([]byte(seed))
-	start := 20000 + (int(hash[0])<<8|int(hash[1]))%40000
+	hasher := fnv.New64a()
+	_, _ = hasher.Write([]byte(seed))
+	start := 20000 + int(hasher.Sum64()%40000)
 	for offset := 0; offset < 40000; offset++ {
 		port := 20000 + (start-20000+offset)%40000
 		if !occupied[port] {

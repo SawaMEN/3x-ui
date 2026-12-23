@@ -11,6 +11,9 @@ func (w *privateResponse) preventCaching() {
 	w.Header().Set("Cache-Control", "private, no-store, max-age=0")
 	w.Header().Set("CDN-Cache-Control", "no-store")
 	w.Header().Set("Cloudflare-CDN-Cache-Control", "no-store")
+	if w.Header().Get("X-Content-Type-Options") == "" {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+	}
 }
 
 func (w *privateResponse) WriteHeader(status int) {

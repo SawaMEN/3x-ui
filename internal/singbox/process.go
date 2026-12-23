@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -215,7 +216,7 @@ func (p *Process) RuntimeID() (string, error) {
 		started = time.Time{}
 	}
 	p.mu.RUnlock()
-	if pid <= 0 {
+	if pid <= 0 || pid > math.MaxInt32 {
 		return "", fmt.Errorf("%s process identity unavailable", p.coreName())
 	}
 	if isolated && !started.IsZero() {
@@ -269,7 +270,7 @@ func (p *Process) GetUptime() uint64 {
 			p.mu.Unlock()
 		}
 	}
-	if externalPID <= 0 {
+	if externalPID <= 0 || externalPID > math.MaxInt32 {
 		return 0
 	}
 	proc, err := gprocess.NewProcess(int32(externalPID))

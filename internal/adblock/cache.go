@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/util/netsafe"
 )
 
 type SourceCache struct {
@@ -107,10 +111,35 @@ func (m Manager) FetchCached(ctx context.Context, sources []string, previous map
 	return result, nil
 }
 
-func (m Manager) fetchCachedSource(ctx context.Context, url string, cached SourceCache) (SourceCache, int64, error) {
+func (m Manager) fetchCachedSource(ctx context.Context, rawURL string, cached SourceCache) (SourceCache, int64, error) {
+	validatedURL, err := m.validateURL(rawURL)
+	if err != nil {
+		return SourceCache{}, 0, err
+	}
+	parsedURL, err := url.Parse(validatedURL)
+	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.User != nil || parsedURL.Fragment != "" {
+		return SourceCache{}, 0, fmt.Errorf("invalid blocklist source URL")
+	}
+	if _, err := netsafe.NormalizeHost(parsedURL.Hostname()); err != nil {
+		return SourceCache{}, 0, fmt.Errorf("invalid blocklist source host: %w", err)
+	}
+	if port := parsedURL.Port(); port != "" {
+		p, portErr := strconv.Atoi(port)
+		if portErr != nil || p < 1 || p > 65535 {
+			return SourceCache{}, 0, fmt.Errorf("invalid blocklist source port")
+		}
+	}
 	client := m.Client
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		transport := &http.Transport{
+			Proxy:                 nil,
+			DialContext:           netsafe.SSRFGuardedDialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 20 * time.Second,
+		}
+		defer transport.CloseIdleConnections()
+		ctx = netsafe.ContextWithAllowPrivate(ctx, false)
+		client = &http.Client{Timeout: 30 * time.Second, Transport: transport}
 	}
 	copyClient := *client
 	oldRedirect := copyClient.CheckRedirect
@@ -126,7 +155,7 @@ func (m Manager) fetchCachedSource(ctx context.Context, url string, cached Sourc
 		}
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
 		return SourceCache{}, 0, err
 	}

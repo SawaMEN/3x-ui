@@ -288,7 +288,7 @@ func certificateHost(certFile, fallback string) string {
 	if fallback != "" {
 		return fallback
 	}
-	raw, err := os.ReadFile(certFile)
+	raw, err := readValidatedLocalFile(certFile, 4<<20)
 	if err != nil {
 		return ""
 	}

@@ -2,6 +2,7 @@ package externalvpn
 
 import (
 	"context"
+	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -137,13 +138,28 @@ func PlanOutbound(raw map[string]any) (map[string]any, error) {
 	return outboundBridge(tag, plan), nil
 }
 
+func outboundFingerprint(data []byte) string {
+	key, err := pbkdf2.Key(sha256.New, string(data), []byte("3x-ui-outbound-fp"), 4096, sha256.Size)
+	if err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(key)
+}
+
+func outboundDirSuffix(tag string) string {
+	key, err := pbkdf2.Key(sha256.New, tag, []byte("3x-ui-outbound-dir"), 4096, 8)
+	if err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(key)
+}
+
 func planOutboundLocked(tag string, raw map[string]any) (*managedOutbound, error) {
 	data, err := json.Marshal(raw)
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(data)
-	fingerprint := hex.EncodeToString(sum[:])
+	fingerprint := outboundFingerprint(data)
 	if plan := outboundPlans[tag]; plan != nil && plan.fingerprint == fingerprint {
 		if active := outboundProcesses[tag]; active != nil {
 			plan.port, plan.password = active.port, active.password
@@ -189,9 +205,9 @@ func OutboundsApplied(raws []map[string]any) bool {
 		if err != nil {
 			return false
 		}
-		sum := sha256.Sum256(data)
+		fingerprint := outboundFingerprint(data)
 		proc := outboundProcesses[tag]
-		if proc == nil || proc.fingerprint != hex.EncodeToString(sum[:]) || proc.done == nil {
+		if proc == nil || proc.fingerprint != fingerprint || proc.done == nil {
 			return false
 		}
 		select {
@@ -423,8 +439,7 @@ func ensureOutboundLocked(ctx context.Context, raw map[string]any, probe bool) (
 	}
 	tag, _ := raw["tag"].(string)
 	data, _ := json.Marshal(raw)
-	sum := sha256.Sum256(data)
-	fingerprint := hex.EncodeToString(sum[:])
+	fingerprint := outboundFingerprint(data)
 	old := outboundProcesses[tag]
 	if old != nil {
 		alive := true
@@ -491,8 +506,7 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 	data, _ := json.Marshal(proc.raw["settings"])
 	var s OutboundSettings
 	_ = json.Unmarshal(data, &s)
-	sum := sha256.Sum256([]byte(tag))
-	suffix := hex.EncodeToString(sum[:8])
+	suffix := outboundDirSuffix(tag)
 	folder := filepath.Join(directory(), "outbound-"+suffix)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return err

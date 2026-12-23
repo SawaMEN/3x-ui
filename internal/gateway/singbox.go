@@ -255,7 +255,7 @@ func applySingBoxGatewayConfig(cfg map[string]any) error {
 	}
 	// Sniffing has to happen before domain/protocol routing. Replace any
 	// Gateway-owned copy and put exactly one rule at the front.
-	updated := make([]any, 0, len(rules)+1)
+	updated := make([]any, 0, len(rules))
 	updated = append(updated, singBoxGatewaySniffRule())
 	for _, rule := range rules {
 		if !isSingBoxGatewaySniffRule(rule) {

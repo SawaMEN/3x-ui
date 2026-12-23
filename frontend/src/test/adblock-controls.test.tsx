@@ -70,7 +70,7 @@ describe('AdBlock controls', () => {
     });
     expect(save.disabled).toBe(true);
     fireEvent.click(screen.getByText('Расширенные настройки'));
-    const custom = screen.getByPlaceholderText(/ads.example.com\s+tracker.example.net/);
+    const custom = screen.getByPlaceholderText(/ads\.example\.com\s+tracker\.example\.net/);
     fireEvent.change(custom, { target: { value: 'new.ads.example' } });
     await waitFor(() => expect(save.disabled).toBe(false));
     get.mockResolvedValue({ success: true, msg: '', obj: status({ domainCount: 3 }) });

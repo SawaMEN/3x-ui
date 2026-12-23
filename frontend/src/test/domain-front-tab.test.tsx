@@ -833,7 +833,7 @@ describe('domain and TLS dashboard', () => {
     expect(document.querySelector('.domain-config-list')?.textContent).not.toContain(
       'sub.example.com',
     );
-    fireEvent.click(screen.getByRole('button', { name: /Subscription.*sub.example.com/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Subscription.*sub\.example\.com/ }));
     expect(document.querySelector('.domain-config-list')?.textContent).toContain('sub.example.com');
   });
 
@@ -976,7 +976,7 @@ describe('domain and TLS dashboard', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Add domain' })).toHaveProperty('disabled', false),
     );
-    expect(screen.getByRole('button', { name: /Subscription.*sub.example.com/ })).toHaveProperty(
+    expect(screen.getByRole('button', { name: /Subscription.*sub\.example\.com/ })).toHaveProperty(
       'disabled',
       false,
     );

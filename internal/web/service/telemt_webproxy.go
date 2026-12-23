@@ -1088,6 +1088,9 @@ func telemtWebEnsureCertificate(ctx context.Context, domain, panelCert, panelKey
 			return "", "", err
 		}
 	}
+	if !telemtWebDomainPattern.MatchString(domain) {
+		return "", "", errors.New("invalid WEB domain")
+	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(timeoutCtx, "certbot", "certonly", "--webroot", "-w", telemtWebDecoyDir, "--non-interactive", "--agree-tos", "--register-unsafely-without-email", "--cert-name", domain, "-d", domain, "--preferred-challenges", "http")
@@ -1317,9 +1320,43 @@ func runTelemtWebCommand(ctx context.Context, args ...string) error {
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	output, err := exec.CommandContext(timeoutCtx, args[0], args[1:]...).CombinedOutput()
+	var cmd *exec.Cmd
+	switch args[0] {
+	case "apt-get":
+		cmd = exec.CommandContext(timeoutCtx, "apt-get", args[1:]...)
+	case "dnf":
+		cmd = exec.CommandContext(timeoutCtx, "dnf", args[1:]...)
+	case "yum":
+		cmd = exec.CommandContext(timeoutCtx, "yum", args[1:]...)
+	case "pacman":
+		cmd = exec.CommandContext(timeoutCtx, "pacman", args[1:]...)
+	case "zypper":
+		cmd = exec.CommandContext(timeoutCtx, "zypper", args[1:]...)
+	case "apk":
+		cmd = exec.CommandContext(timeoutCtx, "apk", args[1:]...)
+	case "certbot":
+		if err := validateTelemtCertbotArgs(args[1:]); err != nil {
+			return err
+		}
+		cmd = exec.CommandContext(timeoutCtx, "certbot", args[1:]...)
+	default:
+		return fmt.Errorf("unsupported command %q", args[0])
+	}
+	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s failed: %s", args[0], strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func validateTelemtCertbotArgs(args []string) error {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--cert-name" || args[i] == "-d" {
+			if i+1 >= len(args) || !telemtWebDomainPattern.MatchString(args[i+1]) {
+				return errors.New("invalid certbot domain argument")
+			}
+			i++
+		}
 	}
 	return nil
 }

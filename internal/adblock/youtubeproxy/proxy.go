@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -100,7 +101,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { <-p.permits }()
 	var upstream net.Conn
-	if !interceptedHost(host) {
+	allowedHost, intercepted := canonicalInterceptedHost(host)
+	if !intercepted {
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		upstream, err = p.dial(ctx, "tcp", net.JoinHostPort(host, port))
 		cancel()
@@ -149,7 +151,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		<-finished
 		return
 	}
-	certificate, err := p.ca.leaf(host)
+	certificate, err := p.ca.leaf(allowedHost)
 	if err != nil {
 		return
 	}
@@ -163,7 +165,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	listener := newSingleListener(secure)
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, inner *http.Request) { p.forward(w, inner, host) }), ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 5 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 64 << 10}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, inner *http.Request) { p.forward(w, inner, allowedHost) }), ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 5 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 64 << 10}
 	defer server.Close()
 	_ = network.ServeHTTP(server, listener, "YouTube AdBlock filtered connection")
 }
@@ -177,7 +179,31 @@ func removeHop(headers http.Header) {
 	}
 }
 
+func sanitizeProxyPath(rawPath string) (string, bool) {
+	if rawPath == "" {
+		return "/", true
+	}
+	if !strings.HasPrefix(rawPath, "/") || strings.ContainsAny(rawPath, "\\\x00\r\n") {
+		return "", false
+	}
+	for _, segment := range strings.Split(rawPath, "/") {
+		if segment == ".." {
+			return "", false
+		}
+	}
+	cleaned := path.Clean(rawPath)
+	if strings.HasSuffix(rawPath, "/") && !strings.HasSuffix(cleaned, "/") {
+		cleaned += "/"
+	}
+	return cleaned, true
+}
+
 func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, host string) {
+	allowedHost, ok := canonicalInterceptedHost(host)
+	if !ok {
+		http.Error(w, "host not allowed", http.StatusForbidden)
+		return
+	}
 	requestHost := r.Host
 	if h, port, err := net.SplitHostPort(requestHost); err == nil {
 		if port != "443" {
@@ -186,7 +212,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, host string) {
 		}
 		requestHost = h
 	}
-	if !strings.EqualFold(requestHost, host) || (r.URL.IsAbs() && (!strings.EqualFold(r.URL.Host, host) || r.URL.Scheme != "https")) {
+	if !strings.EqualFold(requestHost, allowedHost) || (r.URL.IsAbs() && (!strings.EqualFold(r.URL.Host, allowedHost) || r.URL.Scheme != "https")) {
 		http.Error(w, "CONNECT host mismatch", http.StatusMisdirectedRequest)
 		return
 	}
@@ -194,9 +220,23 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, host string) {
 		http.Error(w, "protocol upgrade unsupported on filtered hosts", http.StatusNotImplemented)
 		return
 	}
+	cleanPath, ok := sanitizeProxyPath(r.URL.Path)
+	if !ok {
+		http.Error(w, "invalid request path", http.StatusBadRequest)
+		return
+	}
+	var cleanQuery string
+	if r.URL.RawQuery != "" {
+		parsedQuery, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			http.Error(w, "invalid request query", http.StatusBadRequest)
+			return
+		}
+		cleanQuery = parsedQuery.Encode()
+	}
 	out := r.Clone(r.Context())
-	out.URL = &url.URL{Scheme: "https", Host: host, Path: r.URL.Path, RawPath: r.URL.RawPath, RawQuery: r.URL.RawQuery}
-	out.Host = host
+	out.URL = &url.URL{Scheme: "https", Host: allowedHost, Path: cleanPath, RawQuery: cleanQuery}
+	out.Host = allowedHost
 	out.RequestURI = ""
 	out.Header = r.Header.Clone()
 	removeHop(out.Header)

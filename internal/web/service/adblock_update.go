@@ -196,7 +196,7 @@ func (s *SettingService) buildAdBlock(ctx context.Context, sourcesRaw, customRaw
 		return nil, "", fmt.Errorf("parse custom adblock domains: %w", err)
 	}
 
-	set := make(map[string]struct{}, len(fetched.Domains)+len(custom))
+	set := make(map[string]struct{}, len(fetched.Domains))
 	for _, domain := range fetched.Domains {
 		set[domain] = struct{}{}
 	}

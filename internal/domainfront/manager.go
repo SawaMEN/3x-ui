@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"net"
@@ -539,13 +540,13 @@ func (m *Manager) StatusWithCertificates(cfg DomainFrontConfig, files map[string
 				pair, _ := m.runtime.external[d.Name].GetCertificate(nil)
 				raw = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})
 			} else {
-				raw, err = os.ReadFile(external.CertFile)
+				raw, err = readValidatedCertFile(external.CertFile)
 			}
 		} else if d.TLS == "manual" {
 			if m.runtime != nil && m.runtime.manual[d.Name] != nil {
 				raw = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: m.runtime.manual[d.Name].Certificate[0]})
 			} else {
-				raw, err = os.ReadFile(d.CertFile)
+				raw, err = readValidatedCertFile(d.CertFile)
 			}
 		} else {
 			ca := certmagic.LetsEncryptProductionCA
@@ -909,4 +910,47 @@ func proxyTrailers(response *http.Response) error {
 		response.ContentLength = -1
 	}
 	return nil
+}
+
+func readValidatedCertFile(path string) ([]byte, error) {
+	if path == "" || strings.ContainsRune(path, 0) || !filepath.IsAbs(path) {
+		return nil, errors.New("invalid certificate path")
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(path), "/") {
+		if seg == ".." {
+			return nil, errors.New("certificate path traversal is not allowed")
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(path))
+	if err != nil {
+		return nil, err
+	}
+	resolved = filepath.Clean(resolved)
+	if !filepath.IsAbs(resolved) {
+		return nil, errors.New("invalid resolved certificate path")
+	}
+	for _, blocked := range []string{"/proc/", "/sys/", "/dev/"} {
+		if strings.HasPrefix(resolved, blocked) {
+			return nil, errors.New("reading system pseudo-filesystem paths is not allowed")
+		}
+	}
+	root, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(filepath.Base(resolved))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	const maxCertBytes int64 = 4 << 20
+	if !info.Mode().IsRegular() || info.Size() > maxCertBytes {
+		return nil, errors.New("certificate file must be a regular file smaller than 4 MiB")
+	}
+	return io.ReadAll(io.LimitReader(f, maxCertBytes))
 }

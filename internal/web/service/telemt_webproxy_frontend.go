@@ -408,6 +408,9 @@ func telemtWebFrontendCertificate(ctx context.Context, s TelemtWebProxyState, do
 			return "", "", err
 		}
 	}
+	if !telemtWebDomainPattern.MatchString(domain) {
+		return "", "", errors.New("invalid WEB domain")
+	}
 	if err := runTelemtWebCommand(ctx, "certbot", "certonly", "--standalone", "--non-interactive", "--agree-tos", "--register-unsafely-without-email", "--preferred-challenges", "http", "--cert-name", domain, "-d", domain); err != nil {
 		return "", "", err
 	}
@@ -609,13 +612,18 @@ func telemtWebFrontUnitContent(front, binary string) string {
 
 func telemtWebValidateFrontend(s TelemtWebProxyState) error {
 	front := telemtWebFrontend(s)
-	args := []string{"validate", "--config", telemtWebFrontDir + "/config"}
-	if front == "haproxy" {
-		args = []string{"-c", "-f", telemtWebFrontDir + "/config"}
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, front, args...).CombinedOutput()
+	var cmd *exec.Cmd
+	switch front {
+	case "caddy":
+		cmd = exec.CommandContext(ctx, "caddy", "validate", "--config", telemtWebFrontDir+"/config")
+	case "haproxy":
+		cmd = exec.CommandContext(ctx, "haproxy", "-c", "-f", telemtWebFrontDir+"/config")
+	default:
+		return errors.New("alternative WEB frontend must be caddy or haproxy")
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s WEB config validation failed: %w: %s", front, err, strings.TrimSpace(string(out)))
 	}

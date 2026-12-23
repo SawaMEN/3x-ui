@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,14 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/singbox"
 	"github.com/SawaMEN/3x-ui/v3/internal/util/link"
 )
+
+func nativeOutboundIdentity(data []byte) string {
+	key, err := pbkdf2.Key(sha256.New, string(data), []byte("3x-ui-native-outbound-id"), 4096, sha256.Size)
+	if err != nil {
+		panic(err)
+	}
+	return "native:" + hex.EncodeToString(key)
+}
 
 var errNoSupportedSubscriptionConnections = errors.New("В подписке нет поддерживаемых подключений")
 
@@ -74,7 +84,7 @@ func parseOutboundSubscriptionEntries(body []byte, tolerant bool, warnings *[]st
 			if err != nil {
 				return err
 			}
-			identity = fmt.Sprintf("native:%x", sha256.Sum256(data))
+			identity = nativeOutboundIdentity(data)
 		}
 		base := identity
 		if count := seen[base]; count > 0 {
@@ -212,7 +222,7 @@ func parseOutboundSubscriptionEntries(body []byte, tolerant bool, warnings *[]st
 					}
 				}
 				data, _ := json.Marshal(identityRow)
-				identity := fmt.Sprintf("native:%x", sha256.Sum256(data))
+				identity := nativeOutboundIdentity(data)
 				retagNativeShareReferences(normalized, names)
 				normalized["tag"] = names[row["tag"].(string)]
 				if err := add(normalized, identity); err != nil {
