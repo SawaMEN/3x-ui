@@ -817,8 +817,7 @@ func EnsureProbeOutboundContext(ctx context.Context, raw map[string]any) (map[st
 				stopOutbound(proc)
 				delete(outboundProcesses, probeTag)
 			}
-			sum := sha256.Sum256([]byte(probeTag))
-			_ = os.RemoveAll(filepath.Join(directory(), "outbound-"+hex.EncodeToString(sum[:8])))
+			_ = os.RemoveAll(filepath.Join(directory(), "outbound-"+outboundDirSuffix(probeTag)))
 		})
 	}
 	if err := outboundMu.LockContext(ctx); err != nil {
