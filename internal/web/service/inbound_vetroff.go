@@ -55,6 +55,13 @@ func prepareVetroff(ib *model.Inbound, previous string) error {
 			v.HTTP3 = v.H3Listen != ""
 		}
 	}
+	if v.Transport == "vat" {
+		// Both listeners must terminate on one authenticated Bond session.
+		v.HTTP3, v.Bond, v.EnableUDP = true, true, false
+		if v.BondUpstream == "" {
+			v.BondHub = true
+		}
+	}
 	if strings.HasPrefix(v.Transport, "h3-") {
 		v.HTTP3 = true
 	}

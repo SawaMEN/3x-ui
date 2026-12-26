@@ -167,6 +167,7 @@ func TestVetroffAutomaticTransportAndNodeSelection(t *testing.T) {
 		old, http3 bool
 		profile    string
 	}{
+		{`{"transport":"vat","enableUDP":true}`, false, true, "auto"},
 		{`{"transport":"h3-post","http3":false}`, false, true, "auto"},
 		{`{"transport":"wss","h3Listen":"127.0.0.1:9443"}`, false, true, "auto"},
 		{`{"transport":"h2-connect","http3":true,"browserProfile":"none"}`, false, true, "none"},
@@ -183,6 +184,9 @@ func TestVetroffAutomaticTransportAndNodeSelection(t *testing.T) {
 		var s externalvpn.Settings
 		if err := json.Unmarshal([]byte(ib.Settings), &s); err != nil {
 			t.Fatal(err)
+		}
+		if s.Vetroff.Transport == "vat" && (!s.Vetroff.Bond || !s.Vetroff.BondHub || s.Vetroff.EnableUDP) {
+			t.Fatal("VAT did not configure a TCP-only Bond Hub")
 		}
 		if s.Vetroff.HTTP3 != tc.http3 || s.Vetroff.BrowserProfile != tc.profile || !strings.Contains(ib.Settings, `"custom":"keep"`) {
 			t.Fatalf("unexpected settings for %s", tc.config)

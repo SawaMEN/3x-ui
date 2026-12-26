@@ -187,6 +187,10 @@ func validateVetroffOutbound(s OutboundSettings) error {
 		return fmt.Errorf("%s", bad)
 	}
 	switch profile.Transport {
+	case "vat":
+		if !profile.Bond || s.H3Fallback == "h2" || s.QUICHandshakeTimeout != "" || profile.Security == "reality" || profile.BrowserProfile != "" {
+			return fmt.Errorf("%s", bad)
+		}
 	case "", "h2-connect", "h2-post", "h3-connect", "h3-post", "wss", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up":
 	default:
 		return fmt.Errorf("%s", bad)
@@ -214,7 +218,7 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	if (profile.Version == 1 && strings.HasPrefix(profile.Transport, "h3-") && profile.TLSBackend == "nss") ||
 		(policy == "strict" && (profile.Bond || profile.Discover)) ||
 		(profile.Discover && (!profile.Bond || len(profile.Servers) != 1)) ||
-		(profile.Bond && (!profile.Discover && len(profile.Servers) < 2 || profile.Padding || profile.AdaptivePadding || profile.Balance == "adaptive" || s.EnableUDP)) {
+		(profile.Bond && (profile.Transport != "vat" && !profile.Discover && len(profile.Servers) < 2 || profile.Padding || profile.AdaptivePadding || profile.Balance == "adaptive" || s.EnableUDP)) {
 		return fmt.Errorf("%s", bad)
 	}
 	if err := validateVetroffQUICOptions(s, profile.Transport, profile.TLSBackend); err != nil {

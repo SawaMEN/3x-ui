@@ -27,6 +27,10 @@ export function VetroffFields() {
   const clients = useWatch({ control, name: 'settings.clients' }) as
     | { email?: string }[]
     | undefined;
+  const isVAT = options?.transport === 'vat';
+  const beforeVAT = useRef<Record<string, unknown> | null>(null);
+  const vatConflict =
+    options?.protocolPolicy === 'strict' || options?.padding || options?.adaptivePadding;
   const isH3 = options?.transport?.startsWith('h3-');
   const isXHTTP = options?.transport?.startsWith('xhttp-');
   const supportsBrowser = supportsVetroffFirefox(
@@ -131,9 +135,36 @@ export function VetroffFields() {
       <FormField
         name={`${prefix}.transport`}
         label={label('transport')}
-        extra={isH3 ? label('http3TransportHint') : undefined}
+        extra={isVAT ? label('vatHint') : isH3 ? label('http3TransportHint') : undefined}
         onAfterChange={(value) => {
           const next = String(value);
+          if (next === 'vat') {
+            const previous = getValues(prefix);
+            const overrides = {
+              http3: true,
+              h3Listen: '',
+              bond: true,
+              discover: !!previous.discover,
+              bondHub: !previous.bondUpstream,
+              enableUDP: false,
+              ...(previous.balance === 'adaptive' && { balance: 'failover' }),
+              ...(previous.browserProfile?.startsWith('firefox-') && { browserProfile: 'auto' }),
+            };
+            beforeVAT.current = Object.fromEntries(
+              Object.keys(overrides).map((key) => [key, previous[key]]),
+            );
+            for (const [key, field] of Object.entries(overrides)) set(key, field);
+            return;
+          }
+          if (isVAT && beforeVAT.current) {
+            for (const [key, field] of Object.entries(beforeVAT.current)) set(key, field);
+            beforeVAT.current = null;
+          } else if (isVAT && !options?.discover && !options?.fallbackServers?.length) {
+            // A re-opened single-server VAT profile has no previous form state.
+            // Ordinary static Bond still needs two servers.
+            set('bond', false);
+            if (!options?.nodes?.length && !options?.bondUpstream) set('bondHub', false);
+          }
           if (next.startsWith('h3-')) {
             if (!getValues(`${prefix}.http3`)) automaticH3.current = true;
             set('http3', true);
@@ -143,8 +174,8 @@ export function VetroffFields() {
             automaticH3.current = false;
           }
           if (
-            !supportsVetroffFirefox(next, options?.tlsBackend ?? 'auto') &&
-            options?.browserProfile?.startsWith('firefox-')
+            !supportsVetroffFirefox(next, getValues(`${prefix}.tlsBackend`) ?? 'auto') &&
+            getValues(`${prefix}.browserProfile`)?.startsWith('firefox-')
           )
             set('browserProfile', 'auto');
         }}
@@ -152,6 +183,7 @@ export function VetroffFields() {
         <Select
           options={VETROFF_TRANSPORTS.map((value) => ({
             value,
+            disabled: value === 'vat' && !!vatConflict,
             label: t(`pages.inbounds.form.vetroffOptions.transportNames.${value}`),
           }))}
         />
@@ -210,7 +242,7 @@ export function VetroffFields() {
       >
         <Input placeholder="/etc/ssl/vetroff/privkey.pem" />
       </FormField>
-      {toggle('enableUDP')}
+      {!isVAT && toggle('enableUDP')}
       {toggle('autoPin')}
       {(options?.autoPin === false || Boolean(options?.pin)) && text('pin', 'sha256/...')}
       <Collapse
@@ -221,8 +253,9 @@ export function VetroffFields() {
             label: label('server'),
             children: (
               <>
-                {!isH3 && toggle('http3')}
-                {(isH3 || options?.http3 || options?.h3Listen) &&
+                {!isVAT && !isH3 && toggle('http3')}
+                {!isVAT &&
+                  (isH3 || options?.http3 || options?.h3Listen) &&
                   text('h3Listen', label('automatic'))}
                 {number('maxConnections', 1, 65536)}
                 {number('maxTunnels', 1, 65536)}
@@ -374,13 +407,13 @@ export function VetroffFields() {
                     } else set('discover', false);
                   }}
                 >
-                  <Switch />
+                  <Switch disabled={isVAT} />
                 </FormField>
                 {options?.bond &&
                   options?.bondHub &&
                   !options?.fallbackServers?.length &&
                   toggle('discover')}
-                {!options?.discover && !options?.bondUpstream && toggle('bondHub')}
+                {!isVAT && !options?.discover && !options?.bondUpstream && toggle('bondHub')}
                 {!options?.bondHub && text('bondUpstream')}
                 {(options?.bondUpstream ||
                   options?.bondCA ||

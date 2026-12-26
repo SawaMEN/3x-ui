@@ -206,6 +206,10 @@ func validateVetroffOptions(inst Instance) error {
 		return err
 	}
 	switch v.Transport {
+	case "vat":
+		if !v.HTTP3 || !v.Bond || v.EnableUDP || (!v.BondHub && v.BondUpstream == "") || (v.H3Listen != "" && v.H3Listen != inst.Bind()) {
+			return fmt.Errorf("VAT requires a Bond hub or relay, TCP-only payloads and HTTP/3 on the TCP listener address and port")
+		}
 	case "h2-connect", "h2-post", "wss", "h3-post", "h3-connect", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up":
 	default:
 		return fmt.Errorf("invalid VetroffProxy transport")
@@ -266,7 +270,7 @@ func validateVetroffOptions(inst Instance) error {
 	if len(v.FallbackServers) > 7 || len(v.Nodes) > 8 {
 		return fmt.Errorf("VetroffProxy supports up to eight servers")
 	}
-	if v.Discover && (!v.Bond || !v.BondHub || len(v.FallbackServers) > 0) || v.Bond && (v.Padding || v.AdaptivePadding || v.Balance == "adaptive" || !v.Discover && len(v.FallbackServers) == 0) {
+	if v.Discover && (!v.Bond || !v.BondHub || len(v.FallbackServers) > 0) || v.Bond && (v.Padding || v.AdaptivePadding || v.Balance == "adaptive" || v.Transport != "vat" && !v.Discover && len(v.FallbackServers) == 0) {
 		return fmt.Errorf("invalid VetroffProxy Bond/discovery combination")
 	}
 	if v.BondHub && v.BondUpstream != "" || v.ProtocolPolicy == "strict" && (v.BondHub || v.BondUpstream != "" || v.Bond || v.Discover) {

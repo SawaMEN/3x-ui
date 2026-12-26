@@ -5,6 +5,7 @@ export const VETROFF_TRANSPORTS = [
   'h2-post',
   'h3-connect',
   'h3-post',
+  'vat',
   'wss',
   'xhttp-stream-one',
   'xhttp-stream-up',

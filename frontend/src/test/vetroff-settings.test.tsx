@@ -8,7 +8,7 @@ import { VetroffFields } from '@/pages/inbounds/form/protocols/vetroff';
 import { VetroffOptionsSchema } from '@/schemas/protocols/inbound/vetroff';
 import { chooseSelectOption, renderWithProviders } from './test-utils';
 
-function VetroffTestForm() {
+function VetroffTestForm({ savedVAT = false }: { savedVAT?: boolean }) {
   const form = useForm({
     defaultValues: {
       settings: {
@@ -22,6 +22,13 @@ function VetroffTestForm() {
           http3: false,
           maxConnections: 1234,
           publicServer: 'https://proxy.example.net',
+          ...(savedVAT && {
+            transport: 'vat',
+            http3: true,
+            bond: true,
+            bondHub: true,
+            enableUDP: false,
+          }),
         }),
         clients: [{ email: 'alice', password: 'retained-client-password' }],
       },
@@ -59,6 +66,40 @@ describe('Vetroff automatic settings', () => {
         privateKey: '/key.pem',
       }).success,
     ).toBe(true);
+  });
+  it('sets up VAT and restores the previous listener and Bond settings', () => {
+    renderWithProviders(<VetroffTestForm />);
+    const id = screen.getByRole('combobox', { name: 'Transport' }).id;
+    const initial = values();
+    chooseSelectOption(id, 'VAT · HTTP/3 ⇄ HTTP/2');
+    expect(values()).toMatchObject({
+      certificate: '/cert.pem',
+      privateKey: '/key.pem',
+      clients: [{ password: 'retained-client-password' }],
+      vetroff: {
+        transport: 'vat',
+        tlsBackend: 'nss',
+        http3: true,
+        h3Listen: '',
+        bond: true,
+        bondHub: true,
+        enableUDP: false,
+        maxConnections: 1234,
+      },
+    });
+    chooseSelectOption(id, 'WebSocket (TLS)');
+    expect(values()).toEqual(initial);
+  });
+  it('leaves a saved single-node VAT profile without an invalid one-node Bond', () => {
+    renderWithProviders(<VetroffTestForm savedVAT />);
+    const id = screen.getByRole('combobox', { name: 'Transport' }).id;
+    chooseSelectOption(id, 'WebSocket (TLS)');
+    expect(values().vetroff).toMatchObject({
+      transport: 'wss',
+      bond: false,
+      bondHub: false,
+      enableUDP: false,
+    });
   });
   it('configures HTTP/3 without resetting manual certificates or unrelated settings', () => {
     renderWithProviders(<VetroffTestForm />);
@@ -191,6 +232,22 @@ describe('Vetroff outbound link settings', () => {
         .replace(/=+$/, '')
     );
   }
+  it('keeps VAT transport selection automatic and disables UDP relay', () => {
+    const link = makeLink({ v: 1, transport: 'vat', bond: true });
+    expect(vetroffLinkInfo(link)).toMatchObject({
+      transport: 'vat',
+      bond: true,
+      allowQUIC: false,
+      allowBrowser: false,
+    });
+    expect(vetroffLinkChange(link)).toMatchObject({
+      enableUDP: false,
+      udpStream: false,
+      h3Fallback: '',
+      quicHandshakeTimeout: '',
+    });
+    expect(vetroffLinkInfo(makeLink({ v: 1, transport: 'vat' }))).toBeNull();
+  });
   it('reads only display fields and clears incompatible overrides', () => {
     const link = makeLink({
       v: 2,

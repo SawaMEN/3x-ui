@@ -1066,6 +1066,7 @@
             "on": "UDP",
             "stream": "Потоковый UDP"
           },
+          "vatHint": "Нужен клиент с поддержкой VAT. Откройте TCP и UDP на одном порту. При сбое HTTP/3 клиент переходит на HTTP/2. Внутри туннеля доступен только TCP. Для явного выбора NSS нужна сборка с Neqo.",
           "http3TransportHint": "Откройте UDP-порт для HTTP/3.",
           "h3Fallback": "Резервный транспорт HTTP/3",
           "h3FallbackHint": "Необязательно. Требуется профиль HTTP/3 с Go TLS и сервер с TCP и UDP на одном порту.",
@@ -1075,6 +1076,7 @@
             "h2-connect": "HTTP/2 CONNECT (рекомендуется)",
             "h2-post": "HTTP/2 POST",
             "h3-connect": "HTTP/3 CONNECT",
+            "vat": "VAT · HTTP/3 ⇄ HTTP/2",
             "h3-post": "HTTP/3 POST",
             "wss": "WebSocket (TLS)",
             "xhttp-stream-one": "XHTTP Stream One",

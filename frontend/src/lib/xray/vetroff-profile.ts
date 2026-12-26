@@ -32,6 +32,17 @@ export function vetroffLinkInfo(link: string) {
         data.reality !== undefined)
     )
       return null;
+    if (
+      transport === 'vat' &&
+      (data.bond !== true ||
+        data.security === 'reality' ||
+        data.browser_profile ||
+        data.padding ||
+        data.adaptive_padding ||
+        data.protocol_policy === 'strict' ||
+        data.balance === 'adaptive')
+    )
+      return null;
     const browser =
       data.browser_profile === 'firefox-162.0.1' ? 'firefox-162' : data.browser_profile;
     const firefox = VETROFF_FIREFOX_OPTIONS.find((option) => option.value === browser);

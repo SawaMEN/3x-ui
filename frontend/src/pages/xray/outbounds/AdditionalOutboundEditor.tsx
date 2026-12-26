@@ -103,6 +103,9 @@ export default function AdditionalOutboundEditor({
                 .join(' · ')}
             />
           )}
+          {info?.transport === 'vat' && (
+            <Alert type="info" showIcon description={vetroffLabel('vatHint')} />
+          )}
           {info?.reality && (
             <Alert type="warning" showIcon description={vetroffLabel('realityRuntime')} />
           )}
