@@ -80,6 +80,16 @@ export function applyDnsPreset(config: ConfigObject, key: DnsPreset): ConfigObje
     let suffix = 2;
     while (servers.some((server) => server.tag === tag)) tag = `${base}-${suffix++}`;
   }
+  return selectDnsServer(config, tag, existing ? servers : [...servers, { ...preset, tag }]);
+}
+
+// A custom resolver is independent. Only move a resolver following the old DNS default.
+export function selectDnsServer(
+  config: ConfigObject,
+  tag: string,
+  servers = records(object(config.dns).servers),
+) {
+  const dns = object(config.dns);
   const route = object(config.route);
   const resolver = route.default_domain_resolver;
   const previousTag = dns.final || servers[0]?.tag;
@@ -92,7 +102,7 @@ export function applyDnsPreset(config: ConfigObject, key: DnsPreset): ConfigObje
         : resolver;
   return {
     ...config,
-    dns: { ...dns, servers: existing ? servers : [...servers, { ...preset, tag }], final: tag },
+    dns: { ...dns, servers, final: tag },
     route: {
       ...route,
       default_domain_resolver: nextResolver,

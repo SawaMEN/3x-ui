@@ -34,6 +34,7 @@ import {
 } from '@ant-design/icons';
 import JsonEditor from '@/components/form/JsonEditor';
 import { outboundDefaults, outboundErrors, type ConfigObject } from './simple-settings';
+import { groupTypes, groupLabels } from './native-groups';
 import { uniqueTag } from './share-links';
 import {
   importNativeConnections,
@@ -145,10 +146,16 @@ export default function SingBoxOutboundModal({
   onCancel,
   onSubscriptionURL,
   initialType = 'vless',
+  upstream = false,
+  suggestedMembers = [],
+  groupsOnly = false,
   onSave,
 }: {
   open: boolean;
   initialType?: string;
+  upstream?: boolean;
+  suggestedMembers?: string[];
+  groupsOnly?: boolean;
   value: ConfigObject | null;
   existingTags: string[];
   onCancel: () => void;
@@ -172,6 +179,10 @@ export default function SingBoxOutboundModal({
   useEffect(() => {
     tagsRef.current = existingTags;
   }, [existingTags]);
+  const suggestedRef = useRef(suggestedMembers);
+  useEffect(() => {
+    suggestedRef.current = suggestedMembers;
+  }, [suggestedMembers]);
   const savedProtocols = useRef<Record<string, ConfigObject>>({});
   const autoTagRef = useRef('');
   useEffect(() => {
@@ -182,7 +193,15 @@ export default function SingBoxOutboundModal({
         ? migrateLegacyWARP(structuredClone(value))
         : outboundDefaults(
             initialType,
-            uniqueTag(initialType === 'selector' ? 'group' : 'proxy', tagsRef.current),
+            uniqueTag(
+              groupTypes.includes(initialType)
+                ? initialType
+                : initialType === 'warp'
+                  ? 'warp-masque'
+                  : 'proxy',
+              tagsRef.current,
+            ),
+            groupTypes.includes(initialType) ? suggestedRef.current : [],
           ),
     );
     autoTagRef.current = value ? '' : text(initial.tag);
@@ -204,7 +223,7 @@ export default function SingBoxOutboundModal({
     reality = object(tls.reality),
     transport = object(draft.transport);
   const warpMasque = type === 'warp' && draft.mode === 'masque';
-  const group = ['selector', 'urltest', 'balancer'].includes(type),
+  const group = groupTypes.includes(type),
     remote = !group && !['direct', 'block', 'zapret2'].includes(type);
   const availableTags = existingTags.filter((t) => t !== text(value?.tag));
   const update = (next: ConfigObject) => {
@@ -297,116 +316,151 @@ export default function SingBoxOutboundModal({
   }
   const connection = (
     <Form layout="vertical">
-      <Alert
-        type="info"
-        showIcon
-        style={{ marginBottom: 16 }}
-        title={
-          type === 'pingtunnel'
-            ? 'PingTunnel: несовместимость с сервером 3.x'
-            : warpMasque
-              ? 'Cloudflare WARP через MASQUE'
-              : type === 'snell'
-                ? 'Snell: данные берутся с сервера'
-                : 'Автоматическая настройка подключения'
-        }
-        description={
-          type === 'pingtunnel'
-            ? 'Встроенный PingTunnel-outbound модифицированного sing-box использует старый протокол с key/encryption_key и НЕ подключится к PingTunnel 3.x из этой панели. Для подключения используйте клиентский JSON, экспортированный в подписке, и отдельный PingTunnel 3.x. Настройка здесь предназначена только для старых совместимых серверов.'
-            : warpMasque
-              ? 'Устройство WARP регистрируется ядром sing-box при первом запуске. Выберите автоматический режим, HTTP/3 или HTTP/2, сохраните подключение и примените настройки ядра. Кэш регистрации включается автоматически — свой MASQUE-сервер и отдельные ключи не нужны.'
-              : type === 'snell'
-                ? 'Импортируйте подписку или укажите PSK с сервера. User key нужен только для многопользовательского сервера. Версия v6 и необязательные настройки выбраны автоматически. Случайные клиентские ключи Snell не создаются.'
-                : 'Импортируйте ссылку — адрес, ключи и настройки заполнятся сами. Необязательные параметры выбирает ядро. Недостающие учётные данные создаются автоматически; существующие сохраняются. Новые данные нужно указать и на удалённом сервере.'
-        }
-        action={
-          warpMasque || type === 'snell' || type === 'pingtunnel' ? undefined : (
+      {group ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title={groupLabels[type]}
+          description={
+            type === 'urltest'
+              ? 'Ядро регулярно проверяет задержку и выбирает участника с учётом допуска. Проверьте состав группы перед сохранением.'
+              : type === 'selector'
+                ? 'Выберите основной выход. Без явного выбора используется первый участник.'
+                : 'Ядро распределяет соединения между выбранными участниками по заданной стратегии.'
+          }
+          action={
             <Button
-              disabled={!!jsonError || invalidOptions.length > 0}
+              disabled={!suggestedMembers.length}
               onClick={() =>
-                update(
-                  autoConfigureOutbound({
-                    ...draft,
-                    tag: text(draft.tag) || uniqueTag(type, availableTags),
-                  }),
-                )
+                update({
+                  ...draft,
+                  outbounds: [...new Set([...strings(draft.outbounds), ...suggestedMembers])],
+                })
               }
             >
-              Настроить автоматически
+              Добавить все серверы
             </Button>
-          )
-        }
-      />
-      {!warpMasque && type !== 'snell' && type !== 'pingtunnel' && (
-        <Space wrap style={{ marginBottom: 16 }}>
-          <Button
-            disabled={!!jsonError || invalidOptions.length > 0}
-            onClick={() => update(generateOutboundCredentials(draft, true))}
-          >
-            Создать недостающие учётные данные
-          </Button>
-          <Button
-            onClick={() =>
-              Modal.info({
-                title: 'Учётные данные подключения',
-                width: 650,
-                content: (
-                  <Space orientation="vertical" style={{ width: '100%' }}>
-                    <p>
-                      Новые логины, пароли и общие ключи должны совпадать на клиенте и сервере.
-                      Публичный ключ WireGuard/AWG добавьте на сервер как ключ клиента.
-                    </p>
-                    <Input.TextArea
-                      aria-label="Учётные данные подключения"
-                      readOnly
-                      autoSize={{ minRows: 6, maxRows: 18 }}
-                      value={JSON.stringify(outboundCredentialSummary(draft), null, 2)}
-                    />
-                    <Button
-                      onClick={() =>
-                        void ClipboardManager.copyText(
-                          JSON.stringify(outboundCredentialSummary(draft), null, 2),
-                        )
-                      }
-                    >
-                      Скопировать данные
-                    </Button>
-                  </Space>
-                ),
-              })
-            }
-          >
-            Показать данные для сервера
-          </Button>
-        </Space>
-      )}
-      <Space.Compact style={{ width: '100%', marginBottom: 16 }}>
-        <Input
-          aria-label="Ссылка для автоматической настройки"
-          placeholder="Вставьте ссылку подключения или подписки"
-          value={link}
-          onChange={(e) => setLink(e.target.value)}
-          onPressEnter={() => {
-            if (link.trim() && !importing) void importLink();
-          }}
+          }
         />
-        <Button loading={importing} disabled={!link.trim()} onClick={importLink}>
-          Заполнить из ссылки
-        </Button>
-      </Space.Compact>
+      ) : (
+        <>
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 16 }}
+            title={
+              type === 'pingtunnel'
+                ? 'PingTunnel: несовместимость с сервером 3.x'
+                : warpMasque
+                  ? 'Cloudflare WARP через MASQUE'
+                  : type === 'snell'
+                    ? 'Snell: данные берутся с сервера'
+                    : 'Автоматическая настройка подключения'
+            }
+            description={
+              type === 'pingtunnel'
+                ? 'Встроенный PingTunnel-outbound модифицированного sing-box использует старый протокол с key/encryption_key и НЕ подключится к PingTunnel 3.x из этой панели. Для подключения используйте клиентский JSON, экспортированный в подписке, и отдельный PingTunnel 3.x. Настройка здесь предназначена только для старых совместимых серверов.'
+                : warpMasque
+                  ? 'Устройство WARP регистрируется ядром sing-box при первом запуске. Выберите автоматический режим, HTTP/3 или HTTP/2, сохраните подключение и примените настройки ядра. Кэш регистрации включается автоматически — свой MASQUE-сервер и отдельные ключи не нужны.'
+                  : type === 'snell'
+                    ? 'Импортируйте подписку или укажите PSK с сервера. User key нужен только для многопользовательского сервера. Версия v6 и необязательные настройки выбраны автоматически. Случайные клиентские ключи Snell не создаются.'
+                    : 'Импортируйте ссылку — адрес, ключи и настройки заполнятся сами. Необязательные параметры выбирает ядро. Недостающие учётные данные создаются автоматически; существующие сохраняются. Новые данные нужно указать и на удалённом сервере.'
+            }
+            action={
+              warpMasque || type === 'snell' || type === 'pingtunnel' ? undefined : (
+                <Button
+                  disabled={!!jsonError || invalidOptions.length > 0}
+                  onClick={() =>
+                    update(
+                      autoConfigureOutbound({
+                        ...draft,
+                        tag: text(draft.tag) || uniqueTag(type, availableTags),
+                      }),
+                    )
+                  }
+                >
+                  Настроить автоматически
+                </Button>
+              )
+            }
+          />
+          {!warpMasque && type !== 'snell' && type !== 'pingtunnel' && (
+            <Space wrap style={{ marginBottom: 16 }}>
+              <Button
+                disabled={!!jsonError || invalidOptions.length > 0}
+                onClick={() => update(generateOutboundCredentials(draft, true))}
+              >
+                Создать недостающие учётные данные
+              </Button>
+              <Button
+                onClick={() =>
+                  Modal.info({
+                    title: 'Учётные данные подключения',
+                    width: 650,
+                    content: (
+                      <Space orientation="vertical" style={{ width: '100%' }}>
+                        <p>
+                          Новые логины, пароли и общие ключи должны совпадать на клиенте и сервере.
+                          Публичный ключ WireGuard/AWG добавьте на сервер как ключ клиента.
+                        </p>
+                        <Input.TextArea
+                          aria-label="Учётные данные подключения"
+                          readOnly
+                          autoSize={{ minRows: 6, maxRows: 18 }}
+                          value={JSON.stringify(outboundCredentialSummary(draft), null, 2)}
+                        />
+                        <Button
+                          onClick={() =>
+                            void ClipboardManager.copyText(
+                              JSON.stringify(outboundCredentialSummary(draft), null, 2),
+                            )
+                          }
+                        >
+                          Скопировать данные
+                        </Button>
+                      </Space>
+                    ),
+                  })
+                }
+              >
+                Показать данные для сервера
+              </Button>
+            </Space>
+          )}
+          <Space.Compact style={{ width: '100%', marginBottom: 16 }}>
+            <Input
+              aria-label="Ссылка для автоматической настройки"
+              placeholder="Вставьте ссылку подключения или подписки"
+              value={link}
+              onChange={(e) => setLink(e.target.value)}
+              onPressEnter={() => {
+                if (link.trim() && !importing) void importLink();
+              }}
+            />
+            <Button loading={importing} disabled={!link.trim()} onClick={importLink}>
+              Заполнить из ссылки
+            </Button>
+          </Space.Compact>
+        </>
+      )}
       <Row gutter={24}>
         <Field label="Протокол" tooltip={type === 'snell' ? snellHelp('type') : undefined}>
           <Select
             showSearch={{ optionFilterProp: 'label' }}
             value={type || undefined}
-            options={[...outboundProtocols, ...nativeEndpointTypes]
+            options={(groupsOnly ? groupTypes : [...outboundProtocols, ...nativeEndpointTypes])
+              .filter(
+                (protocol) =>
+                  !upstream || !['balancer', 'warp'].includes(protocol) || value?.type === protocol,
+              )
               .filter(
                 (protocol) =>
                   protocol !== 'openflux' || openFluxInstalled || value?.type === 'openflux',
               )
               .map((protocol) => ({
                 value: protocol,
-                label: outboundProtocolLabel(protocol),
+                label: groupLabels[protocol] || outboundProtocolLabel(protocol),
               }))}
             onChange={(next) => {
               setInvalidOptions([]);
@@ -416,7 +470,10 @@ export default function SingBoxOutboundModal({
               // Only rename the pristine generated tag of a NEW connection.
               // Editing and manually named/imported profiles keep their names.
               if (!value && autoTagRef.current && text(draft.tag) === autoTagRef.current) {
-                const nextTag = uniqueTag(next === 'warp' ? 'warp-masque' : 'proxy', availableTags);
+                const nextTag = uniqueTag(
+                  groupTypes.includes(next) ? next : next === 'warp' ? 'warp-masque' : 'proxy',
+                  availableTags,
+                );
                 changed.tag = nextTag;
                 autoTagRef.current = nextTag;
               }
@@ -667,7 +724,9 @@ export default function SingBoxOutboundModal({
               <Select
                 mode="multiple"
                 value={strings(draft.outbounds)}
-                options={options(existingTags.filter((t) => t !== draft.tag))}
+                options={options(availableTags.filter((t) => t !== draft.tag))}
+                maxTagCount="responsive"
+                allowClear
                 onChange={(v) => {
                   const next: ConfigObject = { ...draft, outbounds: v };
                   if (next.default && !v.includes(text(next.default))) delete next.default;
@@ -675,6 +734,20 @@ export default function SingBoxOutboundModal({
                 }}
               />
             </Field>
+            {type === 'balancer' && (
+              <Field label="Стратегия балансировки" wide>
+                <Select
+                  value={text(draft.strategy) || 'round-robin'}
+                  options={[
+                    { value: 'round-robin', label: 'По очереди' },
+                    { value: 'lowest-delay', label: 'Минимальная задержка' },
+                    { value: 'consistent-hashing', label: 'Стабильный выбор по хешу' },
+                    { value: 'sticky-sessions', label: 'Закрепление сессий' },
+                  ]}
+                  onChange={(v) => patch('strategy', v)}
+                />
+              </Field>
+            )}
             {type === 'selector' && (
               <Field label="Подключение по умолчанию">
                 <Select
@@ -1099,8 +1172,18 @@ export default function SingBoxOutboundModal({
             <ApiOutlined />
           </div>
           <div>
-            <div>{value ? 'Изменить подключение' : 'Новый outbound'}</div>
-            <div className="outbound-muted">Настройте вручную или импортируйте готовую ссылку</div>
+            <div>
+              {group
+                ? value
+                  ? 'Изменить группу'
+                  : 'Новая группа'
+                : value
+                  ? 'Изменить подключение'
+                  : 'Новое подключение'}
+            </div>
+            <div className="outbound-muted">
+              Изменения попадут в черновик. Примените их кнопкой «Сохранить» на странице ядра.
+            </div>
           </div>
         </div>
       }
@@ -1112,10 +1195,14 @@ export default function SingBoxOutboundModal({
       mask={{ closable: !importing }}
       cancelButtonProps={{ disabled: importing }}
       okButtonProps={{ disabled: importing || !!jsonError || invalidOptions.length > 0 }}
-      okText={value ? 'Сохранить изменения' : 'Добавить подключение'}
+      okText={value ? 'Сохранить изменения' : group ? 'Добавить группу' : 'Добавить подключение'}
       cancelText="Отмена"
       onOk={() => {
         if (invalidOptions.length > 0 || jsonError || importing) return;
+        if (groupsOnly && !group) {
+          setError('Здесь можно сохранить только группу. Для сервера откройте «Исходящие».');
+          return;
+        }
         const batchTags = additional.map((item) => text(item.tag));
         const errors = outboundErrors(draft, [...availableTags, ...batchTags]);
         for (const item of additional)
@@ -1138,37 +1225,39 @@ export default function SingBoxOutboundModal({
         onSave({ ...draft, tag: text(draft.tag).trim() }, additional);
       }}
     >
-      <div className="outbound-summary">
-        <Space wrap>
-          <Tag color="blue">{type ? outboundProtocolLabel(type) : 'Протокол'}</Tag>
-          <span>
-            {text(draft.server) ||
-              (warpMasque
-                ? 'Cloudflare WARP · регистрация в sing-box'
-                : group
-                  ? 'Группа подключений'
-                  : remote
-                    ? 'Укажите сервер'
-                    : 'Локальное подключение')}
-            {draft.server && draft.server_port ? `:${draft.server_port}` : ''}
-          </span>
-        </Space>
-        <Space>
-          <span>
-            {warpMasque
-              ? draft.use_http2
-                ? 'HTTP/2 · TCP/TLS'
-                : 'HTTP/3 · QUIC/TLS'
-              : security === 'reality'
-                ? 'Reality'
-                : security === 'tls'
-                  ? 'TLS'
-                  : 'Без TLS'}
-          </span>
-          {transportProtocols.includes(type) && <Tag>{network.toUpperCase()}</Tag>}
-          {['hysteria', 'hysteria2', 'tuic'].includes(type) && <Tag>QUIC</Tag>}
-        </Space>
-      </div>
+      {!group && (
+        <div className="outbound-summary">
+          <Space wrap>
+            <Tag color="blue">{type ? outboundProtocolLabel(type) : 'Протокол'}</Tag>
+            <span>
+              {text(draft.server) ||
+                (warpMasque
+                  ? 'Cloudflare WARP · регистрация в sing-box'
+                  : group
+                    ? 'Группа подключений'
+                    : remote
+                      ? 'Укажите сервер'
+                      : 'Локальное подключение')}
+              {draft.server && draft.server_port ? `:${draft.server_port}` : ''}
+            </span>
+          </Space>
+          <Space>
+            <span>
+              {warpMasque
+                ? draft.use_http2
+                  ? 'HTTP/2 · TCP/TLS'
+                  : 'HTTP/3 · QUIC/TLS'
+                : security === 'reality'
+                  ? 'Reality'
+                  : security === 'tls'
+                    ? 'TLS'
+                    : 'Без TLS'}
+            </span>
+            {transportProtocols.includes(type) && <Tag>{network.toUpperCase()}</Tag>}
+            {['hysteria', 'hysteria2', 'tuic'].includes(type) && <Tag>QUIC</Tag>}
+          </Space>
+        </div>
+      )}
       {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />}
       <div className="outbound-editor-sections">
         {connection}
