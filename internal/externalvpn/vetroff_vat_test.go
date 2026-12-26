@@ -31,7 +31,7 @@ func vatInstance(t *testing.T, dir string) Instance {
 		Clients: []Client{{Email: "alice", Password: strings.Repeat("x", 32), Enable: true}},
 	}}
 	folder := filepath.Join(dir, "cert")
-	if err := os.MkdirAll(folder, 0700); err != nil {
+	if err := os.MkdirAll(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	cert, key, err := certificate(inst, folder)
