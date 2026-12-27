@@ -1,10 +1,6 @@
-import { Alert, Button, Collapse, Form, Input, InputNumber, Select, Space } from 'antd';
+import { Alert, Button, Form, Input, InputNumber, Select, Space } from 'antd';
 import { useTranslation } from 'react-i18next';
-import {
-  vetroffLinkInfo,
-  vetroffLinkChange,
-  VETROFF_FIREFOX_OPTIONS,
-} from '@/lib/xray/vetroff-profile';
+import VetroffOutboundEditor from './VetroffOutboundEditor';
 import OpenFluxOutboundEditor from './OpenFluxOutboundEditor';
 import { InstallVPNButton } from '@/pages/inbounds/form/protocols/additional-vpn';
 
@@ -23,11 +19,9 @@ export default function AdditionalOutboundEditor({
     return null;
   }
   const protocol = raw?.protocol;
-  const vetroffLabel = (key: string) => t(`pages.inbounds.form.vetroffOptions.${key}`);
   if (!['fptn', 'openflux', 'vetroff', 'snell', 'singbox:snell'].includes(String(protocol)))
     return null;
   const settings = (raw.settings ?? {}) as Record<string, unknown>;
-  const info = protocol === 'vetroff' ? vetroffLinkInfo(String(settings.link ?? '')) : null;
   const isSnell = protocol === 'snell' || protocol === 'singbox:snell';
   const snellVersion = Number(settings.version ?? 6) === 4 ? 4 : 6;
   const modeOptions = ['default', 'unshaped'].map((mode) => ({ value: mode, label: mode }));
@@ -77,129 +71,7 @@ export default function AdditionalOutboundEditor({
           </Button>
         </>
       ) : protocol === 'vetroff' ? (
-        <>
-          <InstallVPNButton protocol="vetroff" />
-          <Form.Item label={vetroffLabel('link')} extra={vetroffLabel('linkHint')}>
-            <Input.TextArea
-              rows={3}
-              value={String(settings.link ?? '')}
-              onChange={(e) => update(vetroffLinkChange(e.target.value.trim()))}
-              placeholder="vetroff://..."
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </Form.Item>
-          {info && (
-            <Alert
-              type="info"
-              showIcon
-              description={[
-                vetroffLabel('link') + ' v' + info.version,
-                vetroffLabel('transportNames.' + info.transport),
-                info.reality ? 'REALITY' : 'TLS',
-                info.browser,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            />
-          )}
-          {info?.transport === 'vat' && (
-            <Alert type="info" showIcon description={vetroffLabel('vatHint')} />
-          )}
-          {info?.reality && (
-            <Alert type="warning" showIcon description={vetroffLabel('realityRuntime')} />
-          )}
-          <Collapse
-            ghost
-            items={[
-              {
-                key: 'vetroff-outbound',
-                label: vetroffLabel('advanced'),
-                children: (
-                  <>
-                    <Form.Item label={vetroffLabel('enableUDP')}>
-                      <Select
-                        value={
-                          settings.enableUDP === true
-                            ? settings.udpStream === true
-                              ? 'stream'
-                              : 'on'
-                            : 'off'
-                        }
-                        options={(info?.bond ? ['off'] : ['off', 'on', 'stream']).map((value) => ({
-                          value,
-                          label: vetroffLabel(`udpMode.${value}`),
-                        }))}
-                        onChange={(mode) =>
-                          update({
-                            enableUDP: mode !== 'off',
-                            udpStream: mode === 'stream',
-                          })
-                        }
-                      />
-                    </Form.Item>
-                    {(info?.allowQUIC ||
-                      !!settings.h3Fallback ||
-                      !!settings.quicHandshakeTimeout) && (
-                      <>
-                        <Form.Item
-                          label={vetroffLabel('h3Fallback')}
-                          extra={vetroffLabel('h3FallbackHint')}
-                        >
-                          <Select
-                            value={String(settings.h3Fallback || 'none')}
-                            options={[
-                              { value: 'none', label: vetroffLabel('udpMode.off') },
-                              { value: 'h2', label: 'HTTP/2' },
-                            ]}
-                            onChange={(value) =>
-                              update({ h3Fallback: value === 'none' ? '' : value })
-                            }
-                          />
-                        </Form.Item>
-                        <Form.Item
-                          label={vetroffLabel('quicHandshakeTimeout')}
-                          extra={vetroffLabel('quicHandshakeTimeoutHint')}
-                        >
-                          <Input
-                            value={String(settings.quicHandshakeTimeout ?? '')}
-                            onChange={(e) =>
-                              update({ quicHandshakeTimeout: e.target.value.trim() })
-                            }
-                            placeholder={vetroffLabel('automatic')}
-                          />
-                        </Form.Item>
-                      </>
-                    )}
-                    {(!info?.reality || !!settings.caCert) && (
-                      <Form.Item label={vetroffLabel('caCert')}>
-                        <Input
-                          value={String(settings.caCert ?? '')}
-                          onChange={(e) => update({ caCert: e.target.value })}
-                          placeholder="/etc/ssl/vetroff/ca.pem"
-                        />
-                      </Form.Item>
-                    )}
-                    {(info?.allowBrowser || !!settings.browserProfile) && (
-                      <Form.Item label={vetroffLabel('browserProfile')}>
-                        <Select
-                          value={String(settings.browserProfile || 'none')}
-                          onChange={(value) =>
-                            update({ browserProfile: value === 'none' ? '' : value })
-                          }
-                          options={[
-                            { value: 'none', label: vetroffLabel('automatic') },
-                            ...(info?.allowBrowser ? VETROFF_FIREFOX_OPTIONS : []),
-                          ]}
-                        />
-                      </Form.Item>
-                    )}
-                  </>
-                ),
-              },
-            ]}
-          />
-        </>
+        <VetroffOutboundEditor settings={settings} update={update} />
       ) : protocol === 'openflux' ? (
         <>
           <OpenFluxOutboundEditor settings={settings} update={update} />

@@ -32,9 +32,18 @@ export function vetroffLinkInfo(link: string) {
         data.reality !== undefined)
     )
       return null;
+    const h3 = transport.startsWith('h3-');
+    const bondUDP = data.bond_udp === true;
+    if (data.bond_udp !== undefined && typeof data.bond_udp !== 'boolean') return null;
+    if (bondUDP && data.bond !== true) return null;
+    if (data.h3_fallback !== undefined && !['none', 'h2'].includes(data.h3_fallback)) return null;
+    if (data.h3_fallback === 'h2' && !h3 && transport !== 'vat') return null;
     if (
       transport === 'vat' &&
       (data.bond !== true ||
+        bondUDP ||
+        data.h3_fallback === 'none' ||
+        data.tls === 'nss' ||
         data.security === 'reality' ||
         data.browser_profile ||
         data.padding ||
@@ -56,6 +65,9 @@ export function vetroffLinkInfo(link: string) {
       allowQUIC:
         transport.startsWith('h3-') && data.tls === 'go' && !firefox && data.security !== 'reality',
       bond: data.bond === true,
+      bondUDP,
+      fallback: h3 ? (data.h3_fallback as 'none' | 'h2' | undefined) : undefined,
+      servers: Array.isArray(data.servers) ? data.servers.length : 0,
     };
   } catch {
     return null;
@@ -69,7 +81,8 @@ export function vetroffLinkChange(link: string) {
   return {
     link,
     ...(!info.allowBrowser && { browserProfile: '' }),
-    ...(!info.allowQUIC && { h3Fallback: '', quicHandshakeTimeout: '' }),
-    ...(info.bond && { enableUDP: false, udpStream: false }),
+    ...((!info.allowQUIC || info.fallback) && { h3Fallback: '' }),
+    ...(!info.allowQUIC && { quicHandshakeTimeout: '' }),
+    ...(info.bond && { enableUDP: info.bondUDP, udpStream: info.bondUDP }),
   };
 }
