@@ -963,12 +963,12 @@ func vetroffH3Listener(ib *model.Inbound) *model.Inbound {
 	if err := json.Unmarshal([]byte(ib.Settings), &settings); err != nil {
 		return nil
 	}
-	if settings.Vetroff != nil && !settings.Vetroff.HTTP3 {
+	if settings.Vetroff == nil || !settings.Vetroff.HTTP3 {
 		return nil
 	}
 	clone := *ib
 	clone.Protocol, clone.Settings = model.Hysteria, "{}"
-	if settings.Vetroff != nil && settings.Vetroff.H3Listen != "" {
+	if settings.Vetroff.H3Listen != "" {
 		host, port, err := net.SplitHostPort(settings.Vetroff.H3Listen)
 		if err != nil {
 			return nil

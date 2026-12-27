@@ -45,7 +45,7 @@ func nodeRouteIsUDP(inbound *model.Inbound) bool {
 			} `json:"vetroff"`
 		}
 		if json.Unmarshal([]byte(inbound.Settings), &settings) == nil {
-			return strings.HasPrefix(settings.Vetroff.Transport, "h3-")
+			return settings.Vetroff.Transport == "vat" || strings.HasPrefix(settings.Vetroff.Transport, "h3-")
 		}
 	}
 	return false

@@ -229,7 +229,7 @@ func TestOfficialTrustTunnelReleaseVersionAndIntegrity(t *testing.T) {
 		{"1.10.0", "1.9.9", true},
 		{"2.0.0", "1.99.99", true},
 	} {
-		if got := trustTunnelBaseVersionNewer(tc.a, tc.b); got != tc.want {
+		if got := externalBaseVersionNewer(tc.a, tc.b); got != tc.want {
 			t.Fatalf("compare %q with %q = %v", tc.a, tc.b, got)
 		}
 	}

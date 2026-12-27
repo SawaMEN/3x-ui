@@ -171,7 +171,7 @@ func TestVetroffAutomaticTransportAndNodeSelection(t *testing.T) {
 		{`{"transport":"h3-post","http3":false}`, false, true, "auto"},
 		{`{"transport":"wss","h3Listen":"127.0.0.1:9443"}`, false, true, "auto"},
 		{`{"transport":"h2-connect","http3":true,"browserProfile":"none"}`, false, true, "none"},
-		{`{"transport":"h2-connect","http3":false}`, true, false, ""},
+		{`{"transport":"h2-connect","http3":false}`, true, false, "auto"},
 	} {
 		ib := &model.Inbound{Protocol: model.VetroffProxy, Port: 18443, Settings: `{"clients":[],"custom":"keep","vetroff":` + tc.config + `}`}
 		previous := ""

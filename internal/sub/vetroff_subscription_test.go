@@ -73,7 +73,7 @@ func decodeVetroffProfile(t *testing.T, link string) map[string]any {
 		t.Fatalf("lost client settings: %s", raw)
 	}
 	if profile["adaptive_padding"] != true || profile["adaptive_fragmentation"] != true || profile["traffic_shaping"] != true || profile["timing_jitter"] != "2ms" || profile["probe_key"] != base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("k", 32))) {
-		t.Fatal("lost VetroffProxy 0.1.6 subscription settings")
+		t.Fatal("lost VetroffProxy 0.1.7 subscription settings")
 	}
 	return profile
 }
@@ -93,7 +93,7 @@ func TestVetroffHTTPSubscriptionAndNativeBinary(t *testing.T) {
 
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/sub/"+subID+"?format=all", nil)
-			req.Header.Set("User-Agent", "VetroffProxy/0.1.6")
+			req.Header.Set("User-Agent", "VetroffProxy/0.1.7")
 			router.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("subscription: %d %s", rec.Code, rec.Body.String())

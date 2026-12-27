@@ -52,7 +52,7 @@ func TestVetroffConfigurationAndLink(t *testing.T) {
 	if err := json.Unmarshal(raw, &conf); err != nil {
 		t.Fatal(err)
 	}
-	if conf["listen"] != "0.0.0.0:8443" || conf["h3_listen"] != conf["listen"] {
+	if conf["listen"] != "0.0.0.0:8443" || conf["h3_listen"] != nil {
 		t.Fatalf("listeners: %s", raw)
 	}
 	usersPath := conf["users_file"].(string)
@@ -335,7 +335,7 @@ func TestOfficialVetroffBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	version, err := binaryVersion(t.Context(), filepath.Join(folder, "vetroff-necko/vetroff"), []string{"version"})
-	if err != nil || version != lock.Version {
+	if err != nil || version != lock.Version || vetroffBundleVersion(filepath.Join(folder, "vetroff-necko")) != version {
 		t.Fatalf("official release: %s, %v", version, err)
 	}
 }
@@ -346,7 +346,7 @@ func TestVetroffBinaryInstallUpdateAndDigestFailure(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv("XUI_BIN_FOLDER", dir)
-	version := "0.1.0"
+	version := "0.1.6"
 	var archive []byte
 	badDigest := false
 	makeArchive := func() {
@@ -390,6 +390,11 @@ func TestVetroffBinaryInstallUpdateAndDigestFailure(t *testing.T) {
 	if status := binaryStatus(t.Context(), model.VetroffProxy, true); status.Installed {
 		t.Fatal("optional VetroffProxy preinstalled")
 	}
+	if err := Update(t.Context(), model.VetroffProxy); err == nil {
+		t.Fatal("installed an obsolete VetroffProxy release")
+	}
+	version = pinnedVetroffRelease(t).Version
+	makeArchive()
 	if err := Update(t.Context(), model.VetroffProxy); err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +419,7 @@ func TestVetroffBinaryInstallUpdateAndDigestFailure(t *testing.T) {
 	}
 	assertNoVetroffStages(t, dir)
 	status = binaryStatus(t.Context(), model.VetroffProxy)
-	if status.Version != "0.1.0" {
+	if status.Version != pinnedVetroffRelease(t).Version {
 		t.Fatalf("working installation lost: %+v", status)
 	}
 	badDigest = false
@@ -472,6 +477,7 @@ func TestVetroffAllTransportProfilesAndServerOptions(t *testing.T) {
 			options := DefaultVetroffSettings()
 			options.AutoTLS = false
 			options.Transport = transport
+			options.HTTP3 = strings.HasPrefix(transport, "h3-")
 			options.BrowserProfile = "auto"
 			options.ProtocolPolicy = "strict"
 			options.MaxConnections = 123
@@ -716,6 +722,7 @@ func TestVetroffInterruptedInstallRecoversPreviousRuntime(t *testing.T) {
 func TestVetroffH3DiscoveryAdvertisesActualUDPPort(t *testing.T) {
 	t.Setenv("XUI_BIN_FOLDER", t.TempDir())
 	options := DefaultVetroffSettings()
+	options.HTTP3 = true
 	options.Transport, options.H3Listen, options.BondHub = "h3-connect", "127.0.0.1:19443", true
 	inst := Instance{ID: 833, Protocol: model.VetroffProxy, Port: 18443, Settings: Settings{Hostname: "vpn.example.com", Vetroff: &options}}
 	folder := filepath.Join(directory(), "cert-test")

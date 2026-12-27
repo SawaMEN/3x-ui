@@ -39,21 +39,11 @@ func prepareVetroff(ib *model.Inbound, previous string) error {
 		settings.Vetroff = &defaults
 	}
 	v := settings.Vetroff
-	// Old subscriptions remain v1. New inbounds opt in to profile
-	// selection and only bind HTTP/3 when requested.
-	if previous == "" {
-		var input map[string]json.RawMessage
-		if raw := original["vetroff"]; raw != nil {
-			if err := json.Unmarshal(raw, &input); err != nil {
-				return err
-			}
-		}
-		if input["browserProfile"] == nil {
-			v.BrowserProfile = "auto"
-		}
-		if input["http3"] == nil {
-			v.HTTP3 = v.H3Listen != ""
-		}
+	if v.BrowserProfile == "" {
+		v.BrowserProfile = "auto"
+	}
+	if v.H3Listen != "" {
+		v.HTTP3 = true
 	}
 	if v.Transport == "vat" {
 		// Both listeners must terminate on one authenticated Bond session.

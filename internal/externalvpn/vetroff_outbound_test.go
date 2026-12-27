@@ -24,7 +24,7 @@ func TestVetroffQUICClientOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(vetroffQUICOptions(settings)) != 0 {
-		t.Fatal("legacy profile gained new CLI arguments")
+		t.Fatal("unset overrides gained CLI arguments")
 	}
 	settings.H3Fallback = "h2"
 	settings.QUICHandshakeTimeout = "2s"
@@ -64,14 +64,13 @@ func TestVetroffQUICClientOptions(t *testing.T) {
 	}
 }
 
-func TestVetroff011OutboundValidation(t *testing.T) {
+func TestVetroffExtensionValidation(t *testing.T) {
 	const link = `{"v":1,"servers":["https://a.example"],"username":"alice","password":"test-password","transport":"h2-post","protocol_policy":"strict","adaptive_padding":true,"adaptive_fragmentation":true,"traffic_shaping":true,"timing_jitter":"2ms","probe_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"}`
 	settings := OutboundSettings{Link: vetroffOutboundTestLink(link), BrowserProfile: "firefox-158"}
 	if err := validateVetroffOutbound(settings); err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct{ name, old, replacement string }{
-		{"initial and adaptive padding", `"adaptive_padding":true`, `"adaptive_padding":true,"padding":true`},
 		{"fragmentation without padding", `"adaptive_padding":true`, `"adaptive_padding":false`},
 		{"zero jitter", `"2ms"`, `"0s"`},
 		{"excessive jitter", `"2ms"`, `"6ms"`},

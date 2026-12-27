@@ -16,10 +16,12 @@ import (
 	"unicode/utf8"
 )
 
-// The new QUIC options are local to the client and are not part of the link.
+// Local overrides must agree with the policy embedded in the link.
 func vetroffQUICOptions(s OutboundSettings) []string {
 	var args []string
-	if s.H3Fallback == "h2" {
+	if s.H3Fallback == "none" {
+		args = append(args, "--h3-fallback", "none")
+	} else if s.H3Fallback == "h2" {
 		args = append(args, "--engine", "builtin", "--quic-backend", "quic-go", "--h3-fallback", "h2")
 	}
 	if s.QUICHandshakeTimeout != "" {
@@ -32,7 +34,7 @@ func validateVetroffQUICOptions(s OutboundSettings, transport, tlsBackend string
 	if s.H3Fallback != "" && s.H3Fallback != "none" && s.H3Fallback != "h2" {
 		return fmt.Errorf("invalid VetroffProxy HTTP/3 fallback option")
 	}
-	if s.H3Fallback != "h2" && s.QUICHandshakeTimeout == "" {
+	if s.H3Fallback == "" && s.QUICHandshakeTimeout == "" {
 		return nil
 	}
 	if (transport != "h3-connect" && transport != "h3-post") || tlsBackend != "go" ||
@@ -100,6 +102,8 @@ func validateVetroffOutbound(s OutboundSettings) error {
 		Encryption            string   `json:"encryption"`
 		Balance               string   `json:"balance"`
 		Bond                  bool     `json:"bond"`
+		BondUDP               bool     `json:"bond_udp"`
+		H3Fallback            string   `json:"h3_fallback"`
 		Discover              bool     `json:"discover"`
 		Pipeline              string   `json:"pipeline"`
 		Padding               bool     `json:"padding"`
@@ -126,7 +130,7 @@ func validateVetroffOutbound(s OutboundSettings) error {
 		}
 		policy = *profile.ProtocolPolicy
 	}
-	if err := validateVetroffExtensions(profile.Padding, profile.AdaptivePadding, profile.AdaptiveFragmentation, profile.TrafficShaping, profile.TimingJitter, profile.ProbeKey, policy); err != nil {
+	if err := validateVetroffExtensions(profile.AdaptivePadding, profile.AdaptiveFragmentation, profile.TrafficShaping, profile.TimingJitter, profile.ProbeKey, policy); err != nil {
 		return err
 	}
 	for _, name := range []string{"security", "browser_profile", "reality"} {
@@ -144,7 +148,7 @@ func validateVetroffOutbound(s OutboundSettings) error {
 			// Links may only carry client identity fields. The installed
 			// core must also verify native support before startup.
 			r := profile.Reality
-			if r == nil || vetroffObjectFields(seen["reality"]) == nil || len(profile.Servers) != 1 || profile.Bond || profile.Discover ||
+			if r == nil || vetroffObjectFields(seen["reality"]) == nil || profile.Discover ||
 				profile.SNI != "" || profile.Pin != "" || profile.Transport == "wss" || profile.TLSBackend == "go" || s.CACert != "" ||
 				!vetroffSNI(r.ServerName) || strings.ToLower(r.ServerName) != r.ServerName {
 				return fmt.Errorf("%s", bad)
@@ -186,9 +190,19 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	if _, err := vetroffServers(profile.Servers[0], profile.Servers[1:]); err != nil {
 		return fmt.Errorf("%s", bad)
 	}
+	if profile.BondUDP && !profile.Bond || bytes.Equal(seen["bond_udp"], []byte("null")) || bytes.Equal(seen["h3_fallback"], []byte("null")) {
+		return fmt.Errorf("%s", bad)
+	}
+	if profile.H3Fallback != "" {
+		if profile.H3Fallback != "none" && profile.H3Fallback != "h2" ||
+			profile.H3Fallback == "h2" && profile.Transport != "vat" && !strings.HasPrefix(profile.Transport, "h3-") ||
+			s.H3Fallback != "" && s.H3Fallback != profile.H3Fallback {
+			return fmt.Errorf("invalid or conflicting VetroffProxy HTTP/3 recovery policy")
+		}
+	}
 	switch profile.Transport {
 	case "vat":
-		if !profile.Bond || s.H3Fallback == "h2" || s.QUICHandshakeTimeout != "" || profile.Security == "reality" || profile.BrowserProfile != "" {
+		if !profile.Bond || profile.BondUDP || profile.Padding || profile.AdaptivePadding || profile.TLSBackend == "nss" || profile.H3Fallback == "none" || s.H3Fallback != "" || s.QUICHandshakeTimeout != "" || profile.Security == "reality" || profile.BrowserProfile != "" {
 			return fmt.Errorf("%s", bad)
 		}
 	case "", "h2-connect", "h2-post", "h3-connect", "h3-post", "wss", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up":
@@ -218,7 +232,7 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	if (profile.Version == 1 && strings.HasPrefix(profile.Transport, "h3-") && profile.TLSBackend == "nss") ||
 		(policy == "strict" && (profile.Bond || profile.Discover)) ||
 		(profile.Discover && (!profile.Bond || len(profile.Servers) != 1)) ||
-		(profile.Bond && (profile.Transport != "vat" && !profile.Discover && len(profile.Servers) < 2 || profile.Padding || profile.AdaptivePadding || profile.Balance == "adaptive" || s.EnableUDP)) {
+		(profile.Bond && (profile.Transport != "vat" && !profile.Discover && len(profile.Servers) < 2 || profile.Balance == "adaptive" || s.EnableUDP && !profile.BondUDP)) {
 		return fmt.Errorf("%s", bad)
 	}
 	if err := validateVetroffQUICOptions(s, profile.Transport, profile.TLSBackend); err != nil {

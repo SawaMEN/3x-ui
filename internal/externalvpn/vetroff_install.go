@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,23 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/config"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 )
+
+const minVetroffVersion = "0.1.7"
+
+func vetroffBundleVersion(dir string) string {
+	file, err := os.Open(filepath.Join(dir, "nss-build.json"))
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	var info struct {
+		Version string `json:"version"`
+	}
+	if json.NewDecoder(io.LimitReader(file, 1<<20)).Decode(&info) != nil || !trustTunnelOfficialTag.MatchString(info.Version) {
+		return ""
+	}
+	return normalizeReleaseVersion(info.Version)
+}
 
 func installVetroff(ctx context.Context) error {
 	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
@@ -31,6 +49,9 @@ func installVetroff(ctx context.Context) error {
 	release, err := fetchLatestRelease(ctx, spec)
 	if err != nil {
 		return err
+	}
+	if externalBaseVersionNewer(minVetroffVersion, release.TagName) {
+		return fmt.Errorf("VetroffProxy requires version %s or newer", minVetroffVersion)
 	}
 	asset, err := pickReleaseAsset(spec, release, runtime.GOARCH)
 	if err != nil {
