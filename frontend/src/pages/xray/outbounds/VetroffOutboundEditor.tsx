@@ -21,6 +21,7 @@ export default function VetroffOutboundEditor({
     <>
       <Form.Item label={label('link')} extra={label('linkHint')}>
         <Input.Password
+          aria-label={label('link')}
           value={String(settings.link ?? '')}
           onChange={(e) => update(vetroffLinkChange(e.target.value.trim()))}
           placeholder="vetroff://..."
@@ -36,9 +37,7 @@ export default function VetroffOutboundEditor({
           type="info"
           showIcon
           description={[
-            info.servers
-              ? t('pages.inbounds.form.vetroffOptions.serverCount', { total: info.servers })
-              : undefined,
+            t('pages.inbounds.form.vetroffOptions.serverCount', { total: info.servers }),
             label('transportNames.' + info.transport),
             info.reality ? 'REALITY' : 'TLS',
             info.browser,

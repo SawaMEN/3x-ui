@@ -28,22 +28,15 @@ const pin = z
     message('invalidPin'),
   )
   .default('');
+export function vetroffOrigin(raw: string): string | undefined {
+  if (!/^https:\/\/[^/?#@\s\\]+\/?$/.test(raw) || /:\/?$/.test(raw) || !URL.canParse(raw)) return;
+  const u = new URL(raw);
+  if (u.port !== '0' && u.pathname === '/') return u.origin;
+}
 const origin = z
   .string()
   .trim()
-  .refine((raw) => {
-    if (!/^https:\/\/[^/?#@\s]+\/?$/.test(raw) || !URL.canParse(raw)) return false;
-    const u = new URL(raw);
-    return (
-      u.protocol === 'https:' &&
-      u.port !== '0' &&
-      !u.username &&
-      !u.password &&
-      (!u.pathname || u.pathname === '/') &&
-      !u.search &&
-      !u.hash
-    );
-  }, message('invalidOrigin'));
+  .refine((value) => !!vetroffOrigin(value), message('invalidOrigin'));
 const optionalOrigin = z.union([z.literal(''), origin]).default('');
 export const VetroffOptionsSchema = z
   .object({
@@ -119,8 +112,8 @@ export const VetroffOptionsSchema = z
     }
     const seen = new Set<string>();
     for (const raw of [v.publicServer, ...v.fallbackServers]) {
-      if (!raw || !URL.canParse(raw)) continue;
-      const origin = new URL(raw).origin;
+      const origin = vetroffOrigin(raw);
+      if (!origin) continue;
       if (seen.has(origin)) issue(['fallbackServers'], 'duplicateServer');
       seen.add(origin);
     }
@@ -128,8 +121,8 @@ export const VetroffOptionsSchema = z
     if (v.nodes.length && v.nodes.every((n) => n.disabled))
       issue(['nodes', 0, 'disabled'], 'activeNode');
     v.nodes.forEach(({ url }, i) => {
-      if (!URL.canParse(url)) return;
-      const origin = new URL(url).origin;
+      const origin = vetroffOrigin(url);
+      if (!origin) return;
       if (seen.has(origin)) issue(['nodes', i, 'url'], 'duplicateServer');
       seen.add(origin);
     });

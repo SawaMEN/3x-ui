@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { vetroffLinkInfo, vetroffLinkChange } from '@/lib/xray/vetroff-profile';
 import { createDefaultInboundSettings } from '@/lib/xray/inbound-defaults';
 import { VetroffInboundSettingsSchema } from '@/schemas/protocols/inbound/external-vpn';
+import VetroffOutboundEditor from '@/pages/xray/outbounds/VetroffOutboundEditor';
 import { VetroffFields } from '@/pages/inbounds/form/protocols/vetroff';
 import { VetroffOptionsSchema } from '@/schemas/protocols/inbound/vetroff';
 import { chooseSelectOption, renderWithProviders } from './test-utils';
@@ -277,12 +278,39 @@ describe('Vetroff outbound link settings', () => {
   function makeLink(fields: Record<string, unknown>) {
     return (
       'vetroff://' +
-      btoa(JSON.stringify({ username: 'alice', password: 'private-value', ...fields }))
+      btoa(
+        JSON.stringify({
+          username: 'alice',
+          password: 'private-value',
+          servers: ['https://vpn.test'],
+          ...fields,
+        }),
+      )
         .replaceAll('+', '-')
         .replaceAll('/', '_')
         .replace(/=+$/, '')
     );
   }
+  it('shows a private outbound summary and flags incomplete or duplicate endpoints', () => {
+    const link = makeLink({ v: 1, transport: 'vat', bond: true });
+    const view = renderWithProviders(
+      <VetroffOutboundEditor settings={{ link }} update={() => {}} />,
+    );
+    expect(screen.getByLabelText('Connection link').getAttribute('type')).toBe('password');
+    expect(screen.getByText(/Servers · 1 .*VAT/)).toBeTruthy();
+    expect(view.container.textContent).not.toContain('private-value');
+    expect(view.container.textContent).not.toContain('alice');
+    expect(view.container.textContent).not.toContain(link);
+    for (const bad of [
+      { servers: [] },
+      { servers: ['https://A.test', 'https://a.test:443/'] },
+      { servers: ['https://user@a.test'] },
+      { password: '' },
+      { bond: true },
+      { discover: true },
+    ])
+      expect(vetroffLinkInfo(makeLink({ v: 1, ...bad }))).toBeNull();
+  });
   it('keeps VAT transport selection automatic and disables UDP relay', () => {
     const link = makeLink({ v: 1, transport: 'vat', bond: true });
     expect(vetroffLinkInfo(link)).toMatchObject({
@@ -315,7 +343,7 @@ describe('Vetroff outbound link settings', () => {
       allowQUIC: false,
       bond: false,
       bondUDP: false,
-      servers: 0,
+      servers: 1,
       fallback: undefined,
     });
     expect(vetroffLinkChange(link)).toEqual({
@@ -326,7 +354,7 @@ describe('Vetroff outbound link settings', () => {
     });
     const h3 = makeLink({ v: 1, transport: 'h3-connect', tls: 'go' });
     expect(vetroffLinkChange(h3)).toEqual({ link: h3, browserProfile: '' });
-    const bond = makeLink({ v: 1, bond: true });
+    const bond = makeLink({ v: 1, bond: true, discover: true });
     expect(vetroffLinkChange(bond)).toMatchObject({ enableUDP: false, udpStream: false });
   });
   it('imports Bond UDP and respects link-level recovery settings', () => {
@@ -335,6 +363,7 @@ describe('Vetroff outbound link settings', () => {
       transport: 'h3-connect',
       tls: 'go',
       bond: true,
+      discover: true,
       bond_udp: true,
       h3_fallback: 'h2',
     });

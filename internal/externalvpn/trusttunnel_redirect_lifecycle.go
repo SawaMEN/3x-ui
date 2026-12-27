@@ -39,7 +39,7 @@ func trustTunnelRedirectMode(ctx context.Context) (bool, error) {
 	if strings.Contains(version, "-xui.") {
 		return false, nil
 	}
-	if !trustTunnelOfficialTag.MatchString("v" + version) {
+	if !externalStableTag.MatchString("v" + version) {
 		return false, fmt.Errorf("unsupported TrustTunnel version %q", version)
 	}
 	return true, nil

@@ -20,6 +20,32 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 )
 
+// Each native test owns a fresh panel database, including when a previous
+// test has closed its database handle. Exercise the normal revision checks.
+func initVetroffTestDB(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XUI_DB_FOLDER", dir)
+	dbtest.InitDB(t, filepath.Join(dir, "x-ui.db"))
+}
+
+func saveVetroffTestInbound(t *testing.T, inst Instance) Instance {
+	t.Helper()
+	saved, err := json.Marshal(inst.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := model.Inbound{Id: inst.ID, Tag: inst.Tag, Protocol: inst.Protocol, Enable: true, Listen: inst.Listen, Port: inst.Port, Settings: string(saved)}
+	if err := database.GetDB().Save(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	inst, err = FromInbound(&row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inst
+}
+
 func vatInstance(t *testing.T, dir string) Instance {
 	t.Helper()
 	t.Setenv("XUI_BIN_FOLDER", dir)
@@ -112,21 +138,8 @@ func TestVetroffVATNative(t *testing.T) {
 	}
 	dir := t.TempDir()
 	inst := vatInstance(t, dir)
-	// Exercise the same revision and authorization checks as a saved inbound.
-	t.Setenv("XUI_DB_FOLDER", dir)
-	dbtest.InitDB(t, filepath.Join(dir, "x-ui.db"))
-	saved, err := json.Marshal(inst.Settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := model.Inbound{Id: inst.ID, Tag: inst.Tag, Protocol: inst.Protocol, Enable: true, Listen: inst.Listen, Port: inst.Port, Settings: string(saved)}
-	if err := database.GetDB().Create(&row).Error; err != nil {
-		t.Fatal(err)
-	}
-	inst, err = FromInbound(&row)
-	if err != nil {
-		t.Fatal(err)
-	}
+	initVetroffTestDB(t)
+	inst = saveVetroffTestInbound(t, inst)
 	if err := os.Symlink(bundle, filepath.Join(dir, "vetroff-bundle")); err != nil {
 		t.Fatal(err)
 	}

@@ -32,7 +32,7 @@ import (
 const maxExternalVPNArchiveSize int64 = 256 << 20
 
 // Stable official tags only; a local patched suffix is not an upstream release.
-var trustTunnelOfficialTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+var externalStableTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 var (
 	externalVPNHTTPClient     = &http.Client{Timeout: 30 * time.Second}
@@ -570,7 +570,7 @@ func copyExtractedBinary(path string, source io.Reader) error {
 
 // Verify both architecture assets before exposing an official update.
 func validateOfficialTrustTunnelRelease(spec releaseSpec, release githubRelease) error {
-	if !trustTunnelOfficialTag.MatchString(release.TagName) {
+	if !externalStableTag.MatchString(release.TagName) {
 		return errors.New("TrustTunnel release is not an official stable version tag")
 	}
 	for _, arch := range []string{"amd64", "arm64"} {

@@ -55,6 +55,8 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 	options.HTTP3 = true
 	options.AllowPrivate = true
 	inst.Settings.Vetroff = &options
+	initVetroffTestDB(t)
+	inst = saveVetroffTestInbound(t, inst)
 	manager := &Manager{procs: map[int]*running{}, lastErrors: map[int]string{}}
 	t.Cleanup(manager.StopAll)
 	if err := manager.Ensure(inst); err != nil {
@@ -74,7 +76,8 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 	t.Run("bind-collision-preserves-active-server", func(t *testing.T) {
 		previous := manager.procs[inst.ID]
 		duplicate := inst
-		duplicate.ID = 85
+		duplicate.ID, duplicate.Tag = 85, "stage8-collision"
+		duplicate = saveVetroffTestInbound(t, duplicate)
 		if err := manager.Ensure(duplicate); err == nil {
 			t.Fatal("occupied native listener accepted")
 		}
@@ -160,11 +163,12 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 				copyOptions.ProbeKey = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
 			}
 			if test.adaptive || test.bond {
+				current = saveVetroffTestInbound(t, current)
 				if err := manager.Ensure(current); err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() {
-					if err := manager.Ensure(inst); err != nil {
+					if err := manager.Ensure(saveVetroffTestInbound(t, inst)); err != nil {
 						t.Error(err)
 					}
 				})

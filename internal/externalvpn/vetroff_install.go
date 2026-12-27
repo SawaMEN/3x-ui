@@ -27,7 +27,7 @@ func vetroffBundleVersion(dir string) string {
 	var info struct {
 		Version string `json:"version"`
 	}
-	if json.NewDecoder(io.LimitReader(file, 1<<20)).Decode(&info) != nil || !trustTunnelOfficialTag.MatchString(info.Version) {
+	if json.NewDecoder(io.LimitReader(file, 1<<20)).Decode(&info) != nil || !externalStableTag.MatchString(info.Version) {
 		return ""
 	}
 	return normalizeReleaseVersion(info.Version)
@@ -50,7 +50,7 @@ func installVetroff(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if externalBaseVersionNewer(minVetroffVersion, release.TagName) {
+	if !externalStableTag.MatchString(release.TagName) || externalBaseVersionNewer(minVetroffVersion, release.TagName) {
 		return fmt.Errorf("VetroffProxy requires version %s or newer", minVetroffVersion)
 	}
 	asset, err := pickReleaseAsset(spec, release, runtime.GOARCH)

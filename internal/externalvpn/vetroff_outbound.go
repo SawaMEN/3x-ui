@@ -19,9 +19,10 @@ import (
 // Local overrides must agree with the policy embedded in the link.
 func vetroffQUICOptions(s OutboundSettings) []string {
 	var args []string
-	if s.H3Fallback == "none" {
+	switch s.H3Fallback {
+	case "none":
 		args = append(args, "--h3-fallback", "none")
-	} else if s.H3Fallback == "h2" {
+	case "h2":
 		args = append(args, "--engine", "builtin", "--quic-backend", "quic-go", "--h3-fallback", "h2")
 	}
 	if s.QUICHandshakeTimeout != "" {
