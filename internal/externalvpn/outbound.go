@@ -574,7 +574,8 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 		if s.CACert != "" {
 			profileArgs = append(profileArgs, "--ca-cert", s.CACert)
 		}
-		if err := checkVetroffConfig(parent, command, profileArgs...); err != nil {
+		var runtimeProfile vetroffRuntimeProfile
+		if err := checkVetroffRuntime(parent, command, &runtimeProfile, profileArgs...); err != nil {
 			cancel()
 			return err
 		}
@@ -585,9 +586,16 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 		}
 		if s.EnableUDP {
 			args = append(args, "--enable-udp")
+		} else {
+			// A bond_udp link otherwise enables both UDP and streaming implicitly.
+			args = append(args, "--enable-udp=false")
 		}
 		if s.UDPStream {
 			args = append(args, "--udp-stream")
+		}
+		// VAT manages its own scheduling.
+		if runtimeProfile.Bond && runtimeProfile.Transport != "vat" {
+			args = append(args, "--bond-adaptive", "--bond-autotune", "--bond-traffic", "auto")
 		}
 		args = append(args, vetroffQUICOptions(s)...)
 		proc.cmd = exec.CommandContext(ctx, command, args...)

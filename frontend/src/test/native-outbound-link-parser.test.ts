@@ -11,6 +11,26 @@ describe('native outbound link import', () => {
     });
   });
 
+  it('imports Bond UDP only when the link allows it', () => {
+    for (const allowed of [true, false]) {
+      const profile = {
+        v: 1,
+        bond: true,
+        bond_udp: allowed,
+        servers: ['https://a.example', 'https://b.example'],
+        username: 'User',
+        password: 'CaseSensitive',
+      };
+      const link =
+        'vetroff://' +
+        btoa(JSON.stringify(profile)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+      expect(parseNativeOutboundLink(link)).toMatchObject({
+        protocol: 'vetroff',
+        settings: { link, enableUDP: allowed, udpStream: allowed },
+      });
+    }
+  });
+
   it('imports AnyTLS credentials, uTLS, SNI and TLS options without Xray conversion', () => {
     expect(
       parseNativeOutboundLink(

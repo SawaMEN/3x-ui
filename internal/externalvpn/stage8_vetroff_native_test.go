@@ -52,8 +52,11 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 	inst.Settings.Certificate = cert
 	inst.Settings.PrivateKey = key
 	options := DefaultVetroffSettings()
+	options.HTTP3 = true
 	options.AllowPrivate = true
 	inst.Settings.Vetroff = &options
+	initVetroffTestDB(t)
+	inst = saveVetroffTestInbound(t, inst)
 	manager := &Manager{procs: map[int]*running{}, lastErrors: map[int]string{}}
 	t.Cleanup(manager.StopAll)
 	if err := manager.Ensure(inst); err != nil {
@@ -73,7 +76,8 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 	t.Run("bind-collision-preserves-active-server", func(t *testing.T) {
 		previous := manager.procs[inst.ID]
 		duplicate := inst
-		duplicate.ID = 85
+		duplicate.ID, duplicate.Tag = 85, "stage8-collision"
+		duplicate = saveVetroffTestInbound(t, duplicate)
 		if err := manager.Ensure(duplicate); err == nil {
 			t.Fatal("occupied native listener accepted")
 		}
@@ -121,12 +125,13 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 	t.Cleanup(func() { KeepOutbounds(nil); outboundPlans = oldPlans; outboundProcesses = oldProcesses })
 	for _, test := range []struct {
 		name, transport string
-		adaptive        bool
+		adaptive, bond  bool
 	}{
 		{name: "h2-connect", transport: "h2-connect"},
 		{name: "wss", transport: "wss"},
 		{name: "firefox-162-xhttp", transport: "xhttp-stream-up"},
 		{name: "h3-connect", transport: "h3-connect"},
+		{name: "bond-udp", transport: "h2-connect", bond: true},
 		{name: "adaptive-probe-firefox", transport: "h2-post", adaptive: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -142,22 +147,31 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 				copyOptions.TLSBackend = "go"
 			}
 			settings := map[string]any{"enableUDP": true, "caCert": cert}
+			if test.bond {
+				copyOptions.Bond, copyOptions.BondHub, copyOptions.Discover = true, true, true
+				copyOptions.PublicServer = "https://" + inst.Bind()
+				copyOptions.Padding, copyOptions.AdaptivePadding = true, true
+				settings["udpStream"] = true
+			}
 			if test.adaptive {
+				copyOptions.BrowserProfile = "firefox-158"
 				copyOptions.ProtocolPolicy = "strict"
 				copyOptions.AdaptivePadding = true
 				copyOptions.AdaptiveFragmentation = true
 				copyOptions.TrafficShaping = true
 				copyOptions.TimingJitter = "1ms"
 				copyOptions.ProbeKey = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+			}
+			if test.adaptive || test.bond {
+				current = saveVetroffTestInbound(t, current)
 				if err := manager.Ensure(current); err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() {
-					if err := manager.Ensure(inst); err != nil {
+					if err := manager.Ensure(saveVetroffTestInbound(t, inst)); err != nil {
 						t.Error(err)
 					}
 				})
-				settings["browserProfile"] = "firefox-158"
 			}
 			link, err := exportVetroffLink(current, "alice", "127.0.0.1", port)
 			if err != nil {
@@ -197,7 +211,7 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 			stage8SocksUDP(t, address, udp.LocalAddr().(*net.UDPAddr).Port)
 			// Reconciliation with identical settings must preserve the native server.
 			previous := manager.procs[inst.ID]
-			if !test.adaptive {
+			if !test.adaptive && !test.bond {
 				current = inst
 			}
 			if err := manager.Ensure(current); err != nil {
@@ -210,7 +224,11 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 	}
 	for _, field := range []string{"sni", "pin_sha256", "password"} {
 		t.Run("reject-"+field, func(t *testing.T) {
-			link, err := exportVetroffLink(inst, "alice", "127.0.0.1", port)
+			current := inst
+			h3 := options
+			h3.Transport, h3.TLSBackend = "h3-connect", "go"
+			current.Settings.Vetroff = &h3
+			link, err := exportVetroffLink(current, "alice", "127.0.0.1", port)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -222,10 +240,6 @@ func TestStage8VetroffNativePayload(t *testing.T) {
 			if err = json.Unmarshal(decoded, &profile); err != nil {
 				t.Fatal(err)
 			}
-			profile["tls"] = "go"
-			// Match the successful Go TLS H3 case above so rejection cannot be
-			// explained by an unsupported backend/transport combination.
-			profile["transport"] = "h3-connect"
 			switch field {
 			case "sni":
 				profile[field] = "wrong.example.test"

@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { vetroffLinkInfo, vetroffLinkChange } from '@/lib/xray/vetroff-profile';
 import { createDefaultInboundSettings } from '@/lib/xray/inbound-defaults';
 import { VetroffInboundSettingsSchema } from '@/schemas/protocols/inbound/external-vpn';
+import VetroffOutboundEditor from '@/pages/xray/outbounds/VetroffOutboundEditor';
 import { VetroffFields } from '@/pages/inbounds/form/protocols/vetroff';
 import { VetroffOptionsSchema } from '@/schemas/protocols/inbound/vetroff';
-import { chooseSelectOption, renderWithProviders } from './test-utils';
+import { chooseSelectOption, makeTestQueryClient, renderWithProviders } from './test-utils';
 
 function VetroffTestForm({ savedVAT = false }: { savedVAT?: boolean }) {
   const form = useForm({
@@ -24,6 +25,7 @@ function VetroffTestForm({ savedVAT = false }: { savedVAT?: boolean }) {
           publicServer: 'https://proxy.example.net',
           ...(savedVAT && {
             transport: 'vat',
+            tlsBackend: 'auto',
             http3: true,
             bond: true,
             bondHub: true,
@@ -46,6 +48,40 @@ function values() {
   return JSON.parse(screen.getByTestId('vetroff-settings').textContent || '{}');
 }
 describe('Vetroff automatic settings', () => {
+  it('limits automatic domain selection to the current node and preserves typed names', () => {
+    const queryClient = makeTestQueryClient();
+    queryClient.setDefaultOptions({ queries: { staleTime: Infinity } });
+    queryClient.setQueryData(
+      ['settings', 'managed-sni'],
+      [
+        { name: '*.test', source: 'panel', certFile: '/wild', keyFile: '/key' },
+        { name: 'expired.test', source: 'panel', certFile: '/old', keyFile: '/key', expiresAt: 1 },
+        { name: 'local.test', source: 'panel', certFile: '/cert', keyFile: '/key' },
+        { name: 'remote.test', source: 'remote', nodeId: 5, expiresAt: Date.now() / 1000 + 3600 },
+      ],
+    );
+    function NodeForm() {
+      const form = useForm({
+        defaultValues: {
+          nodeId: 0,
+          settings: { hostname: '', vetroff: VetroffOptionsSchema.parse({}) },
+        },
+      });
+      return (
+        <FormProvider {...form}>
+          <button onClick={() => form.setValue('nodeId', 5)}>Remote</button>
+          <button onClick={() => form.setValue('nodeId', 0)}>Local</button>
+          <VetroffFields />
+        </FormProvider>
+      );
+    }
+    renderWithProviders(<NodeForm />, { queryClient });
+    expect(screen.getByDisplayValue('local.test')).toBeTruthy();
+    fireEvent.click(screen.getByText('Remote'));
+    fireEvent.change(screen.getByDisplayValue('remote.test'), { target: { value: 'my.test' } });
+    fireEvent.click(screen.getByText('Local'));
+    expect(screen.getByDisplayValue('my.test')).toBeTruthy();
+  });
   it('accepts empty automatic paths or a complete explicit pair', () => {
     const defaults = VetroffInboundSettingsSchema.parse(createDefaultInboundSettings('vetroff'));
     expect(defaults.vetroff).toMatchObject({
@@ -78,7 +114,7 @@ describe('Vetroff automatic settings', () => {
       clients: [{ password: 'retained-client-password' }],
       vetroff: {
         transport: 'vat',
-        tlsBackend: 'nss',
+        tlsBackend: 'auto',
         http3: true,
         h3Listen: '',
         bond: true,
@@ -103,7 +139,7 @@ describe('Vetroff automatic settings', () => {
   });
   it('configures HTTP/3 without resetting manual certificates or unrelated settings', () => {
     renderWithProviders(<VetroffTestForm />);
-    expect(values().vetroff.browserProfile).toBe('none');
+    expect(values().vetroff.browserProfile).toBe('auto');
     const transportId = screen.getByRole('combobox', { name: 'Transport' }).id;
     chooseSelectOption(transportId, 'HTTP/3 CONNECT');
     expect(values()).toMatchObject({
@@ -128,13 +164,34 @@ describe('Vetroff automatic settings', () => {
       maxConnections: 1234,
     });
   });
+  it('reserves HTTP/2 only for a shared HTTP/3 listener and honors explicit opt-out', () => {
+    renderWithProviders(<VetroffTestForm />);
+    const transport = screen.getByRole('combobox', { name: 'Transport' }).id;
+    chooseSelectOption(transport, 'HTTP/3 CONNECT');
+    const fallback = screen.getByRole('combobox', { name: 'HTTP/3 fallback' }).id;
+    expect(screen.getByText('HTTP/3 → HTTP/2')).toBeTruthy();
+    chooseSelectOption(fallback, 'Off');
+    expect(values().vetroff.h3Fallback).toBe('none');
+    expect(screen.queryByText('HTTP/3 → HTTP/2')).toBeNull();
+    chooseSelectOption(fallback, 'HTTP/2');
+    fireEvent.click(screen.getByText('Server and transports'));
+    const listen = screen.getByLabelText('HTTP/3 IP:port (empty = inbound address)');
+    fireEvent.change(listen, { target: { value: '0.0.0.0:8444' } });
+    expect(values().vetroff.h3Fallback).toBe('');
+    expect(screen.queryByText('HTTP/3 → HTTP/2')).toBeNull();
+    fireEvent.change(listen, { target: { value: '' } });
+    expect(screen.getByText('HTTP/3 → HTTP/2')).toBeTruthy();
+    chooseSelectOption(transport, 'WebSocket (TLS)');
+    expect(screen.queryByRole('combobox', { name: 'HTTP/3 fallback' })).toBeNull();
+    expect(values().vetroff.http3).toBe(false);
+  });
   it('selects a compatible profile when switching transports', () => {
     renderWithProviders(<VetroffTestForm />);
     const transport = screen.getByRole('combobox', { name: 'Transport' }).id;
-    const profile = screen.getByRole('combobox', { name: 'Browser profile' }).id;
     chooseSelectOption(transport, 'HTTP/2 CONNECT (recommended)');
-    chooseSelectOption(profile, 'Automatic settings');
-    expect(screen.getByText(/v2 link and QR code include the Firefox 162.0.1/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Connection profile'));
+    const profile = screen.getByRole('combobox', { name: 'Browser profile' }).id;
+    expect(screen.getByText('Firefox 162.0.1')).toBeTruthy();
     chooseSelectOption(profile, 'Firefox 158');
     expect(values().vetroff.browserProfile).toBe('firefox-158');
     chooseSelectOption(transport, 'HTTP/3 POST');
@@ -143,12 +200,12 @@ describe('Vetroff automatic settings', () => {
       http3: true,
       tlsBackend: 'auto',
     });
-    expect(screen.getByText(/v1 link has no browser profile/)).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: 'Browser profile' })).toBeNull();
     chooseSelectOption(transport, 'XHTTP Stream Up');
     expect(values().vetroff).toMatchObject({ browserProfile: 'auto', http3: false });
-    expect(screen.getByText(/v2 link and QR code include the Firefox 162.0.1/)).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Browser profile' })).toBeTruthy();
   });
-  it('always shows certificate paths and preserves manual edits without a mode selector', () => {
+  it('opens the TLS section for explicit paths and preserves manual edits', () => {
     renderWithProviders(<VetroffTestForm />);
     expect(screen.queryByRole('combobox', { name: 'TLS certificate' })).toBeNull();
     const certificate = screen.getByPlaceholderText('/etc/ssl/vetroff/fullchain.pem');
@@ -201,6 +258,35 @@ describe('Vetroff automatic settings', () => {
       },
     });
   });
+  it('selects discovery and keeps combined padding and UDP on Bond', () => {
+    renderWithProviders(<VetroffTestForm />);
+    fireEvent.click(screen.getByText('Connection profile'));
+    fireEvent.click(screen.getByLabelText('Adaptive padding'));
+    fireEvent.click(screen.getByLabelText('Initial-record padding'));
+    fireEvent.click(screen.getByText('Multi-server and Bond'));
+    const role = screen.getByRole('combobox', { name: 'Server mode' });
+    chooseSelectOption(role.id, 'Bond · discover nodes');
+    expect(values().vetroff).toMatchObject({
+      bond: true,
+      bondHub: true,
+      discover: true,
+      padding: true,
+      adaptivePadding: true,
+      enableUDP: true,
+    });
+    chooseSelectOption(role.id, 'Single server or failover');
+    expect(values().vetroff).toMatchObject({ bond: false, bondHub: false, discover: false });
+  });
+  it('checks duplicate origins and invalid modes before submit', () => {
+    for (const bad of [
+      { fallbackServers: ['https://a.example', 'https://A.example:443/'] },
+      { publicServer: 'bad' },
+      { pin: 'bad' },
+      { bond: true, bondHub: true },
+      { bond: true, discover: true, bondHub: false },
+    ])
+      expect(VetroffOptionsSchema.safeParse(bad).success).toBe(false);
+  });
   it('clears dependent settings when adaptive padding is disabled', () => {
     renderWithProviders(<VetroffTestForm />);
     fireEvent.click(screen.getByText('Connection profile'));
@@ -226,12 +312,39 @@ describe('Vetroff outbound link settings', () => {
   function makeLink(fields: Record<string, unknown>) {
     return (
       'vetroff://' +
-      btoa(JSON.stringify({ username: 'alice', password: 'private-value', ...fields }))
+      btoa(
+        JSON.stringify({
+          username: 'alice',
+          password: 'private-value',
+          servers: ['https://vpn.test'],
+          ...fields,
+        }),
+      )
         .replaceAll('+', '-')
         .replaceAll('/', '_')
         .replace(/=+$/, '')
     );
   }
+  it('shows a private outbound summary and flags incomplete or duplicate endpoints', () => {
+    const link = makeLink({ v: 1, transport: 'vat', bond: true });
+    const view = renderWithProviders(
+      <VetroffOutboundEditor settings={{ link }} update={() => {}} />,
+    );
+    expect(screen.getByLabelText('Connection link').getAttribute('type')).toBe('password');
+    expect(screen.getByText(/Servers · 1 .*VAT/)).toBeTruthy();
+    expect(view.container.textContent).not.toContain('private-value');
+    expect(view.container.textContent).not.toContain('alice');
+    expect(view.container.textContent).not.toContain(link);
+    for (const bad of [
+      { servers: [] },
+      { servers: ['https://A.test', 'https://a.test:443/'] },
+      { servers: ['https://user@a.test'] },
+      { password: '' },
+      { bond: true },
+      { discover: true },
+    ])
+      expect(vetroffLinkInfo(makeLink({ v: 1, ...bad }))).toBeNull();
+  });
   it('keeps VAT transport selection automatic and disables UDP relay', () => {
     const link = makeLink({ v: 1, transport: 'vat', bond: true });
     expect(vetroffLinkInfo(link)).toMatchObject({
@@ -263,6 +376,9 @@ describe('Vetroff outbound link settings', () => {
       allowBrowser: false,
       allowQUIC: false,
       bond: false,
+      bondUDP: false,
+      servers: 1,
+      fallback: undefined,
     });
     expect(vetroffLinkChange(link)).toEqual({
       link,
@@ -272,8 +388,33 @@ describe('Vetroff outbound link settings', () => {
     });
     const h3 = makeLink({ v: 1, transport: 'h3-connect', tls: 'go' });
     expect(vetroffLinkChange(h3)).toEqual({ link: h3, browserProfile: '' });
-    const bond = makeLink({ v: 1, bond: true });
+    const bond = makeLink({ v: 1, bond: true, discover: true });
     expect(vetroffLinkChange(bond)).toMatchObject({ enableUDP: false, udpStream: false });
+  });
+  it('imports Bond UDP and respects link-level recovery settings', () => {
+    const link = makeLink({
+      v: 1,
+      transport: 'h3-connect',
+      tls: 'go',
+      bond: true,
+      discover: true,
+      bond_udp: true,
+      h3_fallback: 'h2',
+    });
+    expect(vetroffLinkInfo(link)).toMatchObject({ bondUDP: true, fallback: 'h2' });
+    expect(vetroffLinkChange(link)).toMatchObject({
+      enableUDP: true,
+      udpStream: true,
+      h3Fallback: '',
+    });
+    for (const fields of [
+      { bond_udp: true },
+      { transport: 'vat', bond: true, bond_udp: true },
+      { transport: 'vat', bond: true, h3_fallback: 'none' },
+      { transport: 'h2-connect', h3_fallback: 'h2' },
+    ]) {
+      expect(vetroffLinkInfo(makeLink({ v: 1, ...fields }))).toBeNull();
+    }
   });
   it('preserves local settings while the link is incomplete or unsupported', () => {
     for (const link of [

@@ -52,7 +52,7 @@ func TestVetroffConfigurationAndLink(t *testing.T) {
 	if err := json.Unmarshal(raw, &conf); err != nil {
 		t.Fatal(err)
 	}
-	if conf["listen"] != "0.0.0.0:8443" || conf["h3_listen"] != conf["listen"] {
+	if conf["listen"] != "0.0.0.0:8443" || conf["h3_listen"] != nil {
 		t.Fatalf("listeners: %s", raw)
 	}
 	usersPath := conf["users_file"].(string)
@@ -122,6 +122,8 @@ func TestVetroffConfigurationAndLink(t *testing.T) {
 		nativeOptions.AutoTLS = false
 		nativeOptions.Padding, nativeOptions.AllowPrivate = true, true
 		inst.Settings.Vetroff = &nativeOptions
+		initVetroffTestDB(t)
+		inst = saveVetroffTestInbound(t, inst)
 		manager := &Manager{procs: map[int]*running{}, lastErrors: map[int]string{}}
 		t.Cleanup(func() { manager.Remove(inst.ID) })
 		if err := manager.Ensure(inst); err != nil {
@@ -180,7 +182,7 @@ func TestVetroffConfigurationAndLink(t *testing.T) {
 			t.Fatal("unchanged TLS certificate caused repeated restarts")
 		}
 		inst.Settings.Clients[0].Enable = false
-		if err := manager.Ensure(inst); err != nil {
+		if err := manager.Ensure(saveVetroffTestInbound(t, inst)); err != nil {
 			t.Fatal(err)
 		}
 		if len(manager.procs) != 0 {
@@ -335,7 +337,7 @@ func TestOfficialVetroffBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	version, err := binaryVersion(t.Context(), filepath.Join(folder, "vetroff-necko/vetroff"), []string{"version"})
-	if err != nil || version != lock.Version {
+	if err != nil || version != lock.Version || vetroffBundleVersion(filepath.Join(folder, "vetroff-necko")) != version {
 		t.Fatalf("official release: %s, %v", version, err)
 	}
 }
@@ -346,7 +348,7 @@ func TestVetroffBinaryInstallUpdateAndDigestFailure(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv("XUI_BIN_FOLDER", dir)
-	version := "0.1.0"
+	version := "0.1.6"
 	var archive []byte
 	badDigest := false
 	makeArchive := func() {
@@ -390,6 +392,11 @@ func TestVetroffBinaryInstallUpdateAndDigestFailure(t *testing.T) {
 	if status := binaryStatus(t.Context(), model.VetroffProxy, true); status.Installed {
 		t.Fatal("optional VetroffProxy preinstalled")
 	}
+	if err := Update(t.Context(), model.VetroffProxy); err == nil {
+		t.Fatal("installed an obsolete VetroffProxy release")
+	}
+	version = pinnedVetroffRelease(t).Version
+	makeArchive()
 	if err := Update(t.Context(), model.VetroffProxy); err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +421,7 @@ func TestVetroffBinaryInstallUpdateAndDigestFailure(t *testing.T) {
 	}
 	assertNoVetroffStages(t, dir)
 	status = binaryStatus(t.Context(), model.VetroffProxy)
-	if status.Version != "0.1.0" {
+	if status.Version != pinnedVetroffRelease(t).Version {
 		t.Fatalf("working installation lost: %+v", status)
 	}
 	badDigest = false
@@ -472,6 +479,7 @@ func TestVetroffAllTransportProfilesAndServerOptions(t *testing.T) {
 			options := DefaultVetroffSettings()
 			options.AutoTLS = false
 			options.Transport = transport
+			options.HTTP3 = strings.HasPrefix(transport, "h3-")
 			options.BrowserProfile = "auto"
 			options.ProtocolPolicy = "strict"
 			options.MaxConnections = 123
@@ -716,6 +724,7 @@ func TestVetroffInterruptedInstallRecoversPreviousRuntime(t *testing.T) {
 func TestVetroffH3DiscoveryAdvertisesActualUDPPort(t *testing.T) {
 	t.Setenv("XUI_BIN_FOLDER", t.TempDir())
 	options := DefaultVetroffSettings()
+	options.HTTP3 = true
 	options.Transport, options.H3Listen, options.BondHub = "h3-connect", "127.0.0.1:19443", true
 	inst := Instance{ID: 833, Protocol: model.VetroffProxy, Port: 18443, Settings: Settings{Hostname: "vpn.example.com", Vetroff: &options}}
 	folder := filepath.Join(directory(), "cert-test")
@@ -740,5 +749,41 @@ func TestVetroffH3DiscoveryAdvertisesActualUDPPort(t *testing.T) {
 	options.PublicServer = "https://public.example.com:2443"
 	if got := vetroffPrimaryServer(inst); got != options.PublicServer {
 		t.Fatalf("public override lost: %s", got)
+	}
+}
+
+func TestVetroffLocalStatusUsesOnlyBundleMetadata(t *testing.T) {
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		t.Skip("only supported on Linux amd64/arm64")
+	}
+	dir := t.TempDir()
+	t.Setenv("XUI_BIN_FOLDER", dir)
+	path := binary(model.VetroffProxy)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\ntouch \"$XUI_BIN_FOLDER/ran\"\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		metadata, version string
+		needsUpdate       bool
+	}{
+		{`{"version":"v0.1.6"}`, "0.1.6", true},
+		{`{"version":"v0.1.7"}`, "0.1.7", false},
+		{`{"version":"v0.1.10"}`, "0.1.10", false},
+		{`{"version":"untrusted text"}`, "", false},
+		{`{`, "", false},
+	} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "nss-build.json"), []byte(tc.metadata), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		status := binaryStatus(t.Context(), model.VetroffProxy, true)
+		if !status.Installed || status.Version != tc.version || status.UpdateAvailable != tc.needsUpdate || status.LatestVersion != "" {
+			t.Fatalf("unexpected local status: %+v", status)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ran")); !os.IsNotExist(err) {
+		t.Fatal("local status must not invoke the installed binary")
 	}
 }

@@ -1,4 +1,4 @@
-import { VETROFF_TRANSPORTS } from '@/schemas/protocols/inbound/vetroff';
+import { VETROFF_TRANSPORTS, vetroffOrigin } from '@/schemas/protocols/inbound/vetroff';
 
 export const VETROFF_FIREFOX_OPTIONS = [
   { value: 'firefox-162', label: 'Firefox 162.0.1' },
@@ -22,6 +22,25 @@ export function vetroffLinkInfo(link: string) {
     );
     const version = data.v;
     if (version !== 1 && version !== 2) return null;
+    if (
+      !Array.isArray(data.servers) ||
+      !data.servers.length ||
+      data.servers.length > 8 ||
+      typeof data.username !== 'string' ||
+      !data.username ||
+      /[:\s]/.test(data.username) ||
+      typeof data.password !== 'string' ||
+      !data.password ||
+      (data.bond !== undefined && typeof data.bond !== 'boolean') ||
+      (data.discover !== undefined && typeof data.discover !== 'boolean')
+    )
+      return null;
+    const servers = new Set<string>();
+    for (const raw of data.servers) {
+      const origin = typeof raw === 'string' && vetroffOrigin(raw);
+      if (!origin || servers.has(origin)) return null;
+      servers.add(origin);
+    }
     const transport = VETROFF_TRANSPORTS.find((item) => item === (data.transport ?? 'h2-connect'));
     if (!transport || !['auto', 'go', 'nss'].includes(data.tls ?? 'auto')) return null;
     if (version === 2 && !['tls', 'reality'].includes(data.security)) return null;
@@ -32,15 +51,30 @@ export function vetroffLinkInfo(link: string) {
         data.reality !== undefined)
     )
       return null;
+    if (data.discover && (!data.bond || servers.size !== 1)) return null;
+    if (
+      data.bond &&
+      (data.protocol_policy === 'strict' ||
+        data.balance === 'adaptive' ||
+        (!data.discover && transport !== 'vat' && servers.size < 2))
+    )
+      return null;
+    const h3 = transport.startsWith('h3-');
+    const bondUDP = data.bond_udp === true;
+    if (data.bond_udp !== undefined && typeof data.bond_udp !== 'boolean') return null;
+    if (bondUDP && data.bond !== true) return null;
+    if (data.h3_fallback !== undefined && !['none', 'h2'].includes(data.h3_fallback)) return null;
+    if (data.h3_fallback === 'h2' && !h3 && transport !== 'vat') return null;
     if (
       transport === 'vat' &&
       (data.bond !== true ||
+        bondUDP ||
+        data.h3_fallback === 'none' ||
+        data.tls === 'nss' ||
         data.security === 'reality' ||
         data.browser_profile ||
         data.padding ||
-        data.adaptive_padding ||
-        data.protocol_policy === 'strict' ||
-        data.balance === 'adaptive')
+        data.adaptive_padding)
     )
       return null;
     const browser =
@@ -56,6 +90,9 @@ export function vetroffLinkInfo(link: string) {
       allowQUIC:
         transport.startsWith('h3-') && data.tls === 'go' && !firefox && data.security !== 'reality',
       bond: data.bond === true,
+      bondUDP,
+      fallback: h3 ? (data.h3_fallback as 'none' | 'h2' | undefined) : undefined,
+      servers: servers.size,
     };
   } catch {
     return null;
@@ -69,7 +106,8 @@ export function vetroffLinkChange(link: string) {
   return {
     link,
     ...(!info.allowBrowser && { browserProfile: '' }),
-    ...(!info.allowQUIC && { h3Fallback: '', quicHandshakeTimeout: '' }),
-    ...(info.bond && { enableUDP: false, udpStream: false }),
+    ...((!info.allowQUIC || info.fallback) && { h3Fallback: '' }),
+    ...(!info.allowQUIC && { quicHandshakeTimeout: '' }),
+    ...(info.bond && { enableUDP: info.bondUDP, udpStream: info.bondUDP }),
   };
 }

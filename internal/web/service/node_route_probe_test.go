@@ -38,6 +38,7 @@ func TestNodeRouteIsUDP(t *testing.T) {
 		{model.Hysteria, "{}", true},
 		{model.TUIC, "{}", true},
 		{model.VetroffProxy, `{"vetroff":{"transport":"h3-connect"}}`, true},
+		{model.VetroffProxy, `{"vetroff":{"transport":"vat"}}`, true},
 		{model.VetroffProxy, `{"vetroff":{"transport":"h2-connect"}}`, false},
 	}
 	for _, tt := range tests {

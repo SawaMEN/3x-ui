@@ -136,11 +136,12 @@ export function parseLinkParts(link: string): LinkParts | null {
       const profile = JSON.parse(fromBase64Url(trimmed.slice('vetroff://'.length))) as {
         v?: number;
         servers?: string[];
+        security?: string;
         sni?: string;
         transport?: string;
       };
       const server =
-        profile.v === 1 && Array.isArray(profile.servers)
+        (profile.v === 1 || profile.v === 2) && Array.isArray(profile.servers)
           ? profile.servers.find(
               (value) => typeof value === 'string' && value.startsWith('https://'),
             )
@@ -148,7 +149,7 @@ export function parseLinkParts(link: string): LinkParts | null {
       if (server) {
         const endpoint = new URL(server);
         network = typeof profile.transport === 'string' ? profile.transport : '';
-        security = 'tls';
+        security = profile.security === 'reality' ? 'reality' : 'tls';
         remark =
           typeof profile.sni === 'string' && profile.sni.trim()
             ? profile.sni.trim()

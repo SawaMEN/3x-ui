@@ -20,11 +20,38 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 )
 
+// Each native test owns a fresh panel database, including when a previous
+// test has closed its database handle. Exercise the normal revision checks.
+func initVetroffTestDB(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XUI_DB_FOLDER", dir)
+	dbtest.InitDB(t, filepath.Join(dir, "x-ui.db"))
+}
+
+func saveVetroffTestInbound(t *testing.T, inst Instance) Instance {
+	t.Helper()
+	saved, err := json.Marshal(inst.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := model.Inbound{Id: inst.ID, Tag: inst.Tag, Protocol: inst.Protocol, Enable: true, Listen: inst.Listen, Port: inst.Port, Settings: string(saved)}
+	if err := database.GetDB().Save(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	inst, err = FromInbound(&row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inst
+}
+
 func vatInstance(t *testing.T, dir string) Instance {
 	t.Helper()
 	t.Setenv("XUI_BIN_FOLDER", dir)
 	opts := DefaultVetroffSettings()
 	opts.Transport, opts.Bond, opts.BondHub, opts.EnableUDP = "vat", true, true, false
+	opts.HTTP3 = true
 	opts.AllowPrivate = true
 	inst := Instance{ID: 911, Tag: "vat-local", Protocol: model.VetroffProxy, Listen: "127.0.0.1", Port: stage8Port(t), Settings: Settings{
 		Hostname: "example.test", Vetroff: &opts,
@@ -111,21 +138,8 @@ func TestVetroffVATNative(t *testing.T) {
 	}
 	dir := t.TempDir()
 	inst := vatInstance(t, dir)
-	// Exercise the same revision and authorization checks as a saved inbound.
-	t.Setenv("XUI_DB_FOLDER", dir)
-	dbtest.InitDB(t, filepath.Join(dir, "x-ui.db"))
-	saved, err := json.Marshal(inst.Settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := model.Inbound{Id: inst.ID, Tag: inst.Tag, Protocol: inst.Protocol, Enable: true, Listen: inst.Listen, Port: inst.Port, Settings: string(saved)}
-	if err := database.GetDB().Create(&row).Error; err != nil {
-		t.Fatal(err)
-	}
-	inst, err = FromInbound(&row)
-	if err != nil {
-		t.Fatal(err)
-	}
+	initVetroffTestDB(t)
+	inst = saveVetroffTestInbound(t, inst)
 	if err := os.Symlink(bundle, filepath.Join(dir, "vetroff-bundle")); err != nil {
 		t.Fatal(err)
 	}
@@ -184,5 +198,78 @@ func TestVetroffVATNative(t *testing.T) {
 	got := make([]byte, len(payload))
 	if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(payload, got) {
 		t.Fatal("VAT SOCKS payload mismatch", err)
+	}
+}
+
+func TestVetroff017LinkModes(t *testing.T) {
+	inst := vatInstance(t, t.TempDir())
+	for _, tc := range []struct {
+		name, transport, listen, fallback, wantTLS, wantFallback string
+		bond, udp                                                bool
+	}{
+		{"shared", "h3-connect", "", "", "go", "h2", false, true},
+		{"separate", "h3-post", "127.0.0.1:9443", "", "auto", "none", false, true},
+		{"explicit-off", "h3-post", "", "none", "auto", "none", false, false},
+		{"bond-udp", "h2-connect", "", "", "auto", "", true, true},
+		{"combined", "h3-connect", "", "h2", "go", "h2", true, true},
+		{"vat", "vat", "", "", "auto", "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := DefaultVetroffSettings()
+			v.Transport, v.HTTP3, v.H3Listen, v.H3Fallback = tc.transport, true, tc.listen, tc.fallback
+			v.Bond, v.BondHub, v.Discover, v.EnableUDP = tc.bond, tc.bond, tc.bond && tc.transport != "vat", tc.udp
+			if tc.name == "combined" {
+				v.Padding, v.AdaptivePadding = true, true
+			}
+			inst.Settings.Vetroff = &v
+			link, err := exportVetroffLink(inst, "alice", "127.0.0.1", inst.Port)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, "vetroff://"))
+			var profile struct {
+				TLS      string `json:"tls"`
+				Fallback string `json:"h3_fallback"`
+				UDP      bool   `json:"bond_udp"`
+				Padding  bool   `json:"padding"`
+				Adaptive bool   `json:"adaptive_padding"`
+			}
+			if err != nil || json.Unmarshal(raw, &profile) != nil || profile.TLS != tc.wantTLS || profile.Fallback != tc.wantFallback || profile.UDP != (tc.bond && tc.udp) || profile.Padding != v.Padding || profile.Adaptive != v.AdaptivePadding {
+				t.Fatal("incorrect transport policy")
+			}
+			if err := validateVetroffOutbound(OutboundSettings{Link: link, EnableUDP: tc.udp, UDPStream: tc.udp}); err != nil {
+				t.Fatal(err)
+			}
+			if binary := os.Getenv("VETROFF_TEST_BINARY"); binary != "" {
+				path := filepath.Join(t.TempDir(), "link")
+				if err := os.WriteFile(path, []byte(link), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := checkVetroffConfig(t.Context(), binary, "--link-file", path, "--ca-cert", inst.Settings.Certificate); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestVetroff017IncompatibleLinks(t *testing.T) {
+	const prefix = `{"v":1,"servers":["https://vpn.test"],"username":"alice","password":"private-test-only",`
+	for _, fields := range []string{
+		`"bond_udp":true`, `"bond_udp":null`, `"h3_fallback":null`,
+		`"transport":"vat","bond":true,"bond_udp":true`,
+		`"transport":"vat","bond":true,"padding":true`,
+		`"transport":"vat","bond":true,"tls":"nss"`,
+		`"transport":"vat","bond":true,"h3_fallback":"none"`,
+		`"transport":"h2-post","h3_fallback":"h2"`,
+		`"transport":"h3-post","h3_fallback":"invalid"`,
+	} {
+		if validateVetroffOutbound(OutboundSettings{Link: vetroffOutboundTestLink(prefix + fields + "}")}) == nil {
+			t.Fatalf("accepted %s", fields)
+		}
+	}
+	link := vetroffOutboundTestLink(prefix + `"transport":"h3-post","tls":"go","h3_fallback":"none"}`)
+	if validateVetroffOutbound(OutboundSettings{Link: link, H3Fallback: "h2"}) == nil {
+		t.Fatal("overrode a pinned recovery policy")
 	}
 }

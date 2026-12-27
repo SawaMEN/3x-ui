@@ -300,12 +300,17 @@ export default function InboundFormModal({
   );
   const wNodeId = useWatch({ control, name: 'nodeId' }) ?? null;
   const openFluxInstalled = useOpenFluxInstalled(open, wNodeId ?? 0);
+  const [vetroffStatus, setVetroffStatus] = useState<{
+    version?: string;
+    updateAvailable?: boolean;
+  }>();
   const [installedProtocols, setInstalledProtocols] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     setInstalledProtocols({});
+    setVetroffStatus(undefined);
     void Promise.all([
       HttpUtil.get<{ installed?: boolean }>(
         '/panel/api/setting/sudoku/status?local=true',
@@ -317,13 +322,14 @@ export default function InboundFormModal({
       HttpUtil.get<{
         pingtunnel?: { installed?: boolean };
         trusttunnel?: { installed?: boolean };
-        vetroff?: { installed?: boolean };
+        vetroff?: { installed?: boolean; version?: string; updateAvailable?: boolean };
       }>('/panel/api/server/externalvpn/status?local=true', undefined, { silent: true }),
       HttpUtil.get<{ installed?: boolean }>('/panel/api/telemt/status', undefined, {
         silent: true,
       }),
     ]).then(([sudoku, external, telemt]) => {
       if (!cancelled) {
+        setVetroffStatus(external.obj?.vetroff);
         setInstalledProtocols({
           [Protocols.MTPROTO]: telemt.success === true && telemt.obj?.installed === true,
           [Protocols.SUDOKU]: sudoku.success === true && sudoku.obj?.installed === true,
@@ -1059,7 +1065,9 @@ export default function InboundFormModal({
 
       {protocol === Protocols.TUIC && <TuicFields />}
       {protocol === Protocols.PINGTUNNEL && <PingtunnelFields />}
-      {protocol === Protocols.VETROFF && <VetroffFields />}
+      {protocol === Protocols.VETROFF && (
+        <VetroffFields status={wNodeId ? undefined : vetroffStatus} />
+      )}
       {protocol === Protocols.TRUSTTUNNEL && <TrustTunnelFields />}
       {protocol === Protocols.MASQUE && <MasqueFields />}
       {protocol === Protocols.NAIVE && <NaiveFields />}

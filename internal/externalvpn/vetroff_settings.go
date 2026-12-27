@@ -38,6 +38,7 @@ type VetroffSettings struct {
 	BrowserProfile        string              `json:"browserProfile,omitempty"`
 	HTTP3                 bool                `json:"http3"`
 	EnableUDP             bool                `json:"enableUDP"`
+	H3Fallback            string              `json:"h3Fallback,omitempty"`
 	H3Listen              string              `json:"h3Listen"`
 	XHTTPPath             string              `json:"xhttpPath"`
 	XHTTPHost             string              `json:"xhttpHost"`
@@ -77,7 +78,15 @@ type VetroffSettings struct {
 }
 
 func DefaultVetroffSettings() VetroffSettings {
-	return VetroffSettings{AutoTLS: true, AutoPin: true, Transport: "h2-connect", TLSBackend: "auto", HTTP3: true, EnableUDP: true, ProtocolPolicy: "builtin", MaxTunnels: 256, MaxConnections: 512, Balance: "failover", Pipeline: "auto", ConnectTimeout: "15s", AttemptTimeout: "5s", FallbackServers: []string{}, Nodes: []VetroffNode{}, AttemptsPerSecond: 200, AttemptBurst: 400, AccessMaxRequests: 1024, UserPolicy: VetroffUserPolicy{MaxRequests: 128, MaxTunnels: 32, RequestsPerSecond: 100, Burst: 200}, UserPolicies: []VetroffUserPolicy{}}
+	return VetroffSettings{
+		AutoTLS: true, AutoPin: true, Transport: "h2-connect", TLSBackend: "auto", BrowserProfile: "auto",
+		EnableUDP: true, ProtocolPolicy: "builtin", MaxTunnels: 256, MaxConnections: 512,
+		Balance: "failover", Pipeline: "auto", ConnectTimeout: "15s", AttemptTimeout: "5s",
+		FallbackServers: []string{}, Nodes: []VetroffNode{},
+		AttemptsPerSecond: 200, AttemptBurst: 400, AccessMaxRequests: 1024,
+		UserPolicy:   VetroffUserPolicy{MaxRequests: 128, MaxTunnels: 32, RequestsPerSecond: 100, Burst: 200},
+		UserPolicies: []VetroffUserPolicy{},
+	}
 }
 
 func (v *VetroffSettings) UnmarshalJSON(data []byte) error {
@@ -94,9 +103,7 @@ func vetroffOptions(inst Instance) VetroffSettings {
 	if inst.Settings.Vetroff != nil {
 		return *inst.Settings.Vetroff
 	}
-	value := DefaultVetroffSettings()
-	value.AutoTLS, value.AutoPin = false, false
-	return value
+	return DefaultVetroffSettings()
 }
 
 func vetroffOrigin(raw string) (string, error) {
@@ -167,8 +174,7 @@ func vetroffPin(pin string) bool {
 	return err == nil && len(raw) == 32 && "sha256/"+base64.StdEncoding.EncodeToString(raw) == pin
 }
 
-// An omitted profile preserves v1. New inbounds use auto. The bundled
-// Linux runtime supports Firefox profiles on H2 and XHTTP without Neqo.
+// The Linux bundle includes NSS and quic-go, without standalone Neqo.
 func vetroffBrowserProfile(name, transport, backend string) (string, error) {
 	supported := backend != "go" && (transport == "" || transport == "h2-connect" || transport == "h2-post" || strings.HasPrefix(transport, "xhttp-"))
 	switch name {
@@ -202,12 +208,12 @@ func validateVetroffOptions(inst Instance) error {
 	if v.ProtocolPolicy != "builtin" && v.ProtocolPolicy != "strict" {
 		return fmt.Errorf("invalid VetroffProxy protocol policy")
 	}
-	if err := validateVetroffExtensions(v.Padding, v.AdaptivePadding, v.AdaptiveFragmentation, v.TrafficShaping, v.TimingJitter, v.ProbeKey, v.ProtocolPolicy); err != nil {
+	if err := validateVetroffExtensions(v.AdaptivePadding, v.AdaptiveFragmentation, v.TrafficShaping, v.TimingJitter, v.ProbeKey, v.ProtocolPolicy); err != nil {
 		return err
 	}
 	switch v.Transport {
 	case "vat":
-		if !v.HTTP3 || !v.Bond || v.EnableUDP || (!v.BondHub && v.BondUpstream == "") || (v.H3Listen != "" && v.H3Listen != inst.Bind()) {
+		if !v.HTTP3 || !v.Bond || v.EnableUDP || v.Padding || v.AdaptivePadding || (!v.BondHub && v.BondUpstream == "") || (v.H3Listen != "" && v.H3Listen != inst.Bind()) {
 			return fmt.Errorf("VAT requires a Bond hub or relay, TCP-only payloads and HTTP/3 on the TCP listener address and port")
 		}
 	case "h2-connect", "h2-post", "wss", "h3-post", "h3-connect", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up":
@@ -217,8 +223,21 @@ func validateVetroffOptions(inst Instance) error {
 	if v.TLSBackend != "auto" && v.TLSBackend != "go" && v.TLSBackend != "nss" {
 		return fmt.Errorf("invalid VetroffProxy TLS backend")
 	}
-	if strings.HasPrefix(v.Transport, "h3-") && (!v.HTTP3 || v.TLSBackend == "nss") {
-		return fmt.Errorf("HTTP/3 requires its listener and auto/Go TLS")
+	h3 := strings.HasPrefix(v.Transport, "h3-")
+	if (h3 || v.Transport == "vat") && (!v.HTTP3 || v.TLSBackend == "nss") {
+		return fmt.Errorf("HTTP/3 and VAT require their listener and auto/Go TLS")
+	}
+	if v.H3Fallback != "" && (!h3 || (v.H3Fallback != "h2" && v.H3Fallback != "none")) {
+		return fmt.Errorf("invalid VetroffProxy HTTP/3 fallback")
+	}
+	if v.H3Fallback == "h2" && v.H3Listen != "" && v.H3Listen != inst.Bind() {
+		return fmt.Errorf("HTTP/2 recovery requires a shared TCP and UDP listener")
+	}
+	if v.Bond && !v.BondHub && v.BondUpstream == "" {
+		return fmt.Errorf("VetroffProxy Bond needs a hub or an upstream relay")
+	}
+	if v.BondUpstream == "" && (v.BondCA != "" || v.BondSNI != "" || v.BondPin != "") {
+		return fmt.Errorf("VetroffProxy relay trust settings require an upstream")
 	}
 	if _, err := vetroffBrowserProfile(v.BrowserProfile, v.Transport, v.TLSBackend); err != nil {
 		return err
@@ -270,7 +289,7 @@ func validateVetroffOptions(inst Instance) error {
 	if len(v.FallbackServers) > 7 || len(v.Nodes) > 8 {
 		return fmt.Errorf("VetroffProxy supports up to eight servers")
 	}
-	if v.Discover && (!v.Bond || !v.BondHub || len(v.FallbackServers) > 0) || v.Bond && (v.Padding || v.AdaptivePadding || v.Balance == "adaptive" || v.Transport != "vat" && !v.Discover && len(v.FallbackServers) == 0) {
+	if v.Discover && (!v.Bond || !v.BondHub || len(v.FallbackServers) > 0) || v.Bond && (v.Balance == "adaptive" || v.Transport != "vat" && !v.Discover && len(v.FallbackServers) == 0) {
 		return fmt.Errorf("invalid VetroffProxy Bond/discovery combination")
 	}
 	if v.BondHub && v.BondUpstream != "" || v.ProtocolPolicy == "strict" && (v.BondHub || v.BondUpstream != "" || v.Bond || v.Discover) {
@@ -389,10 +408,7 @@ func validateVetroffXHTTP(path, host string) error {
 	return nil
 }
 
-func validateVetroffExtensions(padding, adaptive, fragmentation, shaping bool, timing, probeKey, policy string) error {
-	if padding && adaptive {
-		return fmt.Errorf("choose either initial or adaptive VetroffProxy padding")
-	}
+func validateVetroffExtensions(adaptive, fragmentation, shaping bool, timing, probeKey, policy string) error {
 	if !adaptive && (fragmentation || shaping || timing != "") {
 		return fmt.Errorf("VetroffProxy fragmentation, shaping and timing jitter require adaptive padding")
 	}

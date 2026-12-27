@@ -67,7 +67,6 @@ func vetroffFiles(inst Instance) ([]string, error) {
 	}
 	conf := map[string]any{"v": 1, "listen": inst.Bind(), "enable_udp": v.EnableUDP, "cert": cert, "key": key, "users_file": usersPath, "users_state": filepath.Join(folder, "vetroff-usage.json"), "max_tunnels": v.MaxTunnels, "max_connections": v.MaxConnections, "protocol_policy": v.ProtocolPolicy}
 	addVetroffExtensions(conf, v)
-	// 0.1.6 supports both options in the private configuration file.
 	if v.Padding {
 		conf["padding"] = true
 	}
@@ -184,11 +183,22 @@ func exportVetroffLink(inst Instance, email, address string, port int) (string, 
 			if browser != "" {
 				profile["v"], profile["security"], profile["browser_profile"] = 2, "tls", browser
 			}
-			// Strict and padded H3 profiles may bypass Necko. The Linux
-			// bundle has Go QUIC but no standalone Neqo.
-			if strings.HasPrefix(v.Transport, "h3-") && v.TLSBackend == "auto" &&
-				(v.ProtocolPolicy == "strict" || v.Padding || v.AdaptivePadding) {
-				profile["tls"] = "go"
+			if v.Bond && v.EnableUDP {
+				profile["bond_udp"] = true
+			}
+			// VAT owns its recovery policy. Separate UDP listeners cannot assume TCP.
+			if strings.HasPrefix(v.Transport, "h3-") {
+				fallback := v.H3Fallback
+				if fallback == "" {
+					fallback = "none"
+					if v.H3Listen == "" || v.H3Listen == inst.Bind() {
+						fallback = "h2"
+					}
+				}
+				profile["h3_fallback"] = fallback
+				if v.TLSBackend == "auto" && (fallback == "h2" || v.ProtocolPolicy == "strict" || v.Padding || v.AdaptivePadding) {
+					profile["tls"] = "go"
+				}
 			}
 			addVetroffExtensions(profile, v)
 			if v.ProtocolPolicy == "strict" {

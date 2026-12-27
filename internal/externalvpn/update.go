@@ -32,7 +32,7 @@ import (
 const maxExternalVPNArchiveSize int64 = 256 << 20
 
 // Stable official tags only; a local patched suffix is not an upstream release.
-var trustTunnelOfficialTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+var externalStableTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 var (
 	externalVPNHTTPClient     = &http.Client{Timeout: 30 * time.Second}
@@ -150,6 +150,11 @@ func binaryStatus(ctx context.Context, protocol model.Protocol, localOnly ...boo
 		return status
 	}
 	if len(localOnly) > 0 && localOnly[0] {
+		if protocol == model.VetroffProxy && status.Installed {
+			// A local status request must not execute a binary or contact GitHub.
+			status.Version = vetroffBundleVersion(filepath.Dir(path))
+			status.UpdateAvailable = externalBaseVersionNewer(minVetroffVersion, status.Version)
+		}
 		return status
 	}
 	if status.Installed {
@@ -171,7 +176,7 @@ func binaryStatus(ctx context.Context, protocol model.Protocol, localOnly ...boo
 		return status
 	}
 	status.LatestVersion = normalizeReleaseVersion(release.TagName)
-	if protocol == model.TrustTunnel && trustTunnelBaseVersionNewer(status.Version, status.LatestVersion) {
+	if protocol == model.TrustTunnel && externalBaseVersionNewer(status.Version, status.LatestVersion) {
 		status.LatestVersion = status.Version
 		return status
 	}
@@ -337,7 +342,7 @@ func Update(ctx context.Context, protocol model.Protocol) error {
 	}
 	if protocol == model.TrustTunnel {
 		current, _ := binaryVersion(ctx, binary(protocol), spec.versionArgs)
-		if trustTunnelBaseVersionNewer(current, stagedVersion) {
+		if externalBaseVersionNewer(current, stagedVersion) {
 			return errors.New("refusing to downgrade TrustTunnel")
 		}
 		splitRequired, err := hasSavedTrustTunnelSplit()
@@ -565,7 +570,7 @@ func copyExtractedBinary(path string, source io.Reader) error {
 
 // Verify both architecture assets before exposing an official update.
 func validateOfficialTrustTunnelRelease(spec releaseSpec, release githubRelease) error {
-	if !trustTunnelOfficialTag.MatchString(release.TagName) {
+	if !externalStableTag.MatchString(release.TagName) {
 		return errors.New("TrustTunnel release is not an official stable version tag")
 	}
 	for _, arch := range []string{"amd64", "arm64"} {
@@ -622,7 +627,7 @@ func validateSavedTrustTunnelRedirects(ctx context.Context) error {
 	return nil
 }
 
-func trustTunnelBaseVersionNewer(a, b string) bool {
+func externalBaseVersionNewer(a, b string) bool {
 	parse := func(version string) ([3]int, bool) {
 		var n [3]int
 		parts := strings.Split(strings.SplitN(normalizeReleaseVersion(version), "-", 2)[0], ".")

@@ -108,7 +108,13 @@ describe('link-label parseLinkParts', () => {
     expect(parts?.port).toBe('9443');
     expect(JSON.stringify(parts)).not.toContain('secret');
 
-    const withoutSNI = { ...profile, sni: '' };
+    const withoutSNI = {
+      ...profile,
+      v: 2,
+      security: 'tls',
+      browser_profile: 'firefox-162',
+      sni: '',
+    };
     const fallback = btoa(JSON.stringify(withoutSNI))
       .replace(/\+/g, '-')
       .replace(/\//g, '_')
