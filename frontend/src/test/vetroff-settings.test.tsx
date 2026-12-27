@@ -82,6 +82,63 @@ describe('Vetroff automatic settings', () => {
     fireEvent.click(screen.getByText('Local'));
     expect(screen.getByDisplayValue('my.test')).toBeTruthy();
   });
+  it('keeps file drafts private to their node and clears stale managed paths on SNI edits', () => {
+    const queryClient = makeTestQueryClient();
+    queryClient.setDefaultOptions({ queries: { staleTime: Infinity } });
+    queryClient.setQueryData(
+      ['settings', 'managed-sni'],
+      [{ name: 'other.test', source: 'remote', nodeId: 8, expiresAt: Date.now() / 1000 + 3600 }],
+    );
+    function ManagedForm() {
+      const form = useForm({
+        defaultValues: {
+          nodeId: 3,
+          settings: {
+            hostname: 'saved.test',
+            certificate: '/saved/cert',
+            privateKey: '/saved/key',
+            vetroff: VetroffOptionsSchema.parse({ autoTLS: true }),
+          },
+        },
+      });
+      const settings = useWatch({ control: form.control, name: 'settings' });
+      return (
+        <FormProvider {...form}>
+          <button onClick={() => form.setValue('nodeId', 8)}>Switch node</button>
+          <VetroffFields />
+          <output data-testid="vetroff-settings">{JSON.stringify(settings)}</output>
+        </FormProvider>
+      );
+    }
+    renderWithProviders(<ManagedForm />, { queryClient });
+    fireEvent.click(screen.getByText('Switch node'));
+    expect(values()).toMatchObject({
+      hostname: 'other.test',
+      certificate: '',
+      privateKey: '',
+      vetroff: { autoTLS: true },
+    });
+    fireEvent.change(screen.getByDisplayValue('other.test'), { target: { value: 'chosen.test' } });
+    expect(values()).toMatchObject({ hostname: 'chosen.test', certificate: '', privateKey: '' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Manual files' }));
+    expect(values()).toMatchObject({
+      certificate: '',
+      privateKey: '',
+      vetroff: { autoTLS: false },
+    });
+  });
+  it('restores edited manual paths when switching back from the node source', () => {
+    renderWithProviders(<VetroffTestForm />);
+    expect(screen.getByRole('button', { name: 'Find SNI' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'From node' }));
+    expect(values()).toMatchObject({ certificate: '', privateKey: '', vetroff: { autoTLS: true } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Manual files' }));
+    expect(values()).toMatchObject({
+      certificate: '/cert.pem',
+      privateKey: '/key.pem',
+      vetroff: { autoTLS: false },
+    });
+  });
   it('accepts empty automatic paths or a complete explicit pair', () => {
     const defaults = VetroffInboundSettingsSchema.parse(createDefaultInboundSettings('vetroff'));
     expect(defaults.vetroff).toMatchObject({
@@ -91,7 +148,7 @@ describe('Vetroff automatic settings', () => {
       autoTLS: true,
     });
     const manual = { ...defaults, vetroff: { ...defaults.vetroff, autoTLS: false } };
-    expect(VetroffInboundSettingsSchema.safeParse(manual).success).toBe(true);
+    expect(VetroffInboundSettingsSchema.safeParse(manual).success).toBe(false);
     expect(
       VetroffInboundSettingsSchema.safeParse({ ...defaults, certificate: '/cert.pem' }).success,
     ).toBe(false);
@@ -240,8 +297,10 @@ describe('Vetroff automatic settings', () => {
     });
     fireEvent.change(certificate, { target: { value: '' } });
     fireEvent.change(key, { target: { value: '' } });
+    expect(values().vetroff.autoTLS).toBe(false);
+    fireEvent.click(screen.getByRole('radio', { name: 'From node' }));
     expect(values().vetroff.autoTLS).toBe(true);
-    expect(screen.getByPlaceholderText('/etc/ssl/vetroff/fullchain.pem')).toBeTruthy();
+    expect(screen.queryByPlaceholderText('/etc/ssl/vetroff/fullchain.pem')).toBeNull();
   });
   it('shows common controls and keeps an explicit pin visible in automatic mode', () => {
     renderWithProviders(<VetroffTestForm />);

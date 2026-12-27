@@ -9,6 +9,7 @@ import { useSecurityActions } from '@/pages/inbounds/form/useSecurityActions';
 import type { InboundFormValues } from '@/schemas/forms/inbound-form';
 import type { RealityScanResult, SNIJobSnapshot } from '@/generated/types';
 import { TlsForm } from '@/pages/inbounds/form/security';
+import { VetroffFields } from '@/pages/inbounds/form/protocols/vetroff';
 import AnyTlsFields from '@/pages/inbounds/form/protocols/anytls';
 import NaiveFields from '@/pages/inbounds/form/protocols/naive';
 import MasqueFields from '@/pages/inbounds/form/protocols/masque';
@@ -115,6 +116,7 @@ describe('SNI search in protocol forms', () => {
       tls,
       'streamSettings.tlsSettings.serverName',
     ],
+    ['VetroffProxy', <VetroffFields key="vetroff" />, 'settings.hostname'],
     ['AnyTLS', <AnyTlsFields key="AnyTlsFields" />, 'settings.tls.serverName'],
     ['NaiveProxy', <NaiveFields key="NaiveFields" />, 'settings.tls.serverName'],
     ['MASQUE', <MasqueFields key="MasqueFields" />, 'settings.tls.serverName'],

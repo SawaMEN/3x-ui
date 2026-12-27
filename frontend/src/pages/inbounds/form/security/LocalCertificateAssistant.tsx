@@ -244,7 +244,8 @@ export default function LocalCertificateAssistant({
   const embedded = certField?.startsWith('streamSettings.')
     ? !watchedInline?.useFile && (watchedInline?.certificate?.length || watchedInline?.key?.length)
     : rsaOnly && (inlineFptnCert || inlineFptnKey);
-  const manual = customPair || !!embedded;
+  const managedTLS = useWatch({ control, name: 'settings.vetroff.autoTLS' });
+  const manual = (customPair && !(autoTLSField && managedTLS === true)) || !!embedded;
 
   const request = async (contact?: string, accepted?: boolean) => {
     if (issuing || manual) return;

@@ -14,6 +14,7 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/domainfront"
 	"github.com/SawaMEN/3x-ui/v3/internal/externalvpn"
+	"github.com/SawaMEN/3x-ui/v3/internal/web/runtime"
 )
 
 func prepareVetroff(ib *model.Inbound, previous string) error {
@@ -86,6 +87,29 @@ func prepareVetroff(ib *model.Inbound, previous string) error {
 	return externalvpn.PrepareAdditional(ib, previous)
 }
 
+// A node inventory is only a hint. ResolveTLSCertificate must still confirm
+// the exact pair on the selected node before its paths can be used.
+func vetroffNodeDomain(sites []runtime.RemoteManagedSNI, now int64) (string, error) {
+	var selected string
+	for _, site := range sites {
+		if !managedNodeCertificateSourceSupported(site.Source) || site.ExpiresAt <= now {
+			continue
+		}
+		name, err := distributionDomain(site.Name)
+		if err != nil || net.ParseIP(name) != nil {
+			continue
+		}
+		if selected != "" && selected != name {
+			return "", fmt.Errorf("VetroffProxy: multiple TLS domains on the selected node, choose an SNI")
+		}
+		selected = name
+	}
+	if selected == "" {
+		return "", fmt.Errorf("VetroffProxy: no valid TLS domain on the selected node, specify an SNI and prepare a certificate")
+	}
+	return selected, nil
+}
+
 func resolveVetroffTLS(ib *model.Inbound, settings *externalvpn.Settings) error {
 	if !settings.Vetroff.AutoTLS {
 		if settings.Hostname == "" && (ib.NodeID == nil || *ib.NodeID == 0) {
@@ -106,11 +130,22 @@ func resolveVetroffTLS(ib *model.Inbound, settings *externalvpn.Settings) error 
 		}
 	}
 	if ib.NodeID != nil && *ib.NodeID != 0 {
-		if host == "" {
-			return fmt.Errorf("VetroffProxy requires a TLS domain on the selected node")
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		if host == "" {
+			remote, err := verifiedCertificateNode(*ib.NodeID)
+			if err != nil {
+				return fmt.Errorf("VetroffProxy: cannot verify the selected node: %w", err)
+			}
+			sites, err := remote.ListManagedSNI(ctx)
+			if err != nil {
+				return fmt.Errorf("VetroffProxy: cannot list TLS domains on the selected node: %w", err)
+			}
+			host, err = vetroffNodeDomain(sites, time.Now().Unix())
+			if err != nil {
+				return err
+			}
+		}
 		cert, err := ResolveTLSCertificate(ctx, *ib.NodeID, host, false)
 		if err != nil {
 			return fmt.Errorf("VetroffProxy: no valid matching TLS certificate on the selected node: %w", err)

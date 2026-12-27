@@ -54,7 +54,8 @@ export const VetroffInboundSettingsSchema = z
     clients: z.array(NaiveClientSchema).max(1024).default([]),
   })
   .superRefine((settings, ctx) => {
-    if (!settings.certificate && !settings.privateKey) return;
+    if (!settings.certificate && !settings.privateKey && settings.vetroff?.autoTLS !== false)
+      return;
     for (const field of ['certificate', 'privateKey'] as const) {
       if (!settings[field].startsWith('/')) {
         ctx.addIssue({

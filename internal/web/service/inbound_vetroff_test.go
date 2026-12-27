@@ -8,7 +8,30 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/externalvpn"
+	"github.com/SawaMEN/3x-ui/v3/internal/web/runtime"
 )
+
+func TestVetroffNodeDomain(t *testing.T) {
+	sites := []runtime.RemoteManagedSNI{
+		{Name: "expired.example.com", Source: "panel", ExpiresAt: 10},
+		{Name: "*.example.com", Source: "gateway", ExpiresAt: 20},
+		{Name: "third.example.com", Source: "remote", ExpiresAt: 20},
+	}
+	if _, err := vetroffNodeDomain(sites, 10); err == nil {
+		t.Fatal("selected an expired, wildcard or indirect certificate")
+	}
+	sites = append(sites,
+		runtime.RemoteManagedSNI{Name: "vpn.example.com", Source: "distributed", ExpiresAt: 20},
+		runtime.RemoteManagedSNI{Name: "VPN.example.com.", Source: "panel", ExpiresAt: 30},
+	)
+	if name, err := vetroffNodeDomain(sites, 10); err != nil || name != "vpn.example.com" {
+		t.Fatalf("expected one distinct node domain, got %q: %v", name, err)
+	}
+	sites = append(sites, runtime.RemoteManagedSNI{Name: "other.example.com", Source: "gateway", ExpiresAt: 20})
+	if _, err := vetroffNodeDomain(sites, 10); err == nil {
+		t.Fatal("silently selected one of several different domains")
+	}
+}
 
 func TestVetroffAutomaticTLSAndCredentials(t *testing.T) {
 	setupConflictDB(t)

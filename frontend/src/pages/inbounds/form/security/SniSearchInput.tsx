@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import type { Ref } from 'react';
-import { Button, Input, Select, Space, message } from 'antd';
+import { Button, Flex, Input, Select, Space, message } from 'antd';
 import type { InputProps, InputRef } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +22,7 @@ interface SniSearchInputProps extends Omit<InputProps, 'value' | 'onChange'> {
   ref?: Ref<InputRef>;
   purpose?: Exclude<SniScanPurpose, 'reality'>;
   showCertificateAssistant?: boolean;
+  stacked?: boolean;
   onPickTarget?: (result: RealityScanResult) => void;
   onPickManagedDomain?: (domain: ManagedSniDomain) => void;
 }
@@ -38,6 +39,7 @@ export default function SniSearchInput({
   ref,
   purpose = 'tls',
   showCertificateAssistant = true,
+  stacked = false,
   onPickTarget,
   onPickManagedDomain,
   disabled,
@@ -65,47 +67,64 @@ export default function SniSearchInput({
     }
   };
 
+  const input = (
+    <Input
+      {...props}
+      ref={ref}
+      value={value}
+      disabled={disabled}
+      style={stacked ? { width: '100%' } : { flex: 1, minWidth: 0 }}
+      onChange={(event) => onChange?.(event.target.value)}
+    />
+  );
+  const actions = (
+    <>
+      {availableDomains.length > 0 && (
+        <Select
+          key={nodeId ?? 0}
+          aria-label={t('pages.settings.domains.managedSni')}
+          style={stacked ? { flex: '1 1 155px', minWidth: 0 } : { width: 170, minWidth: 110 }}
+          value={undefined}
+          placeholder={t('pages.settings.domains.managedSni')}
+          disabled={disabled}
+          showSearch={{ optionFilterProp: 'label' }}
+          options={availableDomains.map((domain) => ({
+            label: `${domain.name} · ${domain.source === 'telemt' ? 'Telemt WEB' : domain.source === 'remote' ? domain.nodeName || t('pages.settings.domains.remoteSNITag') : 'TLS'}`,
+            value: managedDomainKey(domain),
+          }))}
+          onChange={(key) => {
+            const domain = availableDomains.find((item) => managedDomainKey(item) === key);
+            if (!domain) return;
+            onChange?.(domain.name);
+            onPickManagedDomain?.(domain);
+          }}
+        />
+      )}
+      <Button
+        disabled={disabled}
+        icon={<SearchOutlined aria-hidden />}
+        onClick={() => setOpen(true)}
+      >
+        {t('pages.inbounds.form.sniSearch')}
+      </Button>
+    </>
+  );
   return (
     <>
       {contextHolder}
-      <Space.Compact block style={style}>
-        <Input
-          {...props}
-          ref={ref}
-          value={value}
-          disabled={disabled}
-          style={{ flex: 1, minWidth: 0 }}
-          onChange={(event) => onChange?.(event.target.value)}
-        />
-        {availableDomains.length > 0 && (
-          <Select
-            key={nodeId ?? 0}
-            aria-label={t('pages.settings.domains.managedSni')}
-            style={{ width: 170, minWidth: 110 }}
-            value={undefined}
-            placeholder={t('pages.settings.domains.managedSni')}
-            disabled={disabled}
-            showSearch={{ optionFilterProp: 'label' }}
-            options={availableDomains.map((domain) => ({
-              label: `${domain.name} · ${domain.source === 'telemt' ? 'Telemt WEB' : domain.source === 'remote' ? domain.nodeName || t('pages.settings.domains.remoteSNITag') : 'TLS'}`,
-              value: managedDomainKey(domain),
-            }))}
-            onChange={(key) => {
-              const domain = availableDomains.find((item) => managedDomainKey(item) === key);
-              if (!domain) return;
-              onChange?.(domain.name);
-              onPickManagedDomain?.(domain);
-            }}
-          />
-        )}
-        <Button
-          disabled={disabled}
-          icon={<SearchOutlined aria-hidden />}
-          onClick={() => setOpen(true)}
-        >
-          {t('pages.inbounds.form.sniSearch')}
-        </Button>
-      </Space.Compact>
+      {stacked ? (
+        <Flex vertical gap={8} style={style}>
+          {input}
+          <Flex wrap gap={8}>
+            {actions}
+          </Flex>
+        </Flex>
+      ) : (
+        <Space.Compact block style={style}>
+          {input}
+          {actions}
+        </Space.Compact>
+      )}
       {purpose === 'tls' && showCertificateAssistant && (
         <LocalCertificateAssistant sni={value || ''} disabled={disabled} />
       )}

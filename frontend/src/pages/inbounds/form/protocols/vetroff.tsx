@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import {
   Alert,
-  AutoComplete,
+  Card,
   Button,
   Collapse,
   Flex,
@@ -19,18 +19,13 @@ import { supportsVetroffFirefox, VETROFF_FIREFOX_OPTIONS } from '@/lib/xray/vetr
 import VetroffCluster from './VetroffCluster';
 import {
   CloudServerOutlined,
+  ApiOutlined,
   NodeIndexOutlined,
   SlidersOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
 import { FormField } from '@/components/form/rhf';
-import LocalCertificateAssistant from '../security/LocalCertificateAssistant';
-import { managedSniForNode } from '@/lib/managed-sni-target';
-import {
-  canUseManagedSniCertificate,
-  mayReplaceCertificatePair,
-} from '../security/local-certificate';
-import { useManagedSniDomains } from '@/api/queries/useManagedSniDomains';
+import VetroffTLS from './VetroffTLS';
 import {
   VETROFF_TRANSPORTS,
   VetroffOptionsSchema,
@@ -46,9 +41,6 @@ export function VetroffFields({
   const { t } = useTranslation();
   const { control, getValues, setValue } = useFormContext();
   const options = useWatch({ control, name: prefix });
-  const { data: managedDomains = [] } = useManagedSniDomains();
-  const autoDomain = useRef<{ node: number; name: string } | null>(null);
-  const hostname = useWatch({ control, name: 'settings.hostname' }) || '';
   const clients = useWatch({ control, name: 'settings.clients' }) as
     | { email?: string }[]
     | undefined;
@@ -63,8 +55,6 @@ export function VetroffFields({
     options?.tlsBackend ?? 'auto',
   );
   const port = useWatch({ control, name: 'port' });
-  const manualCert = useWatch({ control, name: 'settings.certificate' });
-  const manualKey = useWatch({ control, name: 'settings.privateKey' });
   const listen = String(useWatch({ control, name: 'listen' }) || '0.0.0.0').replace(/^\[|\]$/g, '');
   const tcpBind = (listen.includes(':') ? '[' + listen + ']' : listen) + ':' + port;
   const separateH3 = !!options?.h3Listen && options.h3Listen !== tcpBind;
@@ -81,10 +71,6 @@ export function VetroffFields({
       value === (selectedBrowser === 'firefox-162.0.1' ? 'firefox-162' : selectedBrowser),
   );
   const goTLS = options?.tlsBackend === 'go' || (!browser && isH3 && (fallbackH2 || vatConflict));
-  const nodeId = useWatch({ control, name: 'nodeId' }) as number | null | undefined;
-  const names = [
-    ...new Set(managedSniForNode(managedDomains, nodeId, 'tls').map((site) => site.name)),
-  ];
   const policies = useFieldArray({ control, name: `${prefix}.userPolicies` });
   const set = (key: string, value: unknown) =>
     setValue(`${prefix}.${key}`, value, { shouldDirty: true });
@@ -96,33 +82,6 @@ export function VetroffFields({
     defaults.autoTLS = !getValues('settings.certificate') && !getValues('settings.privateKey');
     setValue(prefix, defaults);
   }, [getValues, setValue]);
-  useEffect(() => {
-    const node = nodeId ?? 0;
-    const previous = autoDomain.current;
-    if (previous?.node === node || !managedDomains.length) return;
-    if (
-      getValues('shareAddr') ||
-      getValues(`${prefix}.publicServer`) ||
-      getValues('settings.certificate') ||
-      getValues('settings.privateKey')
-    )
-      return;
-    const current = getValues('settings.hostname');
-    if (current && previous?.name !== current) return;
-    // A generated hostname belongs to one machine. Never transfer it, or
-    // replace a name the administrator typed, when changing the target.
-    const sites = managedSniForNode(managedDomains, node, 'tls');
-    const preferred =
-      sites.find((site) => site.source === 'panel') ??
-      sites.find((site) => site.source === 'subscription');
-    const name = preferred?.name ?? (sites.length === 1 ? sites[0].name : '');
-    autoDomain.current = { node, name };
-    const opts = { shouldDirty: true, shouldValidate: true };
-    if (name || current) setValue('settings.hostname', name, opts);
-    if (name) setValue(`${prefix}.autoTLS`, true, opts);
-  }, [getValues, managedDomains, nodeId, setValue]);
-  const certificateChanged = () =>
-    set('autoTLS', !getValues('settings.certificate') && !getValues('settings.privateKey'));
   const text = (key: string, placeholder?: string) => (
     <FormField key={key} name={`${prefix}.${key}`} label={label(key)}>
       <Input placeholder={placeholder} />
@@ -173,12 +132,22 @@ export function VetroffFields({
     </div>
   );
 
-  const manual = !options?.autoTLS && !!(manualCert || manualKey);
   return (
-    <>
-      <Flex vertical gap={8} style={{ marginBottom: 16 }}>
-        <Flex gap={6} wrap align="center">
-          <Typography.Text strong>VetroffProxy {status?.version || '≥ 0.1.7'}</Typography.Text>
+    <Flex vertical gap={16}>
+      {status?.updateAvailable && (
+        <Alert showIcon type="warning" description={label('updateCore')} />
+      )}
+      <Card
+        size="small"
+        title={
+          <Flex align="center" gap={8}>
+            <ApiOutlined />
+            VetroffProxy
+          </Flex>
+        }
+        extra={<Tag color="blue">{status?.version || '≥ 0.1.7'}</Tag>}
+      >
+        <Flex gap={6} wrap align="center" style={{ marginBottom: 12 }}>
           <Tag color="blue">TCP{port ? ' · ' + port : ''}</Tag>
           {options?.http3 && <Tag color="cyan">UDP · {options.h3Listen || port || 'HTTP/3'}</Tag>}
           {(options?.bondHub || options?.bondUpstream) && (
@@ -195,198 +164,173 @@ export function VetroffFields({
                   : 'TLS 1.3'}
           </Tag>
         </Flex>
-        {status?.updateAvailable && (
-          <Alert showIcon type="warning" description={label('updateCore')} />
-        )}
         <Typography.Text type="secondary">{t('pages.inbounds.form.vetroffHint')}</Typography.Text>
-      </Flex>
-      <FormField
-        name={`${prefix}.transport`}
-        label={label('transport')}
-        extra={label(
-          isVAT
-            ? 'vatHint'
-            : isH3
-              ? 'http3TransportHint'
-              : isXHTTP
-                ? 'xhttpHint'
-                : options?.transport === 'wss'
-                  ? 'wsHint'
-                  : 'h2Hint',
-        )}
-        onAfterChange={(value) => {
-          const next = String(value);
-          if (next === 'vat') {
-            const previous = getValues(prefix);
-            const overrides = {
-              http3: true,
-              h3Fallback: '',
-              ...(previous.tlsBackend === 'nss' && { tlsBackend: 'auto' }),
-              h3Listen: '',
-              bond: true,
-              discover: !!previous.discover && !previous.bondUpstream,
-              bondHub: !previous.bondUpstream,
-              enableUDP: false,
-              ...(previous.balance === 'adaptive' && { balance: 'failover' }),
-            };
-            beforeVAT.current = Object.fromEntries(
-              Object.keys(overrides).map((key) => [key, previous[key]]),
-            );
-            for (const [key, field] of Object.entries(overrides)) set(key, field);
-            return;
-          }
-          if (isVAT) {
-            const prior = beforeVAT.current;
-            const clusterChanged =
-              !!options?.bondUpstream || !!options?.nodes?.length || !!options?.discover;
-            for (const [key, field] of Object.entries(prior ?? {})) {
-              if (clusterChanged && ['bond', 'bondHub', 'discover'].includes(key)) continue;
-              set(key, field);
-            }
-            beforeVAT.current = null;
-            if (
-              !getValues(`${prefix}.discover`) &&
-              !getValues(`${prefix}.fallbackServers`)?.length
-            ) {
-              set('bond', false);
-              if (!prior && !clusterChanged) set('bondHub', false);
-            }
-          }
-          if (!next.startsWith('h3-')) set('h3Fallback', '');
-          if (next.startsWith('h3-')) {
-            if (!getValues(`${prefix}.http3`)) automaticH3.current = true;
-            set('http3', true);
-            if (getValues(`${prefix}.tlsBackend`) === 'nss') set('tlsBackend', 'auto');
-          } else if (automaticH3.current) {
-            if (!getValues(`${prefix}.h3Listen`)) set('http3', false);
-            automaticH3.current = false;
-          }
-          if (
-            !supportsVetroffFirefox(next, getValues(`${prefix}.tlsBackend`) ?? 'auto') &&
-            getValues(`${prefix}.browserProfile`)?.startsWith('firefox-')
-          )
-            set('browserProfile', 'auto');
-        }}
-      >
-        <Select
-          virtual={false}
-          options={VETROFF_TRANSPORTS.map((value) => ({
-            value,
-            disabled: value === 'vat' && !!vatConflict,
-            label: t(`pages.inbounds.form.vetroffOptions.transportNames.${value}`),
-          }))}
-        />
-      </FormField>
-
-      {vatConflict && <Alert type="warning" showIcon description={label('vatConflict')} />}
-      <FormField
-        name="settings.hostname"
-        label={label('tlsName')}
-        extra={<LocalCertificateAssistant sni={hostname} />}
-        onAfterChange={() => {
-          autoDomain.current = { node: nodeId ?? 0, name: '' };
-        }}
-      >
-        <AutoComplete
-          allowClear
-          placeholder={label('automatic')}
-          options={names.map((value) => ({ value }))}
-          onSelect={(value) => {
-            if (
-              managedDomains.some(
-                (domain) => domain.name === value && canUseManagedSniCertificate(domain, nodeId),
-              ) &&
-              mayReplaceCertificatePair(
-                String(getValues('settings.certificate') || ''),
-                String(getValues('settings.privateKey') || ''),
-                managedDomains,
-                nodeId,
-              )
-            ) {
-              set('autoTLS', true);
-              setValue('settings.certificate', '', { shouldDirty: true });
-              setValue('settings.privateKey', '', { shouldDirty: true });
-            }
-          }}
-        />
-      </FormField>
-      {isH3 && (
         <FormField
-          name={`${prefix}.h3Fallback`}
-          label={label('h3Fallback')}
-          extra={label('recoveryHint')}
-          transform={{ input: (value) => value || '' }}
+          name={`${prefix}.transport`}
+          label={label('transport')}
+          extra={label(
+            isVAT
+              ? 'vatHint'
+              : isH3
+                ? 'http3TransportHint'
+                : isXHTTP
+                  ? 'xhttpHint'
+                  : options?.transport === 'wss'
+                    ? 'wsHint'
+                    : 'h2Hint',
+          )}
+          onAfterChange={(value) => {
+            const next = String(value);
+            if (next === 'vat') {
+              const previous = getValues(prefix);
+              const overrides = {
+                http3: true,
+                h3Fallback: '',
+                ...(previous.tlsBackend === 'nss' && { tlsBackend: 'auto' }),
+                h3Listen: '',
+                bond: true,
+                discover: !!previous.discover && !previous.bondUpstream,
+                bondHub: !previous.bondUpstream,
+                enableUDP: false,
+                ...(previous.balance === 'adaptive' && { balance: 'failover' }),
+              };
+              beforeVAT.current = Object.fromEntries(
+                Object.keys(overrides).map((key) => [key, previous[key]]),
+              );
+              for (const [key, field] of Object.entries(overrides)) set(key, field);
+              return;
+            }
+            if (isVAT) {
+              const prior = beforeVAT.current;
+              const clusterChanged =
+                !!options?.bondUpstream || !!options?.nodes?.length || !!options?.discover;
+              for (const [key, field] of Object.entries(prior ?? {})) {
+                if (clusterChanged && ['bond', 'bondHub', 'discover'].includes(key)) continue;
+                set(key, field);
+              }
+              beforeVAT.current = null;
+              if (
+                !getValues(`${prefix}.discover`) &&
+                !getValues(`${prefix}.fallbackServers`)?.length
+              ) {
+                set('bond', false);
+                if (!prior && !clusterChanged) set('bondHub', false);
+              }
+            }
+            if (!next.startsWith('h3-')) set('h3Fallback', '');
+            if (next.startsWith('h3-')) {
+              if (!getValues(`${prefix}.http3`)) automaticH3.current = true;
+              set('http3', true);
+              if (getValues(`${prefix}.tlsBackend`) === 'nss') set('tlsBackend', 'auto');
+            } else if (automaticH3.current) {
+              if (!getValues(`${prefix}.h3Listen`)) set('http3', false);
+              automaticH3.current = false;
+            }
+            if (
+              !supportsVetroffFirefox(next, getValues(`${prefix}.tlsBackend`) ?? 'auto') &&
+              getValues(`${prefix}.browserProfile`)?.startsWith('firefox-')
+            )
+              set('browserProfile', 'auto');
+          }}
         >
           <Select
-            options={[
-              { value: '', label: label('automatic') },
-              { value: 'h2', label: 'HTTP/2', disabled: separateH3 },
-              { value: 'none', label: tr('udpMode.off') },
-            ]}
+            virtual={false}
+            options={VETROFF_TRANSPORTS.map((value) => ({
+              value,
+              disabled: value === 'vat' && !!vatConflict,
+              label: t(`pages.inbounds.form.vetroffOptions.transportNames.${value}`),
+            }))}
           />
         </FormField>
-      )}
-      {isXHTTP && (
-        <>
-          {text('xhttpPath', '/.well-known/vetroff-xhttp/')}
-          {text('xhttpHost', label('automatic'))}
-        </>
-      )}
-      {!isVAT && (
-        <FormField
-          name={`${prefix}.enableUDP`}
-          label={label('enableUDP')}
-          valueProp="checked"
-          extra={options?.bond ? label('bondUDP') : label('udpHint')}
+
+        {vatConflict && <Alert type="warning" showIcon description={label('vatConflict')} />}
+        {isH3 && (
+          <FormField
+            name={`${prefix}.h3Fallback`}
+            label={label('h3Fallback')}
+            extra={label('recoveryHint')}
+            transform={{ input: (value) => value || '' }}
+          >
+            <Select
+              options={[
+                { value: '', label: label('automatic') },
+                { value: 'h2', label: 'HTTP/2', disabled: separateH3 },
+                { value: 'none', label: tr('udpMode.off') },
+              ]}
+            />
+          </FormField>
+        )}
+        {isXHTTP && (
+          <>
+            {text('xhttpPath', '/.well-known/vetroff-xhttp/')}
+            {text('xhttpHost', label('automatic'))}
+          </>
+        )}
+        {!isVAT && (
+          <FormField
+            name={`${prefix}.enableUDP`}
+            label={label('enableUDP')}
+            valueProp="checked"
+            extra={options?.bond ? label('bondUDP') : label('udpHint')}
+          >
+            <Switch />
+          </FormField>
+        )}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))',
+            columnGap: 12,
+          }}
         >
-          <Switch />
-        </FormField>
-      )}
+          <FormField
+            name={`${prefix}.tlsBackend`}
+            label={label('tlsBackend')}
+            extra={!supportsBrowser && label('browserUnavailable')}
+            onAfterChange={(value) => {
+              if (value === 'go' && options?.browserProfile?.startsWith('firefox-'))
+                set('browserProfile', 'auto');
+            }}
+          >
+            <Select
+              options={(isH3 || isVAT ? ['auto', 'go'] : ['auto', 'go', 'nss']).map((value) => ({
+                value,
+                label: tr('choices.' + value),
+              }))}
+            />
+          </FormField>
+          {supportsBrowser && (
+            <FormField
+              name={`${prefix}.browserProfile`}
+              label={label('browserProfile')}
+              extra={(isH3 || isVAT) && label('quicBrowserHint')}
+              transform={{
+                input: (value) => (value === 'firefox-162.0.1' ? 'firefox-162' : value || 'auto'),
+              }}
+            >
+              <Select
+                options={[
+                  { value: 'auto', label: label('automatic') },
+                  { value: 'none', label: label('noBrowser') },
+                  ...VETROFF_FIREFOX_OPTIONS,
+                ]}
+              />
+            </FormField>
+          )}
+        </div>
+        <Flex gap={8} wrap align="center">
+          <Tag color={browser && supportsBrowser ? 'green' : 'default'}>
+            {browser && supportsBrowser ? 'vetroff:// · v2' : 'vetroff:// · v1'}
+          </Tag>
+          <Typography.Text type="secondary">
+            {label(browser && supportsBrowser ? 'profileLink' : 'portableLink')}
+          </Typography.Text>
+        </Flex>
+      </Card>
+      <VetroffTLS />
       <Collapse
         size="small"
-        defaultActiveKey={manual || options?.pin || options?.autoPin === false ? ['trust'] : []}
         items={[
-          {
-            key: 'trust',
-            label: label('tlsSource'),
-            extra: manual ? label('manualTLS') : label('managedTLS'),
-            children: (
-              <>
-                <Typography.Paragraph type="secondary">{label('certHint')}</Typography.Paragraph>
-                <FormField
-                  name="settings.certificate"
-                  label={label('certificate')}
-                  onAfterChange={certificateChanged}
-                >
-                  <Input placeholder="/etc/ssl/vetroff/fullchain.pem" />
-                </FormField>
-                <FormField
-                  name="settings.privateKey"
-                  label={label('privateKey')}
-                  onAfterChange={certificateChanged}
-                >
-                  <Input placeholder="/etc/ssl/vetroff/privkey.pem" />
-                </FormField>
-
-                {(manualCert || manualKey) && (
-                  <Button
-                    onClick={() => {
-                      setValue('settings.certificate', '', { shouldDirty: true });
-                      setValue('settings.privateKey', '', { shouldDirty: true });
-                      set('autoTLS', true);
-                    }}
-                  >
-                    {label('managedTLS')}
-                  </Button>
-                )}
-                {toggle('autoPin')}
-                {(options?.autoPin === false || Boolean(options?.pin)) && text('pin', 'sha256/...')}
-                {options?.pin && (
-                  <Typography.Text type="secondary">{label('pinOverride')}</Typography.Text>
-                )}
-              </>
-            ),
-          },
           {
             key: 'profile',
             label: (
@@ -397,43 +341,6 @@ export function VetroffFields({
             ),
             children: (
               <>
-                <FormField
-                  name={`${prefix}.tlsBackend`}
-                  label={label('tlsBackend')}
-                  extra={!supportsBrowser && label('browserUnavailable')}
-                  onAfterChange={(value) => {
-                    if (value === 'go' && options?.browserProfile?.startsWith('firefox-'))
-                      set('browserProfile', 'auto');
-                  }}
-                >
-                  <Select
-                    options={(isH3 || isVAT ? ['auto', 'go'] : ['auto', 'go', 'nss']).map(
-                      (value) => ({
-                        value,
-                        label: tr('choices.' + value),
-                      }),
-                    )}
-                  />
-                </FormField>
-                {supportsBrowser && (
-                  <FormField
-                    name={`${prefix}.browserProfile`}
-                    label={label('browserProfile')}
-                    extra={(isH3 || isVAT) && label('quicBrowserHint')}
-                    transform={{
-                      input: (value) =>
-                        value === 'firefox-162.0.1' ? 'firefox-162' : value || 'auto',
-                    }}
-                  >
-                    <Select
-                      options={[
-                        { value: 'auto', label: label('automatic') },
-                        { value: 'none', label: label('noBrowser') },
-                        ...VETROFF_FIREFOX_OPTIONS,
-                      ]}
-                    />
-                  </FormField>
-                )}
                 {!options?.bond && !options?.bondHub && !options?.bondUpstream && (
                   <FormField
                     name={`${prefix}.protocolPolicy`}
@@ -647,6 +554,6 @@ export function VetroffFields({
           },
         ]}
       />
-    </>
+    </Flex>
   );
 }
