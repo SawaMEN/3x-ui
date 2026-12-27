@@ -169,6 +169,11 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	if err != nil {
 		return err
 	}
+	// The bundled Linux client lacks standalone Neqo. Only pass through
+	// explicit QUIC profiles from links, subject to the core's check-config.
+	if local != "" && vetroffQUICTransport(profile.Transport) {
+		return fmt.Errorf("local Firefox overrides for HTTP/3 and VAT require a Neqo client")
+	}
 	if profile.BrowserProfile != "" {
 		if profile.Transport == "wss" || profile.TLSBackend == "go" {
 			return fmt.Errorf("%s", bad)
@@ -203,7 +208,9 @@ func validateVetroffOutbound(s OutboundSettings) error {
 	}
 	switch profile.Transport {
 	case "vat":
-		if !profile.Bond || profile.BondUDP || profile.Padding || profile.AdaptivePadding || profile.TLSBackend == "nss" || profile.H3Fallback == "none" || s.H3Fallback != "" || s.QUICHandshakeTimeout != "" || profile.Security == "reality" || profile.BrowserProfile != "" {
+		if !profile.Bond || profile.BondUDP || profile.Padding || profile.AdaptivePadding ||
+			(profile.TLSBackend == "nss" && profile.BrowserProfile == "") || profile.H3Fallback == "none" ||
+			s.H3Fallback != "" || s.QUICHandshakeTimeout != "" || profile.Security == "reality" {
 			return fmt.Errorf("%s", bad)
 		}
 	case "", "h2-connect", "h2-post", "h3-connect", "h3-post", "wss", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up":

@@ -101,6 +101,8 @@ export const VetroffOptionsSchema = z
   .superRefine((v, ctx) => {
     const issue = (path: (string | number)[], key: string) =>
       ctx.addIssue({ code: 'custom', path, message: message(key) });
+    if (v.browserProfile.startsWith('firefox-') && (v.transport === 'wss' || v.tlsBackend === 'go'))
+      issue(['browserProfile'], 'browserUnavailable');
     if (v.bond && !v.discover && v.transport !== 'vat' && !v.fallbackServers.length)
       issue(['fallbackServers'], 'bondNeedsNode');
     if (v.bond && !v.bondHub && !v.bondUpstream) issue(['bondUpstream'], 'relayRequired');

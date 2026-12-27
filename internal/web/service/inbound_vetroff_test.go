@@ -168,6 +168,8 @@ func TestVetroffAutomaticTransportAndNodeSelection(t *testing.T) {
 		profile    string
 	}{
 		{`{"transport":"vat","enableUDP":true}`, false, true, "auto"},
+		{`{"transport":"vat","browserProfile":"firefox-158"}`, false, true, "firefox-158"},
+		{`{"transport":"h3-connect","browserProfile":"firefox-162"}`, false, true, "firefox-162"},
 		{`{"transport":"h3-post","http3":false}`, false, true, "auto"},
 		{`{"transport":"wss","h3Listen":"127.0.0.1:9443"}`, false, true, "auto"},
 		{`{"transport":"h2-connect","http3":true,"browserProfile":"none"}`, false, true, "none"},

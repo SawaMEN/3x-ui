@@ -185,7 +185,7 @@ describe('Vetroff automatic settings', () => {
     expect(screen.queryByRole('combobox', { name: 'HTTP/3 fallback' })).toBeNull();
     expect(values().vetroff.http3).toBe(false);
   });
-  it('selects a compatible profile when switching transports', () => {
+  it('keeps Firefox selectable across HTTP/3 and VAT until switching to WebSocket', () => {
     renderWithProviders(<VetroffTestForm />);
     const transport = screen.getByRole('combobox', { name: 'Transport' }).id;
     chooseSelectOption(transport, 'HTTP/2 CONNECT (recommended)');
@@ -196,14 +196,34 @@ describe('Vetroff automatic settings', () => {
     expect(values().vetroff.browserProfile).toBe('firefox-158');
     chooseSelectOption(transport, 'HTTP/3 POST');
     expect(values().vetroff).toMatchObject({
-      browserProfile: 'auto',
+      browserProfile: 'firefox-158',
       http3: true,
       tlsBackend: 'auto',
     });
-    expect(screen.queryByRole('combobox', { name: 'Browser profile' })).toBeNull();
+    const selectBrowser = (name: string) =>
+      chooseSelectOption(screen.getByRole('combobox', { name: 'Browser profile' }).id, name);
+    selectBrowser('Firefox 162.0.1');
+    chooseSelectOption(transport, 'VAT · HTTP/3 ⇄ HTTP/2');
+    expect(values().vetroff).toMatchObject({ browserProfile: 'firefox-162', bond: true });
+    selectBrowser('Firefox 158');
+    chooseSelectOption(transport, 'HTTP/3 CONNECT');
+    expect(values().vetroff).toMatchObject({ browserProfile: 'firefox-158', bond: false });
+    selectBrowser('Firefox 162.0.1');
     chooseSelectOption(transport, 'XHTTP Stream Up');
-    expect(values().vetroff).toMatchObject({ browserProfile: 'auto', http3: false });
-    expect(screen.getByRole('combobox', { name: 'Browser profile' })).toBeTruthy();
+    expect(values().vetroff).toMatchObject({ browserProfile: 'firefox-162', http3: false });
+    chooseSelectOption(transport, 'WebSocket (TLS)');
+    expect(values().vetroff.browserProfile).toBe('auto');
+    expect(screen.queryByRole('combobox', { name: 'Browser profile' })).toBeNull();
+  });
+  it('lets a saved VAT inbound opt in to Firefox or stay on v1', () => {
+    renderWithProviders(<VetroffTestForm savedVAT />);
+    fireEvent.click(screen.getByText('Connection profile'));
+    const profile = screen.getByRole('combobox', { name: 'Browser profile' }).id;
+    expect(screen.queryByText('Firefox 162.0.1')).toBeNull();
+    chooseSelectOption(profile, 'Firefox 158');
+    expect(values().vetroff.browserProfile).toBe('firefox-158');
+    chooseSelectOption(profile, 'No browser profile');
+    expect(values().vetroff.browserProfile).toBe('none');
   });
   it('opens the TLS section for explicit paths and preserves manual edits', () => {
     renderWithProviders(<VetroffTestForm />);
@@ -360,6 +380,21 @@ describe('Vetroff outbound link settings', () => {
       quicHandshakeTimeout: '',
     });
     expect(vetroffLinkInfo(makeLink({ v: 1, transport: 'vat' }))).toBeNull();
+  });
+  it('reads Firefox QUIC links without enabling Go-only overrides', () => {
+    const profile = { v: 2, security: 'tls', browser_profile: 'firefox-158', tls: 'auto' };
+    for (const transport of ['h3-connect', 'h3-post', 'vat']) {
+      const fields = { ...profile, transport, bond: transport === 'vat' };
+      expect(vetroffLinkInfo(makeLink(fields))).toMatchObject({
+        transport,
+        browser: 'Firefox 158',
+        allowQUIC: false,
+        allowBrowser: false,
+      });
+      expect(vetroffLinkInfo(makeLink({ ...fields, tls: 'go' }))).toBeNull();
+      expect(vetroffLinkInfo(makeLink({ ...fields, v: 1 }))).toBeNull();
+    }
+    expect(vetroffLinkInfo(makeLink({ ...profile, transport: 'wss' }))).toBeNull();
   });
   it('reads only display fields and clears incompatible overrides', () => {
     const link = makeLink({
