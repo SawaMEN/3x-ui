@@ -253,6 +253,55 @@ func TestVetroff017LinkModes(t *testing.T) {
 	}
 }
 
+func TestVetroffQUICBrowserLinks(t *testing.T) {
+	inst := vatInstance(t, t.TempDir())
+	for _, mode := range []string{"h3-connect", "h3-post", "vat"} {
+		for _, browser := range []string{"auto", "none", "firefox-158", "firefox-162"} {
+			t.Run(mode+"/"+browser, func(t *testing.T) {
+				v := DefaultVetroffSettings()
+				v.Transport, v.HTTP3, v.BrowserProfile = mode, true, browser
+				v.Bond, v.BondHub, v.EnableUDP = mode == "vat", mode == "vat", false
+				inst.Settings.Vetroff = &v
+				if err := validateVetroffOptions(inst); err != nil {
+					t.Fatal(err)
+				}
+				link, err := exportVetroffLink(inst, "alice", "127.0.0.1", inst.Port)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := validateVetroffOutbound(OutboundSettings{Link: link}); err != nil {
+					t.Fatal(err)
+				}
+				raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, "vetroff://"))
+				var p map[string]any
+				if err != nil || json.Unmarshal(raw, &p) != nil || p["transport"] != mode || p["pin_sha256"] == nil {
+					t.Fatal("invalid transport or missing pin")
+				}
+				if mode == "vat" {
+					if p["bond"] != true || p["h3_fallback"] != nil {
+						t.Fatal("VAT requires Bond and implicit recovery")
+					}
+				} else if p["h3_fallback"] != "h2" {
+					t.Fatal("missing HTTP/2 recovery on the shared port")
+				}
+				if browser == "auto" || browser == "none" {
+					if p["v"] != float64(1) || p["security"] != nil || p["browser_profile"] != nil {
+						t.Fatal("portable QUIC link must remain v1")
+					}
+					return
+				}
+				if p["v"] != float64(2) || p["security"] != "tls" || p["browser_profile"] != browser || p["tls"] != "auto" {
+					t.Fatal("lost the explicit Firefox profile or forced Go TLS")
+				}
+				v.TLSBackend = "go"
+				if validateVetroffOptions(inst) == nil {
+					t.Fatal("Firefox must reject explicit Go TLS")
+				}
+			})
+		}
+	}
+}
+
 func TestVetroff017IncompatibleLinks(t *testing.T) {
 	const prefix = `{"v":1,"servers":["https://vpn.test"],"username":"alice","password":"private-test-only",`
 	for _, fields := range []string{

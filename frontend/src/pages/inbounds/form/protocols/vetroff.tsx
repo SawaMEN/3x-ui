@@ -70,16 +70,17 @@ export function VetroffFields({
   const separateH3 = !!options?.h3Listen && options.h3Listen !== tcpBind;
   const fallbackH2 =
     isH3 && (options?.h3Fallback === 'h2' || (!options?.h3Fallback && !separateH3));
-  const goTLS = isVAT || options?.tlsBackend === 'go' || (isH3 && (fallbackH2 || vatConflict));
   const automaticH3 = useRef(!!(isVAT || isH3) && !options?.h3Listen);
+  const automaticFirefox = supportsBrowser && !isH3 && !isVAT;
   const selectedBrowser =
-    (!options?.browserProfile || options.browserProfile === 'auto') && supportsBrowser
+    (!options?.browserProfile || options.browserProfile === 'auto') && automaticFirefox
       ? 'firefox-162'
       : options?.browserProfile;
   const browser = VETROFF_FIREFOX_OPTIONS.find(
     ({ value }) =>
       value === (selectedBrowser === 'firefox-162.0.1' ? 'firefox-162' : selectedBrowser),
   );
+  const goTLS = options?.tlsBackend === 'go' || (!browser && isH3 && (fallbackH2 || vatConflict));
   const nodeId = useWatch({ control, name: 'nodeId' }) as number | null | undefined;
   const names = [
     ...new Set(managedSniForNode(managedDomains, nodeId, 'tls').map((site) => site.name)),
@@ -227,7 +228,6 @@ export function VetroffFields({
               bondHub: !previous.bondUpstream,
               enableUDP: false,
               ...(previous.balance === 'adaptive' && { balance: 'failover' }),
-              ...(previous.browserProfile?.startsWith('firefox-') && { browserProfile: 'auto' }),
             };
             beforeVAT.current = Object.fromEntries(
               Object.keys(overrides).map((key) => [key, previous[key]]),
@@ -400,6 +400,7 @@ export function VetroffFields({
                 <FormField
                   name={`${prefix}.tlsBackend`}
                   label={label('tlsBackend')}
+                  extra={!supportsBrowser && label('browserUnavailable')}
                   onAfterChange={(value) => {
                     if (value === 'go' && options?.browserProfile?.startsWith('firefox-'))
                       set('browserProfile', 'auto');
@@ -418,6 +419,7 @@ export function VetroffFields({
                   <FormField
                     name={`${prefix}.browserProfile`}
                     label={label('browserProfile')}
+                    extra={(isH3 || isVAT) && label('quicBrowserHint')}
                     transform={{
                       input: (value) =>
                         value === 'firefox-162.0.1' ? 'firefox-162' : value || 'auto',
@@ -427,7 +429,7 @@ export function VetroffFields({
                       options={[
                         { value: 'auto', label: label('automatic') },
                         { value: 'none', label: label('noBrowser') },
-                        ...(supportsBrowser ? VETROFF_FIREFOX_OPTIONS : []),
+                        ...VETROFF_FIREFOX_OPTIONS,
                       ]}
                     />
                   </FormField>

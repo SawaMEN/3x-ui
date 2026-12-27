@@ -196,7 +196,7 @@ func exportVetroffLink(inst Instance, email, address string, port int) (string, 
 					}
 				}
 				profile["h3_fallback"] = fallback
-				if v.TLSBackend == "auto" && (fallback == "h2" || v.ProtocolPolicy == "strict" || v.Padding || v.AdaptivePadding) {
+				if browser == "" && v.TLSBackend == "auto" && (fallback == "h2" || v.ProtocolPolicy == "strict" || v.Padding || v.AdaptivePadding) {
 					profile["tls"] = "go"
 				}
 			}

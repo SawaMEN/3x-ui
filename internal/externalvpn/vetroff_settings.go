@@ -174,20 +174,25 @@ func vetroffPin(pin string) bool {
 	return err == nil && len(raw) == 32 && "sha256/"+base64.StdEncoding.EncodeToString(raw) == pin
 }
 
-// The Linux bundle includes NSS and quic-go, without standalone Neqo.
+func vetroffQUICTransport(transport string) bool {
+	return transport == "h3-connect" || transport == "h3-post" || transport == "vat"
+}
+
+// Keep automatic QUIC links portable. A user can explicitly target a client
+// with NSS and Neqo, independently of the server's own client capabilities.
 func vetroffBrowserProfile(name, transport, backend string) (string, error) {
-	supported := backend != "go" && (transport == "" || transport == "h2-connect" || transport == "h2-post" || strings.HasPrefix(transport, "xhttp-"))
+	tcp := transport == "" || transport == "h2-connect" || transport == "h2-post" || strings.HasPrefix(transport, "xhttp-")
 	switch name {
 	case "", "none":
 		return "", nil
 	case "auto":
-		if supported {
+		if tcp && backend != "go" {
 			return "firefox-162", nil
 		}
 		return "", nil
 	}
-	if !supported {
-		return "", fmt.Errorf("VetroffProxy Firefox requires H2 or XHTTP and auto or NSS TLS in the Linux bundle")
+	if backend == "go" || (!tcp && !vetroffQUICTransport(transport)) {
+		return "", fmt.Errorf("VetroffProxy Firefox requires H2, H3, VAT or XHTTP with auto or NSS TLS")
 	}
 	return vetroffFirefoxName(name)
 }

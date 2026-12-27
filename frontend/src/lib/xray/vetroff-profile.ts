@@ -6,7 +6,11 @@ export const VETROFF_FIREFOX_OPTIONS = [
 ];
 
 export function supportsVetroffFirefox(transport: string, tlsBackend: string) {
-  return tlsBackend !== 'go' && (transport.startsWith('h2-') || transport.startsWith('xhttp-'));
+  return (
+    tlsBackend !== 'go' &&
+    transport !== 'wss' &&
+    VETROFF_TRANSPORTS.some((value) => value === transport)
+  );
 }
 
 // Only expose recognized display fields. The server validates the complete
@@ -60,6 +64,8 @@ export function vetroffLinkInfo(link: string) {
     )
       return null;
     const h3 = transport.startsWith('h3-');
+    const quic = h3 || transport === 'vat';
+    if (version === 1 && quic && data.tls === 'nss') return null;
     const bondUDP = data.bond_udp === true;
     if (data.bond_udp !== undefined && typeof data.bond_udp !== 'boolean') return null;
     if (bondUDP && data.bond !== true) return null;
@@ -70,9 +76,8 @@ export function vetroffLinkInfo(link: string) {
       (data.bond !== true ||
         bondUDP ||
         data.h3_fallback === 'none' ||
-        data.tls === 'nss' ||
+        (data.tls === 'nss' && !data.browser_profile) ||
         data.security === 'reality' ||
-        data.browser_profile ||
         data.padding ||
         data.adaptive_padding)
     )
@@ -80,13 +85,15 @@ export function vetroffLinkInfo(link: string) {
     const browser =
       data.browser_profile === 'firefox-162.0.1' ? 'firefox-162' : data.browser_profile;
     const firefox = VETROFF_FIREFOX_OPTIONS.find((option) => option.value === browser);
-    if (browser && !firefox) return null;
+    const supportsBrowser = supportsVetroffFirefox(transport, data.tls ?? 'auto');
+    if (browser === null || (browser && (!firefox || !supportsBrowser))) return null;
     return {
       version,
       transport,
       browser: firefox?.label,
       reality: data.security === 'reality',
-      allowBrowser: !firefox && supportsVetroffFirefox(transport, data.tls ?? 'auto'),
+      // The bundled Linux outbound cannot add a local Neqo override.
+      allowBrowser: !firefox && !quic && supportsBrowser,
       allowQUIC:
         transport.startsWith('h3-') && data.tls === 'go' && !firefox && data.security !== 'reality',
       bond: data.bond === true,
