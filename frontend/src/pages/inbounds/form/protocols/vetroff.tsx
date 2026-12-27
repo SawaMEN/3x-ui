@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import {
   Alert,
+  AutoComplete,
   Button,
   Collapse,
   Flex,
@@ -23,13 +24,13 @@ import {
   TeamOutlined,
 } from '@ant-design/icons';
 import { FormField } from '@/components/form/rhf';
-import SniSearchInput from '../security/SniSearchInput';
+import LocalCertificateAssistant from '../security/LocalCertificateAssistant';
+import { managedSniForNode } from '@/lib/managed-sni-target';
 import {
   canUseManagedSniCertificate,
   mayReplaceCertificatePair,
 } from '../security/local-certificate';
 import { useManagedSniDomains } from '@/api/queries/useManagedSniDomains';
-import type { ManagedSniDomain } from '@/api/queries/useManagedSniDomains';
 import {
   VETROFF_TRANSPORTS,
   VetroffOptionsSchema,
@@ -46,7 +47,8 @@ export function VetroffFields({
   const { control, getValues, setValue } = useFormContext();
   const options = useWatch({ control, name: prefix });
   const { data: managedDomains = [] } = useManagedSniDomains();
-  const defaultTLSChecked = useRef(false);
+  const autoDomain = useRef<{ node: number; name: string } | null>(null);
+  const hostname = useWatch({ control, name: 'settings.hostname' }) || '';
   const clients = useWatch({ control, name: 'settings.clients' }) as
     | { email?: string }[]
     | undefined;
@@ -79,6 +81,9 @@ export function VetroffFields({
       value === (selectedBrowser === 'firefox-162.0.1' ? 'firefox-162' : selectedBrowser),
   );
   const nodeId = useWatch({ control, name: 'nodeId' }) as number | null | undefined;
+  const names = [
+    ...new Set(managedSniForNode(managedDomains, nodeId, 'tls').map((site) => site.name)),
+  ];
   const policies = useFieldArray({ control, name: `${prefix}.userPolicies` });
   const set = (key: string, value: unknown) =>
     setValue(`${prefix}.${key}`, value, { shouldDirty: true });
@@ -91,28 +96,29 @@ export function VetroffFields({
     setValue(prefix, defaults);
   }, [getValues, setValue]);
   useEffect(() => {
-    if (defaultTLSChecked.current || managedDomains.length === 0) return;
-    defaultTLSChecked.current = true;
+    const node = nodeId ?? 0;
+    const previous = autoDomain.current;
+    if (previous?.node === node || !managedDomains.length) return;
     if (
-      nodeId ||
       getValues('shareAddr') ||
       getValues(`${prefix}.publicServer`) ||
-      getValues('settings.hostname') ||
       getValues('settings.certificate') ||
       getValues('settings.privateKey')
     )
       return;
-    const domain = ['panel', 'subscription']
-      .map((source) =>
-        managedDomains.find(
-          (site) => site.source === source && canUseManagedSniCertificate(site, nodeId),
-        ),
-      )
-      .find(Boolean);
-    if (!domain) return;
+    const current = getValues('settings.hostname');
+    if (current && previous?.name !== current) return;
+    // A generated hostname belongs to one machine. Never transfer it, or
+    // replace a name the administrator typed, when changing the target.
+    const sites = managedSniForNode(managedDomains, node, 'tls');
+    const preferred =
+      sites.find((site) => site.source === 'panel') ??
+      sites.find((site) => site.source === 'subscription');
+    const name = preferred?.name ?? (sites.length === 1 ? sites[0].name : '');
+    autoDomain.current = { node, name };
     const opts = { shouldDirty: true, shouldValidate: true };
-    setValue('settings.hostname', domain.name, opts);
-    setValue(`${prefix}.autoTLS`, true, opts);
+    if (name || current) setValue('settings.hostname', name, opts);
+    if (name) setValue(`${prefix}.autoTLS`, true, opts);
   }, [getValues, managedDomains, nodeId, setValue]);
   const certificateChanged = () =>
     set('autoTLS', !getValues('settings.certificate') && !getValues('settings.privateKey'));
@@ -273,12 +279,23 @@ export function VetroffFields({
       </FormField>
 
       {vatConflict && <Alert type="warning" showIcon description={label('vatConflict')} />}
-      <FormField name="settings.hostname" label={label('tlsName')}>
-        <SniSearchInput
+      <FormField
+        name="settings.hostname"
+        label={label('tlsName')}
+        extra={<LocalCertificateAssistant sni={hostname} />}
+        onAfterChange={() => {
+          autoDomain.current = { node: nodeId ?? 0, name: '' };
+        }}
+      >
+        <AutoComplete
+          allowClear
           placeholder={label('automatic')}
-          onPickManagedDomain={(domain: ManagedSniDomain) => {
+          options={names.map((value) => ({ value }))}
+          onSelect={(value) => {
             if (
-              canUseManagedSniCertificate(domain, nodeId) &&
+              managedDomains.some(
+                (domain) => domain.name === value && canUseManagedSniCertificate(domain, nodeId),
+              ) &&
               mayReplaceCertificatePair(
                 String(getValues('settings.certificate') || ''),
                 String(getValues('settings.privateKey') || ''),
@@ -293,7 +310,6 @@ export function VetroffFields({
           }}
         />
       </FormField>
-
       {isH3 && (
         <FormField
           name={`${prefix}.h3Fallback`}

@@ -7,7 +7,7 @@ import { VetroffInboundSettingsSchema } from '@/schemas/protocols/inbound/extern
 import VetroffOutboundEditor from '@/pages/xray/outbounds/VetroffOutboundEditor';
 import { VetroffFields } from '@/pages/inbounds/form/protocols/vetroff';
 import { VetroffOptionsSchema } from '@/schemas/protocols/inbound/vetroff';
-import { chooseSelectOption, renderWithProviders } from './test-utils';
+import { chooseSelectOption, makeTestQueryClient, renderWithProviders } from './test-utils';
 
 function VetroffTestForm({ savedVAT = false }: { savedVAT?: boolean }) {
   const form = useForm({
@@ -48,6 +48,40 @@ function values() {
   return JSON.parse(screen.getByTestId('vetroff-settings').textContent || '{}');
 }
 describe('Vetroff automatic settings', () => {
+  it('limits automatic domain selection to the current node and preserves typed names', () => {
+    const queryClient = makeTestQueryClient();
+    queryClient.setDefaultOptions({ queries: { staleTime: Infinity } });
+    queryClient.setQueryData(
+      ['settings', 'managed-sni'],
+      [
+        { name: '*.test', source: 'panel', certFile: '/wild', keyFile: '/key' },
+        { name: 'expired.test', source: 'panel', certFile: '/old', keyFile: '/key', expiresAt: 1 },
+        { name: 'local.test', source: 'panel', certFile: '/cert', keyFile: '/key' },
+        { name: 'remote.test', source: 'remote', nodeId: 5, expiresAt: Date.now() / 1000 + 3600 },
+      ],
+    );
+    function NodeForm() {
+      const form = useForm({
+        defaultValues: {
+          nodeId: 0,
+          settings: { hostname: '', vetroff: VetroffOptionsSchema.parse({}) },
+        },
+      });
+      return (
+        <FormProvider {...form}>
+          <button onClick={() => form.setValue('nodeId', 5)}>Remote</button>
+          <button onClick={() => form.setValue('nodeId', 0)}>Local</button>
+          <VetroffFields />
+        </FormProvider>
+      );
+    }
+    renderWithProviders(<NodeForm />, { queryClient });
+    expect(screen.getByDisplayValue('local.test')).toBeTruthy();
+    fireEvent.click(screen.getByText('Remote'));
+    fireEvent.change(screen.getByDisplayValue('remote.test'), { target: { value: 'my.test' } });
+    fireEvent.click(screen.getByText('Local'));
+    expect(screen.getByDisplayValue('my.test')).toBeTruthy();
+  });
   it('accepts empty automatic paths or a complete explicit pair', () => {
     const defaults = VetroffInboundSettingsSchema.parse(createDefaultInboundSettings('vetroff'));
     expect(defaults.vetroff).toMatchObject({
