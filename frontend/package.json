@@ -80,7 +80,7 @@
     "jsdom": "^31.1.0",
     "lint-staged": "^17.7.0",
     "msw": "^3.0.10",
-    "oxfmt": "0.79.0",
+    "oxfmt": "0.84.0",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "^7.0.2004",
     "playwright": "^1.66.0",
