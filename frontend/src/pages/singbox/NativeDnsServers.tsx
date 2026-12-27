@@ -3,7 +3,7 @@ import { FormProvider } from 'react-hook-form';
 import {
   Alert,
   Button,
-  Card,
+  Empty,
   Col,
   Form,
   Input,
@@ -17,8 +17,9 @@ import {
   message,
 } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { FormField, useZodForm } from '@/components/form/rhf';
-import { object, records, type ConfigObject } from './simple-settings';
+import { object, records, selectDnsServer, type ConfigObject } from './simple-settings';
 import {
   DnsServerFormSchema,
   dnsServerForm,
@@ -180,10 +181,54 @@ export default function NativeDnsServers({
         .concat(subscriptionTags),
     ),
   ];
+  const { isMobile } = useMediaQuery();
+  const address = (row: ConfigObject) =>
+    String(row.server || 'Система') + (row.server_port ? `:${row.server_port}` : '');
+  const actions = (row: ConfigObject, index: number) => (
+    <Space wrap size={6}>
+      <Button size="small" onClick={() => setEditor({ index, value: row })}>
+        Изменить
+      </Button>
+      <Button
+        size="small"
+        disabled={!row.tag || dns.final === row.tag}
+        onClick={() => onChange(selectDnsServer(config, String(row.tag)))}
+      >
+        По умолчанию
+      </Button>
+      <Button
+        size="small"
+        danger
+        icon={<DeleteOutlined />}
+        aria-label={`Удалить DNS ${row.tag}`}
+        onClick={() => {
+          try {
+            const next = removeDnsServer(config, index);
+            modal.confirm({
+              title: `Удалить DNS ${row.tag}?`,
+              okText: 'Удалить',
+              cancelText: 'Отмена',
+              okButtonProps: { danger: true },
+              onOk: () => onChange(next),
+            });
+          } catch (error) {
+            api.error(error instanceof Error ? error.message : String(error));
+          }
+        }}
+      />
+    </Space>
+  );
   return (
-    <Card
-      title="DNS-серверы"
-      extra={
+    <>
+      {holder}
+      {modalHolder}
+      <div className="singbox-section-header">
+        <div>
+          <div className="singbox-section-title">DNS-серверы · {servers.length}</div>
+          <div className="singbox-section-description">
+            Для выбора основного сервера нажмите «По умолчанию». Правила DNS сохранятся.
+          </div>
+        </div>
         <Button
           type="primary"
           icon={<PlusOutlined />}
@@ -196,72 +241,57 @@ export default function NativeDnsServers({
         >
           Добавить DNS
         </Button>
-      }
-    >
-      {holder}
-      {modalHolder}
-      <Table
-        size="small"
-        pagination={false}
-        rowKey={(row) => String(row.tag)}
-        scroll={{ x: 650 }}
-        dataSource={servers}
-        columns={[
-          {
-            title: 'Название',
-            render: (_, row: ConfigObject) => (
-              <Space>
-                <Tag>{String(row.tag || '—')}</Tag>
-                {dns.final === row.tag && <Tag color="blue">По умолчанию</Tag>}
-              </Space>
-            ),
-          },
-          { title: 'Тип', dataIndex: 'type' },
-          {
-            title: 'Адрес',
-            render: (_, row: ConfigObject) =>
-              String(row.server || 'Система') + (row.server_port ? `:${row.server_port}` : ''),
-          },
-          { title: 'Выход', dataIndex: 'detour' },
-          {
-            title: 'Действия',
-            render: (_, row: ConfigObject, index: number) => (
-              <Space>
-                <Button size="small" onClick={() => setEditor({ index, value: row })}>
-                  Изменить
-                </Button>
-                <Button
-                  size="small"
-                  disabled={dns.final === row.tag}
-                  onClick={() => onChange({ ...config, dns: { ...dns, final: row.tag } })}
-                >
-                  По умолчанию
-                </Button>
-                <Button
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  aria-label={`Удалить DNS ${row.tag}`}
-                  onClick={() => {
-                    try {
-                      const next = removeDnsServer(config, index);
-                      modal.confirm({
-                        title: `Удалить DNS ${row.tag}?`,
-                        okText: 'Удалить',
-                        cancelText: 'Отмена',
-                        okButtonProps: { danger: true },
-                        onOk: () => onChange(next),
-                      });
-                    } catch (error) {
-                      api.error(error instanceof Error ? error.message : String(error));
-                    }
-                  }}
-                />
-              </Space>
-            ),
-          },
-        ]}
-      />
+      </div>
+      {isMobile ? (
+        <div className="core-mobile-list">
+          {servers.length ? (
+            servers.map((row, index) => (
+              <article key={index}>
+                <Space wrap>
+                  <Tag color="blue">{String(row.tag || '—')}</Tag>
+                  {dns.final === row.tag && <Tag color="success">По умолчанию</Tag>}
+                </Space>
+                <span>
+                  {String(row.type || '')} · {address(row)}
+                </span>
+                {row.detour ? <span>Выход · {String(row.detour)}</span> : null}
+                {actions(row, index)}
+              </article>
+            ))
+          ) : (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Нет DNS-серверов" />
+          )}
+        </div>
+      ) : (
+        <Table
+          size="small"
+          pagination={false}
+          rowKey={(row) => String(row.tag)}
+          scroll={{ x: 650 }}
+          dataSource={servers}
+          columns={[
+            {
+              title: 'Название',
+              render: (_, row: ConfigObject) => (
+                <Space wrap>
+                  <Tag>{String(row.tag || '—')}</Tag>
+                  {dns.final === row.tag && <Tag color="blue">По умолчанию</Tag>}
+                </Space>
+              ),
+            },
+            { title: 'Тип', dataIndex: 'type' },
+            {
+              title: 'Адрес',
+              render: (_, row: ConfigObject) => address(row),
+            },
+            { title: 'Выход', dataIndex: 'detour' },
+            {
+              title: 'Действия',
+              render: (_, row: ConfigObject, index: number) => actions(row, index),
+            },
+          ]}
+        />
+      )}
       {editor && (
         <DnsEditor
           value={editor.value}
@@ -275,6 +305,6 @@ export default function NativeDnsServers({
           }}
         />
       )}
-    </Card>
+    </>
   );
 }

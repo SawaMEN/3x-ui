@@ -1,8 +1,16 @@
 import { GeoTokenInput } from '@/components/geodata';
 import { parseTokens } from '@/lib/xray/geoTokens';
-import OutboundPingButton from './OutboundPingButton';
+import AdvancedTemplate from './AdvancedTemplate';
+import CoreDefaults from './CoreDefaults';
+import CoreTabs from './CoreTabs';
+import NativeRules from './NativeRules';
+import RoutePreview from './RoutePreview';
+import NativeConnections, { type Removal } from './NativeConnections';
+import { checkedConnections, connectionTags } from './native-groups';
+import { editableConfig, type JsonDraft } from './template-editor';
+import { useCoreNavigation } from './useCoreNavigation';
 import { singBoxHealthIssues } from './config-health';
-import { prepareRouteRule, routePorts, routeRuleSummary } from './route-rule';
+import { prepareRouteRule, routePorts } from './route-rule';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -12,8 +20,6 @@ import {
   Button,
   Card,
   ConfigProvider,
-  Collapse,
-  Divider,
   FloatButton,
   Input,
   InputNumber,
@@ -26,18 +32,23 @@ import {
   Space,
   Spin,
   Switch,
-  Table,
   Tag,
-  Empty,
   message,
 } from 'antd';
 import {
-  ArrowUpOutlined,
-  ArrowDownOutlined,
-  CopyOutlined,
   CodeOutlined,
+  ControlOutlined,
+  ClockCircleOutlined,
+  FileTextOutlined,
+  AimOutlined,
+  UnorderedListOutlined,
+  ThunderboltOutlined,
+  BookOutlined,
+  SafetyCertificateOutlined,
+  ApiOutlined,
+  GlobalOutlined,
+  SettingOutlined,
   DeleteOutlined,
-  ExportOutlined,
   PlusOutlined,
   ReloadOutlined,
   SaveOutlined,
@@ -52,19 +63,11 @@ import { useTheme } from '@/hooks/useTheme';
 import './SingBoxPage.css';
 import DnsWorkspace from './DnsWorkspace';
 import NativeRoutingBasic from './NativeRoutingBasic';
-import QuickRoutingPanel from '@/pages/xray/routing/QuickRoutingPanel';
-import { isQuickRule } from '@/pages/xray/routing/quick-routing';
-import ManagedNodeRouteOutbounds from '@/pages/xray/outbounds/ManagedNodeRouteOutbounds';
 import { basicRuleTitle } from './native-routing-basic';
-import { putConnection, removeConnection } from './config-references';
-import { setDefaultDomainResolver } from './simple-settings';
-import { isNativeEndpoint } from './native-import';
+import QuickRoutingPanel from '@/pages/xray/routing/QuickRoutingPanel';
 import { migrateLegacyWARPConfig } from './masque-settings';
-import SingBoxOutboundModal from './SingBoxOutboundModal';
-import OutboundSubscriptions from './OutboundSubscriptions';
 import RoutingCatalogTab from '@/pages/xray/routing/RoutingCatalogTab';
 import { catalogAssignedRules, nativeCatalogRule, putNativeCatalogRule } from './catalog-rules';
-import { outboundProtocolLabel } from './outbound-editor-model';
 
 type SectionKey =
   | 'schema'
@@ -322,7 +325,7 @@ function SectionHeader({
       </div>
       <Space wrap>
         {onReset && (
-          <Button icon={<ReloadOutlined />} onClick={onReset}>
+          <Button icon={<ReloadOutlined aria-hidden />} onClick={onReset}>
             Сбросить раздел
           </Button>
         )}
@@ -701,7 +704,7 @@ function SingBoxRouteRuleModal({
   );
 }
 
-export default function SingBoxPage() {
+export default function SingBoxPage({ upstream = false }: { upstream?: boolean }) {
   const { t } = useTranslation();
   const [messageApi, contextHolder] = message.useMessage();
   const [modalApi, modalContextHolder] = Modal.useModal();
@@ -718,13 +721,14 @@ export default function SingBoxPage() {
         : location.hash.replace(/^#/, '');
   // Legacy deep links remain valid, with no second layer of section tabs.
   const aliases: Record<string, string> = {
-    balancer: 'outbound',
+    groups: 'balancer',
     endpoints: 'outbound',
     certificates: 'advanced',
     network: 'advanced',
   };
   const sectionKeys = new Set([
     'basic',
+    'balancer',
     'dns',
     'routing',
     'outbound',
@@ -732,9 +736,9 @@ export default function SingBoxPage() {
     'gateway',
     'advanced',
   ]);
-  const resolvedSection = location.search.includes('routingTab=adblock')
-    ? 'adblock'
-    : aliases[sectionSlug] || sectionSlug;
+  const routingTab = new URLSearchParams(location.search).get('routingTab');
+  const resolvedSection =
+    routingTab === 'adblock' ? 'adblock' : aliases[sectionSlug] || sectionSlug;
   const activeSection = sectionKeys.has(resolvedSection) ? resolvedSection : 'basic';
   const showAdvanced = activeSection === 'advanced';
   const utilitySection = activeSection === 'gateway' || activeSection === 'adblock';
@@ -742,25 +746,43 @@ export default function SingBoxPage() {
   const [saving, setSaving] = useState(false);
   const [fetchError, setFetchError] = useState('');
   const SECTION_LABELS: Record<string, ReactNode> = {
-    basic: 'Основные',
+    basic: t('pages.singBox.sections.basic'),
+    balancer: t('pages.xray.Balancers'),
     dns: 'DNS',
     routing: t('pages.singBox.sections.route'),
     outbound: t('pages.singBox.sections.outbounds'),
     adblock: 'AdBlock',
     gateway: 'Режим шлюза',
-    advanced: 'Дополнительно',
+    advanced: t('pages.singBox.sections.advanced'),
   };
 
-  const [subscriptionsOpen, setSubscriptionsOpen] = useState(false);
-  const [subscriptionURL, setSubscriptionURL] = useState('');
-  const [outboundModalOpen, setOutboundModalOpen] = useState(false);
-  const [editingOutbound, setEditingOutbound] = useState<number | null>(null);
-  const [newOutboundType, setNewOutboundType] = useState('vless');
+  const [jsonDraft, setJsonDraft] = useState<JsonDraft | null>(null);
+  const [removal, setRemoval] = useState<Removal | undefined>();
+  const initialAdvancedTab =
+    sectionSlug === 'certificates' ? 'cert' : sectionSlug === 'network' ? 'network' : 'json';
+  const [advancedTab, setAdvancedTab] = useState(initialAdvancedTab);
+  const [saveError, setSaveError] = useState('');
   const [routeRuleModalOpen, setRouteRuleModalOpen] = useState(false);
   const [editingRouteRule, setEditingRouteRule] = useState<number | null>(null);
-  const [routeSearch, setRouteSearch] = useState('');
-  const [showQuickInAdvanced, setShowQuickInAdvanced] = useState(false);
-  const [outboundSearch, setOutboundSearch] = useState('');
+  const activeRoutingTab =
+    routingTab && ['basic', 'rules', 'quick', 'catalog', 'tester'].includes(routingTab)
+      ? routingTab
+      : 'basic';
+  const selectRoutingTab = (nextTab: string) => {
+    const next = new URLSearchParams(location.search);
+    next.set('routingTab', nextTab);
+    navigate(
+      { pathname: location.pathname, search: next.toString(), hash: location.hash },
+      { replace: true, preventScrollReset: true },
+    );
+  };
+  const [lastSection, setLastSection] = useState(activeSection);
+  if (lastSection !== activeSection) {
+    setLastSection(activeSection);
+    setRouteRuleModalOpen(false);
+    setJsonDraft(null);
+    setAdvancedTab(initialAdvancedTab);
+  }
 
   const sectionValue = useCallback((key: SectionKey, source: ConfigMap) => {
     const sourceKey = key === 'schema' ? '$schema' : key;
@@ -775,8 +797,17 @@ export default function SingBoxPage() {
       if (!msg?.success || !msg.obj?.config) {
         throw new Error(msg?.msg || 'Не удалось загрузить настройки sing-box');
       }
-      setSnapshot(msg.obj);
-      setConfig(msg.obj.config);
+      const editable = editableConfig(msg.obj.config);
+      setSnapshot({
+        ...msg.obj,
+        config: editable,
+        subscriptionTags: msg.obj.subscriptionTags ?? [],
+        inboundTags: msg.obj.inboundTags ?? connectionTags(asObjectArray(msg.obj.config.inbounds)),
+      });
+      setConfig(editable);
+      setJsonDraft(null);
+      setRemoval(undefined);
+      setSaveError('');
     } catch (error) {
       setFetchError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -812,12 +843,25 @@ export default function SingBoxPage() {
     [setConfig],
   );
 
-  const persist = async (
-    draft: ConfigMap,
-    removal?: { removeTag: string; replacement: string },
-  ): Promise<boolean> => {
+  const save = async () => {
+    if (saving || loading || jsonDraft?.error) return;
     try {
-      const next: ConfigMap = { ...migrateLegacyWARPConfig(draft) };
+      setSaveError('');
+      const next = checkedConnections(editableConfig(migrateLegacyWARPConfig(config)));
+      if (removal) {
+        const tags = connectionTags(
+          [...asObjectArray(next.outbounds), ...asObjectArray(next.endpoints)],
+          snapshot?.subscriptionTags,
+        );
+        if (tags.includes(removal.removeTag))
+          throw new Error(
+            'В черновике снова используется удаляемое название. Отмените удаление или измените название.',
+          );
+        if (removal.replacement && !tags.includes(removal.replacement))
+          throw new Error(
+            'Выбранная замена переименована или удалена. Восстановите её перед сохранением.',
+          );
+      }
       if (asObjectArray(next.endpoints).some((item) => item.type === 'warp')) {
         const experimental = asObject(next.experimental);
         const cache = { ...asObject(experimental.cache_file) };
@@ -827,8 +871,6 @@ export default function SingBoxPage() {
           delete cache.store_masque_config;
         next.experimental = { ...experimental, cache_file: cache };
       }
-      delete next.inbounds;
-      delete next.services;
 
       setSaving(true);
       const msg = (await HttpUtil.post('/panel/api/setting/singbox/config', {
@@ -841,22 +883,16 @@ export default function SingBoxPage() {
       setSnapshot((current) => (current ? { ...current, config: next } : current));
       // Edits made during an in-flight save must remain unsaved instead of
       // being overwritten by the response from an earlier revision.
-      setConfig((current) =>
-        JSON.stringify(current) === JSON.stringify(draft) ||
-        JSON.stringify(current) === JSON.stringify(config)
-          ? next
-          : current,
-      );
+      setConfig((current) => (current === config ? next : current));
+      setRemoval(undefined);
+      setJsonDraft((current) => (current === jsonDraft ? null : current));
       messageApi.success(t('pages.singBox.saved'));
-      return true;
     } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : String(error));
-      return false;
+      setSaveError(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
     }
   };
-  const save = () => persist(config);
 
   const reset = async () => {
     setSaving(true);
@@ -876,7 +912,7 @@ export default function SingBoxPage() {
   const renderLog = () => {
     const value = asObject(sectionValue('log', config));
     return (
-      <Card title="Логирование">
+      <>
         <SettingListItem title="Вести журнал">
           <Switch
             checked={!asBoolean(value.disabled)}
@@ -913,14 +949,7 @@ export default function SingBoxPage() {
             onChange={(timestamp) => patchSection('log', { timestamp })}
           />
         </SettingListItem>
-        {showAdvanced && (
-          <JsonModal
-            title="Лог — расширенный JSON"
-            value={value}
-            onApply={(next) => updateSection('log', asObject(next))}
-          />
-        )}
-      </Card>
+      </>
     );
   };
 
@@ -928,49 +957,70 @@ export default function SingBoxPage() {
     const value = asObject(sectionValue('ntp', config));
     return (
       <>
-        <SectionHeader title="NTP" description="Синхронизация времени для протоколов sing-box." />
-        <Card>
-          <Row gutter={[12, 16]}>
-            <Field label="Включено">
-              <ToggleField
-                checked={asBoolean(value.enabled)}
-                onChange={(next) => patchSection('ntp', { enabled: next })}
-              />
-            </Field>
-            <Field label="NTP-сервер">
-              <TextField
-                value={asString(value.server)}
-                onChange={(next) => patchSection('ntp', { server: next })}
-              />
-            </Field>
-            <Field label="Порт">
-              <NumberField
-                value={asNumber(value.server_port, 123)}
-                onChange={(next) => patchSection('ntp', { server_port: next })}
-                max={65535}
-              />
-            </Field>
-            <Field label="Интервал">
-              <TextField
-                value={asString(value.interval)}
-                onChange={(next) => patchSection('ntp', { interval: next })}
-                placeholder="30m"
-              />
-            </Field>
-            <Field label="Domain resolver">
-              <TextField
-                value={asString(value.domain_resolver)}
-                onChange={(next) => patchSection('ntp', { domain_resolver: next })}
-              />
-            </Field>
-            <Field label="Detour">
-              <TextField
-                value={asString(value.detour)}
-                onChange={(next) => patchSection('ntp', { detour: next })}
-              />
-            </Field>
-          </Row>
-        </Card>
+        <Row gutter={[12, 16]}>
+          <Field label="Включено">
+            <ToggleField
+              checked={asBoolean(value.enabled)}
+              onChange={(next) => patchSection('ntp', { enabled: next })}
+            />
+          </Field>
+          <Field label="NTP-сервер">
+            <TextField
+              value={asString(value.server)}
+              onChange={(next) => patchSection('ntp', { server: next })}
+            />
+          </Field>
+          <Field label="Порт">
+            <NumberField
+              value={asNumber(value.server_port, 123)}
+              onChange={(next) => patchSection('ntp', { server_port: next })}
+              max={65535}
+            />
+          </Field>
+          <Field label="Интервал">
+            <TextField
+              value={asString(value.interval)}
+              onChange={(next) => patchSection('ntp', { interval: next })}
+              placeholder="30m"
+            />
+          </Field>
+          <Field label="DNS для NTP">
+            <Select
+              style={{ width: '100%' }}
+              showSearch
+              allowClear
+              placeholder="По умолчанию"
+              value={
+                asString(value.domain_resolver) ||
+                asString(asObject(value.domain_resolver).server) ||
+                undefined
+              }
+              options={connectionTags(asObjectArray(asObject(config.dns).servers)).map((value) => ({
+                value,
+                label: value,
+              }))}
+              onChange={(server) =>
+                patchSection('ntp', {
+                  domain_resolver:
+                    server && typeof value.domain_resolver === 'object'
+                      ? { ...asObject(value.domain_resolver), server }
+                      : server,
+                })
+              }
+            />
+          </Field>
+          <Field label="Исходящее подключение">
+            <Select
+              style={{ width: '100%' }}
+              showSearch
+              allowClear
+              placeholder="Напрямую"
+              value={asString(value.detour) || undefined}
+              options={outboundTags.map((value) => ({ value, label: value }))}
+              onChange={(detour) => patchSection('ntp', { detour })}
+            />
+          </Field>
+        </Row>
         <div className="singbox-json-action">
           <JsonModal
             title="NTP — расширенный JSON"
@@ -1322,572 +1372,6 @@ export default function SingBoxPage() {
     );
   };
 
-  const renderOutbounds = () => {
-    const items = [
-      ...asObjectArray(sectionValue('outbounds', config)),
-      ...asObjectArray(config.endpoints),
-    ];
-    const visible = items
-      .map((item, index): JsonObject => ({ ...item, __index: index }))
-      .filter((item) =>
-        [item.tag, item.type, item.server]
-          .join(' ')
-          .toLowerCase()
-          .includes(outboundSearch.toLowerCase()),
-      );
-
-    return (
-      <Card>
-        <div className="singbox-section-header">
-          <div>
-            <div className="singbox-section-title">Исходящие подключения</div>
-            <div className="singbox-section-description">
-              Серверы, туннели, группы и подписки. Правила выбора выхода настраиваются в разделе
-              «Маршрутизация».
-            </div>
-          </div>
-          <Space wrap>
-            <Button
-              disabled={saving}
-              onClick={async () => {
-                if (dirty && !(await persist(config))) return;
-                setSubscriptionURL('');
-                setSubscriptionsOpen(true);
-              }}
-            >
-              Подписки
-            </Button>
-            <Button
-              icon={<PlusOutlined />}
-              type="primary"
-              aria-label="Добавить outbound"
-              onClick={() => {
-                setEditingOutbound(null);
-                setNewOutboundType('vless');
-                setOutboundModalOpen(true);
-              }}
-            >
-              Добавить подключение
-            </Button>
-          </Space>
-        </div>
-        <Input.Search
-          placeholder="Поиск по названию, протоколу или серверу"
-          aria-label="Поиск исходящих подключений"
-          value={outboundSearch}
-          onChange={(event) => setOutboundSearch(event.target.value)}
-          allowClear
-          style={{ maxWidth: 460, marginBottom: 16 }}
-        />
-        <Table
-          size="small"
-          pagination={visible.length > 25 ? { pageSize: 25, showSizeChanger: false } : false}
-          scroll={{ x: 850 }}
-          rowKey={(row) => `${row.tag}:${row.__index}`}
-          dataSource={visible}
-          locale={{
-            emptyText: (
-              <Empty description="Нет исходящих. Начните с direct, VLESS, VMess или Trojan." />
-            ),
-          }}
-          columns={[
-            {
-              title: 'Tag',
-              width: 200,
-              render: (_: unknown, row: JsonObject) => (
-                <Tag color="blue">{asString(row.tag) || 'без tag'}</Tag>
-              ),
-            },
-            {
-              title: 'Протокол',
-              width: 190,
-              render: (_: unknown, row: JsonObject) =>
-                asString(row.type) ? outboundProtocolLabel(asString(row.type)) : '—',
-            },
-            {
-              title: 'Endpoint',
-              render: (_: unknown, row: JsonObject) => {
-                const type = asString(row.type);
-                if (['selector', 'urltest', 'balancer'].includes(type))
-                  return asStringArray(row.outbounds).length + ' outbound в группе';
-                if (type === 'warp' || type === 'masque') return 'Cloudflare WARP';
-                if (row.server)
-                  return asString(row.server) + (row.server_port ? ':' + row.server_port : '');
-                return 'Локальный';
-              },
-            },
-            {
-              title: 'Защита',
-              width: 100,
-              align: 'center',
-              render: (_: unknown, row: JsonObject) =>
-                row.type === 'warp' && row.mode === 'masque' ? (
-                  <Tag
-                    color="green"
-                    title={
-                      row.use_http2
-                        ? 'MASQUE поверх HTTP/2 и TLS'
-                        : 'MASQUE поверх HTTP/3 и QUIC/TLS'
-                    }
-                  >
-                    {asObject(row.masque).vhttp === 'h2'
-                      ? 'H2/TLS'
-                      : asObject(row.masque).vhttp === 'h3'
-                        ? 'H3/TLS'
-                        : 'Авто'}
-                  </Tag>
-                ) : asBoolean(asObject(row.tls).enabled) ? (
-                  <Tag color="green">TLS</Tag>
-                ) : (
-                  '—'
-                ),
-            },
-            {
-              title: 'Проверка',
-              width: 100,
-              render: (_: unknown, row: JsonObject) => {
-                const name = asString(row.tag);
-                const broken = healthIssues.some((issue) => issue.includes('"' + name + '"'));
-                return (
-                  <Space orientation="vertical">
-                    {broken ? <Tag color="error">Проверить</Tag> : <Tag color="success">ОК</Tag>}
-                    <OutboundPingButton
-                      key={name}
-                      tag={name}
-                      disabled={
-                        dirty ||
-                        broken ||
-                        ['direct', 'block', 'bridge'].includes(asString(row.type))
-                      }
-                    />
-                  </Space>
-                );
-              },
-            },
-            {
-              title: '',
-              width: 180,
-              render: (_: unknown, row: JsonObject) => {
-                const index = asNumber(row.__index);
-                return (
-                  <Space>
-                    <Button
-                      size="small"
-                      onClick={() => {
-                        setEditingOutbound(index);
-                        setOutboundModalOpen(true);
-                      }}
-                    >
-                      Изменить
-                    </Button>
-                    <JsonModal
-                      title={(asString(items[index].tag) || 'Outbound') + ' — JSON'}
-                      value={items[index]}
-                      onApply={(next) => {
-                        try {
-                          void persist(putConnection(config, index, asObject(next)));
-                        } catch (error) {
-                          messageApi.error(error instanceof Error ? error.message : String(error));
-                        }
-                      }}
-                    />
-                    <Button
-                      size="small"
-                      danger
-                      icon={<DeleteOutlined />}
-                      onClick={() => {
-                        try {
-                          const choices = items
-                            .filter((_, i) => i !== index)
-                            .map((row) => asString(row.tag))
-                            .concat(snapshot?.subscriptionTags || [])
-                            .filter(Boolean);
-                          let replacement = choices.includes('blocked')
-                            ? 'blocked'
-                            : choices.includes('direct')
-                              ? 'direct'
-                              : choices[0];
-                          modalApi.confirm({
-                            title: `Удалить подключение ${items[index].tag}?`,
-                            content: (
-                              <Space orientation="vertical" style={{ width: '100%' }}>
-                                <span>
-                                  Подключение используется. Выберите замену для всех связанных
-                                  правил, групп, панели и узлов:
-                                </span>
-                                <Select
-                                  aria-label="Замена удаляемого подключения"
-                                  style={{ width: '100%' }}
-                                  defaultValue={replacement}
-                                  options={choices.map((value) => ({ value, label: value }))}
-                                  onChange={(value) => {
-                                    replacement = value;
-                                  }}
-                                />
-                              </Space>
-                            ),
-                            okText: 'Удалить',
-                            cancelText: 'Отмена',
-                            okButtonProps: { danger: true },
-                            onOk: async () => {
-                              const next = removeConnection(
-                                config,
-                                index,
-                                replacement,
-                                snapshot?.subscriptionTags || [],
-                              );
-                              if (
-                                !(await persist(next, {
-                                  removeTag: String(items[index].tag),
-                                  replacement: replacement || '',
-                                }))
-                              )
-                                throw new Error('Не удалось удалить подключение');
-                            },
-                          });
-                        } catch (error) {
-                          messageApi.error(error instanceof Error ? error.message : String(error));
-                        }
-                      }}
-                    />
-                  </Space>
-                );
-              },
-            },
-          ]}
-        />
-        <div className="singbox-inline-actions">
-          <Button
-            icon={<ExportOutlined />}
-            onClick={() => {
-              const blob = new Blob([JSON.stringify(items, null, 2)], { type: 'application/json' });
-              const url = URL.createObjectURL(blob);
-              const anchor = document.createElement('a');
-              anchor.href = url;
-              anchor.download = 'singbox-outbounds.json';
-              anchor.click();
-              URL.revokeObjectURL(url);
-            }}
-          >
-            Экспорт JSON
-          </Button>
-          <JsonModal
-            title="Все outbounds"
-            value={items}
-            onApply={(next) => {
-              const items = asObjectArray(next);
-              setConfig((current) => ({
-                ...current,
-                outbounds: items.filter((item) => !isNativeEndpoint(item)),
-                endpoints: items.filter(isNativeEndpoint),
-              }));
-            }}
-            buttonText="Массовый JSON"
-          />
-        </div>{' '}
-        <ManagedNodeRouteOutbounds
-          engine="sing-box"
-          rules={asObjectArray(asObject(config.route).rules)}
-        />
-      </Card>
-    );
-  };
-
-  const renderRoute = () => {
-    const value = asObject(sectionValue('route', config));
-    const rules = Array.isArray(value.rules) ? value.rules.map(asObject) : [];
-    const quickRuleCount = rules.filter((rule) => isQuickRule(rule, 'sing-box')).length;
-    const reorderDisabled = quickRuleCount > 0 && !showQuickInAdvanced;
-    const outTags = [...asObjectArray(config.outbounds), ...asObjectArray(config.endpoints)]
-      .map((item) => asString(item.tag))
-      .filter(Boolean)
-      .concat(snapshot?.subscriptionTags || []);
-
-    return (
-      <>
-        <Card>
-          <div className="singbox-route-toolbar">
-            {quickRuleCount > 0 && (
-              <Space size={6}>
-                <Switch
-                  size="small"
-                  aria-label="Показывать автоматические маршруты"
-                  checked={showQuickInAdvanced}
-                  onChange={setShowQuickInAdvanced}
-                />
-                <span className="singbox-route-toggle-label">
-                  Показывать автоматические ({quickRuleCount})
-                </span>
-              </Space>
-            )}
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => {
-                setEditingRouteRule(null);
-                setRouteRuleModalOpen(true);
-              }}
-            >
-              Добавить правило
-            </Button>
-          </div>
-          {showAdvanced && (
-            <Row gutter={[12, 16]}>
-              <Field label="Выход по умолчанию">
-                <Select
-                  allowClear
-                  value={asString(value.final) || undefined}
-                  options={outTags.map((v) => ({ value: v, label: v }))}
-                  style={{ width: '100%' }}
-                  onChange={(v) => patchSection('route', { final: v })}
-                />
-              </Field>
-              <Field label="DNS для адресов серверов">
-                <Select
-                  allowClear
-                  style={{ width: '100%' }}
-                  value={
-                    asString(value.default_domain_resolver) ||
-                    asString(asObject(value.default_domain_resolver).server) ||
-                    undefined
-                  }
-                  options={asObjectArray(asObject(config.dns).servers).map((server) => ({
-                    value: asString(server.tag),
-                    label: asString(server.tag),
-                  }))}
-                  onChange={(v) => setConfig(setDefaultDomainResolver(config, v || ''))}
-                />
-              </Field>
-              <Field label="Default HTTP client">
-                <TextField
-                  value={asString(value.default_http_client)}
-                  onChange={(v) => patchSection('route', { default_http_client: v })}
-                />
-              </Field>
-              <Field label="Auto detect interface">
-                <ToggleField
-                  checked={asBoolean(value.auto_detect_interface)}
-                  onChange={(v) => patchSection('route', { auto_detect_interface: v })}
-                />
-              </Field>
-              <Field label="Find process">
-                <ToggleField
-                  checked={asBoolean(value.find_process)}
-                  onChange={(v) => patchSection('route', { find_process: v })}
-                />
-              </Field>
-              <Field label="Find neighbor">
-                <ToggleField
-                  checked={asBoolean(value.find_neighbor)}
-                  onChange={(v) => patchSection('route', { find_neighbor: v })}
-                />
-              </Field>
-            </Row>
-          )}
-
-          {reorderDisabled && (
-            <div className="singbox-route-order-hint">
-              Для изменения порядка включите показ автоматических маршрутов.
-            </div>
-          )}
-          <Divider />
-          <Input.Search
-            placeholder="Поиск по условиям, назначению или комментарию"
-            aria-label="Поиск правил маршрутизации"
-            value={routeSearch}
-            onChange={(event) => setRouteSearch(event.target.value)}
-            allowClear
-            style={{ maxWidth: 460, marginBottom: 16 }}
-          />
-          <Table
-            size="small"
-            pagination={false}
-            scroll={{ x: 950 }}
-            rowKey={(row) => String(row.__index)}
-            dataSource={rules
-              .map((rule, index): JsonObject => ({ ...rule, __index: index }))
-              .filter(
-                (rule) =>
-                  !['panel-basic:', 'panel-inbound:'].some((prefix) =>
-                    asString(rule.comment).startsWith(prefix),
-                  ) &&
-                  (showQuickInAdvanced || !isQuickRule(rule, 'sing-box')),
-              )
-              .filter((rule) =>
-                [routeRuleSummary(rule), rule.outbound, rule.action, rule.comment]
-                  .join(' ')
-                  .toLowerCase()
-                  .includes(routeSearch.toLowerCase()),
-              )}
-            locale={{
-              emptyText: (
-                <Empty description="Правил нет. Используется выбранный выход в интернет." />
-              ),
-            }}
-            columns={[
-              {
-                title: '#',
-                width: 50,
-                render: (_: unknown, row: JsonObject) => asNumber(row.__index) + 1,
-              },
-              {
-                title: 'Включено',
-                width: 90,
-                render: (_: unknown, row: JsonObject) => (
-                  <Switch
-                    size="small"
-                    checked={row.enabled !== false}
-                    aria-label={`Правило ${asNumber(row.__index) + 1}`}
-                    onChange={(enabled) =>
-                      patchSection('route', {
-                        rules: rules.map((rule, index) =>
-                          index === asNumber(row.__index) ? { ...rule, enabled } : rule,
-                        ),
-                      })
-                    }
-                  />
-                ),
-              },
-              {
-                title: 'Условия',
-                render: (_: unknown, row: JsonObject) => {
-                  return routeRuleSummary(row);
-                },
-              },
-              {
-                title: 'Назначение',
-                width: 160,
-                render: (_: unknown, row: JsonObject) =>
-                  asString(row.outbound) ? (
-                    <Tag color="blue">{asString(row.outbound)}</Tag>
-                  ) : (
-                    <Tag>{asString(row.action) || 'route'}</Tag>
-                  ),
-              },
-              {
-                title: 'Комментарий',
-                render: (_: unknown, row: JsonObject) =>
-                  basicRuleTitle(asString(row.comment)) || '—',
-              },
-              {
-                title: '',
-                width: 250,
-                render: (_: unknown, row: JsonObject) => {
-                  const index = asNumber(row.__index);
-                  return (
-                    <Space>
-                      <Button
-                        size="small"
-                        onClick={() => {
-                          if (asString(rules[index].comment).startsWith('panel-basic:')) {
-                            const next = new URLSearchParams(location.search);
-                            next.set('routingTab', 'basic');
-                            navigate({
-                              pathname: location.pathname,
-                              search: next.toString(),
-                              hash: location.hash,
-                            });
-                            return;
-                          }
-                          setEditingRouteRule(index);
-                          setRouteRuleModalOpen(true);
-                        }}
-                      >
-                        Изменить
-                      </Button>
-                      <Button
-                        size="small"
-                        title="Выше"
-                        icon={<ArrowUpOutlined />}
-                        disabled={reorderDisabled || index === 0}
-                        onClick={() => {
-                          const next = [...rules];
-                          [next[index - 1], next[index]] = [next[index], next[index - 1]];
-                          patchSection('route', { rules: next });
-                        }}
-                      />
-                      <Button
-                        size="small"
-                        title="Ниже"
-                        icon={<ArrowDownOutlined />}
-                        disabled={reorderDisabled || index === rules.length - 1}
-                        onClick={() => {
-                          const next = [...rules];
-                          [next[index], next[index + 1]] = [next[index + 1], next[index]];
-                          patchSection('route', { rules: next });
-                        }}
-                      />
-                      <Button
-                        size="small"
-                        title="Дублировать"
-                        icon={<CopyOutlined />}
-                        onClick={() =>
-                          patchSection('route', {
-                            rules: [
-                              ...rules.slice(0, index + 1),
-                              {
-                                ...structuredClone(rules[index]),
-                                ...(asString(rules[index].comment).startsWith('panel-basic:')
-                                  ? {
-                                      comment:
-                                        'Копия: ' + basicRuleTitle(asString(rules[index].comment)),
-                                    }
-                                  : {}),
-                              },
-                              ...rules.slice(index + 1),
-                            ],
-                          })
-                        }
-                      />
-                      <Button
-                        size="small"
-                        danger
-                        icon={<DeleteOutlined />}
-                        onClick={() =>
-                          patchSection('route', { rules: rules.filter((_, i) => i !== index) })
-                        }
-                      />
-                    </Space>
-                  );
-                },
-              },
-            ]}
-          />
-        </Card>
-
-        {showAdvanced && (
-          <Card>
-            <div className="singbox-card-title">JSON и наборы правил</div>
-            <div className="singbox-inline-actions">
-              <JsonModal
-                title="Route rules"
-                value={rules}
-                onApply={(next) =>
-                  patchSection('route', { rules: Array.isArray(next) ? next : [] })
-                }
-                buttonText="Все rules"
-              />
-              <JsonModal
-                title="Rule-set"
-                value={Array.isArray(value.rule_set) ? value.rule_set : []}
-                onApply={(next) =>
-                  patchSection('route', { rule_set: Array.isArray(next) ? next : [] })
-                }
-                buttonText="Rule-set"
-              />
-              <JsonModal
-                title="Route"
-                value={value}
-                onApply={(next) => updateSection('route', asObject(next))}
-                buttonText="Расширенный JSON"
-              />
-            </div>
-          </Card>
-        )}
-      </>
-    );
-  };
-
   const renderExperimental = () => {
     const value = asObject(sectionValue('experimental', config));
     const cacheFile = asObject(value.cache_file);
@@ -2014,14 +1498,6 @@ export default function SingBoxPage() {
     </Card>
   );
 
-  const renderBasic = () => (
-    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-      {renderLog()}
-      {renderNtp()}
-      {renderSchema()}
-    </Space>
-  );
-
   const renderCertificates = () => (
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       {renderCertificate()}
@@ -2036,62 +1512,14 @@ export default function SingBoxPage() {
     </Space>
   );
 
-  const renderAdvanced = () => (
-    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-      <Card className="singbox-item-card" aria-label={t('pages.singBox.sections.advanced')}>
-        <SectionHeader
-          title="Дополнительные настройки"
-          description="Редкие параметры скрыты по умолчанию, а полный JSON доступен по кнопке."
-        />
-        <JsonModal
-          title="Вся конфигурация sing-box"
-          buttonText="Редактировать JSON"
-          value={config}
-          onApply={(next) => setConfig(asObject(next))}
-        />
-      </Card>
-      <Collapse
-        className="singbox-advanced-groups"
-        items={[
-          { key: 'cert', label: 'Сертификаты и провайдеры', children: renderCertificates() },
-          {
-            key: 'network',
-            label: 'HTTP-клиенты и сетевые пространства',
-            children: renderNetwork(),
-          },
-          {
-            key: 'experimental',
-            label: 'Кэш-файл и служебные API',
-            children: renderExperimental(),
-          },
-          { key: 'schema', label: 'Схема JSON', children: renderSchema() },
-        ]}
-      />
-    </Space>
+  const route = asObject(config.route);
+  const rules = asObjectArray(route.rules);
+  const outboundTags = connectionTags(
+    [...asObjectArray(config.outbounds), ...asObjectArray(config.endpoints)],
+    snapshot?.subscriptionTags,
   );
-
-  // Compute once per render, not once for every outbound row.
-  const overview = [
-    {
-      key: 'dns',
-      label: 'DNS',
-      value: asObjectArray(asObject(config.dns).servers).length,
-      unit: 'серверов',
-    },
-    {
-      key: 'routing',
-      label: 'Маршрутизация',
-      value: asObjectArray(asObject(config.route).rules).length,
-      unit: 'правил',
-    },
-    {
-      key: 'outbound',
-      label: 'Подключения',
-      value: asObjectArray(config.outbounds).length + asObjectArray(config.endpoints).length,
-      unit: 'исходящих',
-    },
-    { key: 'gateway', label: 'Режим шлюза', value: null, unit: 'Автоматическая настройка' },
-  ];
+  const inboundTags = snapshot?.inboundTags || [];
+  const updateRules = (next: JsonObject[]) => patchSection('route', { rules: next });
 
   const healthIssues = [
     ...new Set([
@@ -2099,37 +1527,12 @@ export default function SingBoxPage() {
       ...singBoxHealthIssues(config, snapshot?.subscriptionTags || []),
     ]),
   ];
-  const dirty = !!snapshot && JSON.stringify(snapshot.config) !== JSON.stringify(config);
-
+  const dirty =
+    !!snapshot &&
+    (!!removal || !!jsonDraft?.error || JSON.stringify(snapshot.config) !== JSON.stringify(config));
+  const blocker = useCoreNavigation(dirty, !!jsonDraft?.error);
   const sectionBody = (() => {
     switch (activeSection) {
-      case 'basic':
-        return (
-          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-            <Card className="singbox-overview-card">
-              <SectionHeader
-                title="Обзор настроек"
-                description="Частые действия под рукой; подробные параметры открываются только в выбранном разделе."
-              />
-              <div className="singbox-overview-grid">
-                {overview.map((entry) => (
-                  <button
-                    key={entry.key}
-                    type="button"
-                    className="singbox-overview-link"
-                    onClick={() => navigate('/singbox#' + entry.key, { preventScrollReset: true })}
-                  >
-                    <span className="singbox-overview-label">{entry.label}</span>
-                    <strong>{entry.value == null ? 'Настроить' : entry.value}</strong>
-                    <span className="singbox-overview-unit">{entry.unit}</span>
-                  </button>
-                ))}
-              </div>
-            </Card>
-            {renderLog()}
-            {renderNtp()}
-          </Space>
-        );
       case 'dns':
         return (
           <DnsWorkspace
@@ -2140,107 +1543,186 @@ export default function SingBoxPage() {
         );
       case 'routing':
         return (
-          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-            <QuickRoutingPanel
-              engine="sing-box"
-              rules={asObjectArray(asObject(config.route).rules)}
-              inboundTags={Array.from(
-                new Set(
-                  [
-                    ...asObjectArray(config.inbounds).map((row) => asString(row.tag)),
-                    ...(snapshot?.inboundTags || []),
-                  ].filter(Boolean),
+          <CoreTabs
+            key="routing"
+            activeKey={activeRoutingTab}
+            onChange={selectRoutingTab}
+            items={[
+              {
+                key: 'basic',
+                icon: <ControlOutlined aria-hidden />,
+                label: 'Базовые правила',
+                children: (
+                  <NativeRoutingBasic
+                    config={config}
+                    onChange={setConfig}
+                    subscriptionTags={snapshot?.subscriptionTags || []}
+                    inboundTags={inboundTags}
+                  />
                 ),
-              )}
-              outboundTags={Array.from(
-                new Set(
-                  [
-                    ...asObjectArray(config.outbounds).map((row) => asString(row.tag)),
-                    ...asObjectArray(config.endpoints).map((row) => asString(row.tag)),
-                    ...(snapshot?.subscriptionTags || []),
-                  ].filter(Boolean),
+              },
+              {
+                key: 'rules',
+                icon: <UnorderedListOutlined aria-hidden />,
+                label: 'Правила',
+                children: (
+                  <NativeRules
+                    rules={rules}
+                    onChange={updateRules}
+                    onTab={selectRoutingTab}
+                    onEdit={(index) => {
+                      setEditingRouteRule(index);
+                      setRouteRuleModalOpen(true);
+                    }}
+                  />
                 ),
-              )}
-              onChange={(nextRules) =>
-                setConfig((current) => ({
-                  ...current,
-                  route: { ...asObject(current.route), rules: nextRules },
-                }))
-              }
-            />
-            <Collapse
-              className="singbox-advanced-groups"
-              items={[
-                {
-                  key: 'basic',
-                  label: 'Базовые правила: блокировки, прямые подключения и BitTorrent',
-                  children: (
-                    <NativeRoutingBasic
-                      config={config}
-                      onChange={setConfig}
-                      subscriptionTags={snapshot?.subscriptionTags || []}
-                      inboundTags={snapshot?.inboundTags || []}
-                    />
-                  ),
-                },
-              ]}
-            />
-            <Collapse
-              className="singbox-advanced-groups"
-              items={[
-                {
-                  key: 'custom-rules',
-                  label: 'Расширенные правила и порядок выполнения',
-                  children: renderRoute(),
-                },
-                {
-                  key: 'catalog',
-                  label: 'Каталог готовых списков',
-                  children: (
-                    <RoutingCatalogTab
-                      outboundTags={Array.from(
-                        new Set(
-                          [...asObjectArray(config.outbounds), ...asObjectArray(config.endpoints)]
-                            .map((o) => asString(o.tag))
-                            .filter(Boolean)
-                            .concat(snapshot?.subscriptionTags || []),
-                        ),
-                      )}
-                      assignedRules={catalogAssignedRules(
-                        asObjectArray(asObject(config.route).rules),
-                      )}
-                      onAssign={(selection, outbound) =>
-                        setConfig((current) => {
-                          const route = asObject(current.route);
-                          return {
-                            ...current,
-                            route: {
-                              ...route,
-                              rules: putNativeCatalogRule(
-                                asObjectArray(route.rules),
-                                nativeCatalogRule(selection, outbound),
-                              ),
-                            },
-                          };
-                        })
-                      }
-                    />
-                  ),
-                },
-              ]}
-            />
-          </Space>
+              },
+              {
+                key: 'quick',
+                icon: <ThunderboltOutlined aria-hidden />,
+                label: 'Быстрый маршрут',
+                children: (
+                  <QuickRoutingPanel
+                    engine="sing-box"
+                    rules={rules}
+                    inboundTags={inboundTags}
+                    outboundTags={outboundTags}
+                    onChange={updateRules}
+                  />
+                ),
+              },
+              {
+                key: 'catalog',
+                icon: <BookOutlined aria-hidden />,
+                label: 'Каталог готовых списков',
+                children: (
+                  <RoutingCatalogTab
+                    outboundTags={outboundTags}
+                    assignedRules={catalogAssignedRules(rules)}
+                    onAssign={(selection, outbound) =>
+                      updateRules(
+                        putNativeCatalogRule(rules, nativeCatalogRule(selection, outbound)),
+                      )
+                    }
+                  />
+                ),
+              },
+              {
+                key: 'tester',
+                icon: <AimOutlined aria-hidden />,
+                label: 'Проверка маршрута',
+                children: <RoutePreview config={config} inboundTags={inboundTags} />,
+              },
+            ]}
+          />
         );
+      case 'balancer':
       case 'outbound':
-        return renderOutbounds();
+        return (
+          <NativeConnections
+            key={activeSection}
+            groups={activeSection === 'balancer'}
+            config={config}
+            subscriptions={snapshot?.subscriptionTags || []}
+            running={!!snapshot?.running}
+            upstream={upstream}
+            issues={healthIssues}
+            dirty={dirty}
+            busy={saving || loading}
+            onNavigate={(path) => navigate(path)}
+            onChange={setConfig}
+            onSubscriptionsChanged={() => void refresh()}
+            onRemove={(next, change) => {
+              if (removal) throw new Error('Сначала сохраните предыдущее удаление.');
+              setRemoval(change);
+              setConfig(next);
+            }}
+          />
+        );
       case 'adblock':
         return <AdBlockTab />;
       case 'gateway':
         return <GatewayModeControl />;
       case 'advanced':
-        return renderAdvanced();
+        return (
+          <CoreTabs
+            key="advanced"
+            activeKey={advancedTab}
+            onChange={(key) => {
+              if (jsonDraft?.error) {
+                messageApi.warning('Сначала исправьте JSON или верните корректный текст.');
+                return;
+              }
+              setJsonDraft(null);
+              setAdvancedTab(key);
+            }}
+            items={[
+              {
+                key: 'json',
+                icon: <CodeOutlined aria-hidden />,
+                label: 'Шаблон JSON',
+                children: (
+                  <AdvancedTemplate
+                    config={config}
+                    onChange={setConfig}
+                    draft={jsonDraft}
+                    onDraft={setJsonDraft}
+                  />
+                ),
+              },
+              {
+                key: 'cert',
+                icon: <SafetyCertificateOutlined aria-hidden />,
+                label: 'Сертификаты',
+                children: renderCertificates(),
+              },
+              {
+                key: 'network',
+                icon: <GlobalOutlined aria-hidden />,
+                label: 'Сеть',
+                children: renderNetwork(),
+              },
+              {
+                key: 'experimental',
+                icon: <ApiOutlined aria-hidden />,
+                label: 'Кэш-файл и служебные API',
+                children: renderExperimental(),
+              },
+              {
+                key: 'schema',
+                icon: <FileTextOutlined aria-hidden />,
+                label: 'Схема JSON',
+                children: renderSchema(),
+              },
+            ]}
+          />
+        );
       default:
-        return renderBasic();
+        return (
+          <CoreTabs
+            key="basic"
+            items={[
+              {
+                key: 'general',
+                icon: <SettingOutlined aria-hidden />,
+                label: t('pages.xray.generalConfigs'),
+                children: <CoreDefaults config={config} tags={outboundTags} onChange={setConfig} />,
+              },
+              {
+                key: 'log',
+                icon: <FileTextOutlined aria-hidden />,
+                label: 'Логирование',
+                children: renderLog(),
+              },
+              {
+                key: 'ntp',
+                icon: <ClockCircleOutlined aria-hidden />,
+                label: 'Время · NTP',
+                children: renderNtp(),
+              },
+            ]}
+          />
+        );
     }
   })();
 
@@ -2273,8 +1755,24 @@ export default function SingBoxPage() {
     <ConfigProvider theme={antdThemeConfig}>
       {contextHolder}
       {modalContextHolder}
+      <Modal
+        open={blocker.state === 'blocked'}
+        title={jsonDraft?.error ? 'Отменить некорректный ввод JSON?' : 'Покинуть настройки ядра?'}
+        okText="Выйти без сохранения"
+        okButtonProps={{ danger: true }}
+        cancelText="Продолжить настройку"
+        onCancel={() => blocker.reset?.()}
+        onOk={() => {
+          setJsonDraft(null);
+          blocker.proceed?.();
+        }}
+      >
+        {jsonDraft?.error
+          ? 'Останется последняя корректная версия черновика при переходе между разделами ядра.'
+          : 'Несохранённые изменения будут потеряны.'}
+      </Modal>
       <Layout
-        className={`singbox-page ${isDark ? 'is-dark ' : ''}${isUltra ? 'is-ultra' : ''}`.trim()}
+        className={`xray-page singbox-page ${isDark ? 'is-dark ' : ''}${isUltra ? 'is-ultra' : ''}`.trim()}
       >
         <AppSidebar />
         <Layout className="content-shell">
@@ -2299,63 +1797,77 @@ export default function SingBoxPage() {
                 />
               ) : snapshot || utilitySection ? (
                 <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-                  {!utilitySection && (
-                    <Card className="singbox-toolbar">
-                      <div className="singbox-toolbar-heading">
+                  {(!utilitySection || dirty) && (
+                    <Card hoverable className="singbox-toolbar">
+                      <div className="core-heading">
                         <strong>
-                          {t('pages.coreSelection.settings')} · {SECTION_LABELS[activeSection]}
+                          {upstream ? 'sing-box' : t('pages.coreSelection.settings')} ·{' '}
+                          {SECTION_LABELS[activeSection]}
                         </strong>
-                        <span>
-                          Сохранение проверяет настройки один раз и применяет их к работающему ядру.
-                        </span>
+                        <Space wrap size={4}>
+                          <Tag color={snapshot?.running ? 'success' : 'default'}>
+                            {snapshot?.running
+                              ? t('pages.singBox.running')
+                              : t('pages.singBox.stopped')}
+                          </Tag>
+                          <Tag>
+                            {upstream ? 'sing-box' : 'VetrOFF-Core'} {snapshot?.version}
+                          </Tag>
+                          {dirty && <Tag color="warning">Есть несохранённые изменения</Tag>}
+                        </Space>
                       </div>
-                      <Row gutter={[12, 12]} align="middle">
-                        <Col xs={24} md={14}>
+                      <Row className="header-row" gutter={[12, 12]}>
+                        <Col xs={24} lg={10} className="header-actions">
                           <Space wrap>
                             <Button
-                              icon={<SaveOutlined />}
+                              icon={<SaveOutlined aria-hidden />}
                               type="primary"
                               loading={saving}
-                              disabled={!dirty || loading}
+                              disabled={!dirty || loading || !!jsonDraft?.error}
                               onClick={save}
                             >
                               {t('pages.singBox.save')}
                             </Button>
                             <Button
-                              icon={<ReloadOutlined />}
-                              loading={saving}
+                              icon={<ReloadOutlined aria-hidden />}
+                              disabled={saving || loading}
                               onClick={requestRefresh}
                             >
                               {t('pages.singBox.refresh')}
                             </Button>
-                            {showAdvanced && (
-                              <Button danger disabled={saving} onClick={requestReset}>
-                                {t('pages.singBox.reset')}
-                              </Button>
-                            )}
                           </Space>
                         </Col>
-                        <Col xs={24} md={10}>
-                          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                            <Space wrap>
-                              <Tag color={snapshot?.running ? 'success' : 'default'}>
-                                {snapshot?.running
-                                  ? t('pages.singBox.running')
-                                  : t('pages.singBox.stopped')}
-                              </Tag>
-                              {snapshot?.version && <Tag>{snapshot.version}</Tag>}
-                              {showAdvanced && (
-                                <Tag>
-                                  {snapshot?.configSource === 'disk'
-                                    ? t('pages.singBox.sourceDisk')
-                                    : t('pages.singBox.sourceGenerated')}
-                                </Tag>
-                              )}
-                              {dirty && <Tag color="warning">Есть несохранённые изменения</Tag>}
-                            </Space>
-                          </div>
+                        <Col xs={24} lg={14} className="header-info">
+                          <Alert
+                            showIcon
+                            type={snapshot?.running ? 'warning' : 'info'}
+                            title={
+                              snapshot?.running
+                                ? 'При сохранении панель проверит конфигурацию и перезапустит ядро.'
+                                : 'Панель проверит настройки. Они вступят в силу при запуске ядра.'
+                            }
+                          />
                         </Col>
                       </Row>
+                      {removal && (
+                        <Alert
+                          showIcon
+                          type="warning"
+                          title={
+                            'Будет удалено · ' +
+                            removal.removeTag +
+                            (removal.replacement ? ' → ' + removal.replacement : '')
+                          }
+                        />
+                      )}
+                      {saveError && (
+                        <Alert
+                          showIcon
+                          type="error"
+                          title="Настройки не сохранены"
+                          description={saveError}
+                        />
+                      )}
                     </Card>
                   )}
 
@@ -2375,30 +1887,25 @@ export default function SingBoxPage() {
                     />
                   )}
 
-                  {showAdvanced && (
-                    <Alert
-                      type="info"
-                      showIcon
-                      title={t('pages.singBox.actualTitle')}
-                      description={
-                        <Space orientation="vertical" size={0}>
-                          <span>{snapshot?.configPath}</span>
-                          {snapshot?.configModified && <span>{snapshot.configModified}</span>}
-                        </Space>
-                      }
-                    />
-                  )}
-
-                  {showAdvanced && (
-                    <Alert
-                      type="info"
-                      showIcon
-                      title={t('pages.singBox.managedTitle')}
-                      description={t('pages.singBox.managedDesc')}
-                    />
-                  )}
-
-                  <div className="singbox-settings-body">{sectionBody}</div>
+                  <Card hoverable className="singbox-settings-body">
+                    {sectionBody}
+                    {showAdvanced && (
+                      <div
+                        className="core-advanced-footer"
+                        aria-label={t('pages.singBox.actualTitle')}
+                      >
+                        <span className="singbox-description">
+                          {snapshot?.configSource === 'disk'
+                            ? t('pages.singBox.sourceDisk')
+                            : t('pages.singBox.sourceGenerated')}{' '}
+                          · {snapshot?.configPath} {snapshot?.configModified}
+                        </span>
+                        <Button danger disabled={saving} onClick={requestReset}>
+                          {t('pages.singBox.reset')}
+                        </Button>
+                      </div>
+                    )}
+                  </Card>
                 </Space>
               ) : (
                 <div style={{ minHeight: 200 }} />
@@ -2408,59 +1915,6 @@ export default function SingBoxPage() {
         </Layout>
       </Layout>
 
-      {subscriptionsOpen && (
-        <OutboundSubscriptions
-          open
-          initialURL={subscriptionURL}
-          onClose={() => setSubscriptionsOpen(false)}
-          replacementTags={[...asObjectArray(config.outbounds), ...asObjectArray(config.endpoints)]
-            .map((row) => asString(row.tag))
-            .concat(snapshot?.subscriptionTags || [])
-            .filter(Boolean)}
-          onTagsChanged={() => {
-            void refresh();
-          }}
-        />
-      )}
-      {outboundModalOpen && (
-        <SingBoxOutboundModal
-          open
-          initialType={newOutboundType}
-          value={
-            editingOutbound == null
-              ? null
-              : [
-                  ...asObjectArray(sectionValue('outbounds', config)),
-                  ...asObjectArray(config.endpoints),
-                ][editingOutbound]
-          }
-          existingTags={[
-            ...asObjectArray(sectionValue('outbounds', config)),
-            ...asObjectArray(config.endpoints),
-          ]
-            .map((item) => asString(item.tag))
-            .filter(Boolean)
-            .concat(snapshot?.subscriptionTags || [])}
-          onSubscriptionURL={(url) => {
-            setOutboundModalOpen(false);
-            setSubscriptionURL(url);
-            setSubscriptionsOpen(true);
-          }}
-          onCancel={() => setOutboundModalOpen(false)}
-          onSave={(next, additional = []) => {
-            try {
-              void persist(putConnection(config, editingOutbound, next, additional)).then(
-                (saved) => {
-                  if (saved) setOutboundModalOpen(false);
-                },
-              );
-            } catch (error) {
-              messageApi.error(error instanceof Error ? error.message : String(error));
-            }
-          }}
-        />
-      )}
-
       <SingBoxRouteRuleModal
         open={routeRuleModalOpen}
         value={
@@ -2468,19 +1922,8 @@ export default function SingBoxPage() {
             ? null
             : asObjectArray(asObject(sectionValue('route', config)).rules)[editingRouteRule]
         }
-        inboundTags={
-          snapshot?.inboundTags ??
-          asObjectArray(config.inbounds)
-            .map((item) => asString(item.tag))
-            .filter(Boolean)
-        }
-        outboundTags={[
-          ...asObjectArray(sectionValue('outbounds', config)),
-          ...asObjectArray(config.endpoints),
-        ]
-          .map((item) => asString(item.tag))
-          .filter(Boolean)
-          .concat(snapshot?.subscriptionTags || [])}
+        inboundTags={inboundTags}
+        outboundTags={outboundTags}
         ruleSetTags={(() => {
           const ruleSet = asObject(sectionValue('route', config)).rule_set;
           return Array.isArray(ruleSet)

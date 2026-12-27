@@ -23,9 +23,6 @@ const SettingsPage = lazy(() =>
   importWithChunkRecovery(() => import('@/pages/settings/SettingsPage')),
 );
 
-const SingBoxPage = lazy(() =>
-  importWithChunkRecovery(() => import('@/pages/singbox/SingBoxRoutePage')),
-);
 const CoreConfigRoutePage = lazy(() =>
   importWithChunkRecovery(() => import('@/pages/CoreConfigRoutePage')),
 );
@@ -69,10 +66,11 @@ const routes: RouteObject[] = [
       { path: 'hosts', element: withSuspense(<HostsPage />) },
       { path: 'firewall', element: <Navigate to="/settings#advanced/firewall" replace /> },
       { path: 'settings', element: withSuspense(<SettingsPage />) },
-      { path: 'xray', element: withSuspense(<CoreConfigRoutePage />) },
-      { path: 'singbox', element: withSuspense(<SingBoxPage />) },
-      { path: 'outbound', element: withSuspense(<CoreConfigRoutePage />) },
-      { path: 'routing', element: withSuspense(<CoreConfigRoutePage />) },
+      // Reconcile the same editor instance so changing sidebar sections retains its draft.
+      ...['xray', 'singbox', 'outbound', 'routing'].map((path) => ({
+        path,
+        element: withSuspense(<CoreConfigRoutePage />),
+      })),
       { path: 'api-docs', element: withSuspense(<ApiDocsPage />) },
       // Backwards-compatible old bookmarks; Telemt now lives under Inbounds.
       { path: 'telemt', element: <Navigate to="/inbounds" replace /> },

@@ -11,6 +11,7 @@ const TITLE_KEYS: Record<string, string> = {
   '/manager': 'menu.manager',
   '/hosts': 'menu.hosts',
   '/settings': 'menu.settings',
+  '/singbox': 'menu.singBox',
   '/xray': 'menu.xray',
   '/outbound': 'menu.outbounds',
   '/routing': 'menu.routing',

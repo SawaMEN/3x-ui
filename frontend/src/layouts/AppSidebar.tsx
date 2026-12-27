@@ -15,6 +15,7 @@ import {
   ExportOutlined,
   GlobalOutlined,
   ImportOutlined,
+  PartitionOutlined,
   LogoutOutlined,
   MailOutlined,
   MenuOutlined,
@@ -158,6 +159,11 @@ function AppSidebar() {
         label: t('pages.singBox.sections.basic'),
       },
       {
+        key: '/singbox#balancer',
+        icon: <PartitionOutlined />,
+        label: t('pages.xray.Balancers'),
+      },
+      {
         key: '/singbox#dns',
         icon: <DatabaseOutlined />,
         label: t('pages.singBox.sections.dns'),
@@ -257,15 +263,22 @@ function AppSidebar() {
   const gatewayActive = settingsActive && hash === '#gateway';
   const settingsHash =
     hash === '#subscription-formats' || hash === '#subscription-balancers' ? '#subscription' : hash;
-  const selectedKey = settingsActive
-    ? `/settings${getAdditionalSettingsTab(hash) ? '#advanced' : settingsHash || '#general'}`
-    : xrayActive
-      ? `/xray${hash || '#basic'}`
-      : singBoxActive
-        ? `/singbox${hash || '#basic'}`
-        : pathname === ''
-          ? '/'
-          : pathname;
+  const legacyCoreSection =
+    (singBoxActive || xrayActive) &&
+    (hash === '#outbound' || hash === '#routing' || hash === '#endpoints');
+  const selectedKey = legacyCoreSection
+    ? hash === '#routing'
+      ? '/routing'
+      : '/outbound'
+    : settingsActive
+      ? `/settings${getAdditionalSettingsTab(hash) ? '#advanced' : settingsHash || '#general'}`
+      : xrayActive
+        ? `/xray${hash || '#basic'}`
+        : singBoxActive
+          ? `/singbox${hash || '#basic'}`
+          : pathname === ''
+            ? '/'
+            : pathname;
   const gatewaySubmenu = '/settings';
   const openSubmenu = gatewayActive
     ? gatewaySubmenu

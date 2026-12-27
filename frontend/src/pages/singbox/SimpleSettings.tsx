@@ -1,6 +1,15 @@
-import { Alert, Card, Col, Row, Select, Switch } from 'antd';
-import { applyDnsPreset, currentDnsPreset, object, setDnsCache } from './simple-settings';
-import type { ConfigObject, DnsPreset } from './simple-settings';
+import { Select, Switch } from 'antd';
+import { SettingListItem } from '@/components/ui';
+import {
+  applyDnsPreset,
+  currentDnsPreset,
+  object,
+  optimisticCacheEnabled,
+  setDnsCache,
+  setOptimisticCache,
+  type ConfigObject,
+  type DnsPreset,
+} from './simple-settings';
 
 export default function SimpleSettings({
   config,
@@ -12,85 +21,73 @@ export default function SimpleSettings({
   const dns = object(config.dns);
   const preset = currentDnsPreset(config);
   return (
-    <Card title="Определение адресов сайтов (DNS)">
-      <p className="singbox-description">
-        Выберите готовый сервис: адрес, порт и проверка TLS настроятся автоматически. Системный DNS
-        использует настройки вашего сервера.
-      </p>
-      <Row gutter={[16, 20]}>
-        <Col xs={24}>
-          <label className="singbox-field-label" htmlFor="singbox-simple-dns">
-            DNS-сервис
-          </label>
-          <Select
-            id="singbox-simple-dns"
-            style={{ width: '100%' }}
-            value={preset}
-            options={[
-              { value: 'system', label: 'Системный — настройки сервера' },
-              { value: 'cloudflare', label: 'Cloudflare — зашифрованный DNS' },
-              {
-                value: 'quad9',
-                label: 'Quad9 — зашифрованный DNS с защитой от вредоносных доменов',
-              },
-              ...(preset === 'custom'
-                ? [{ value: 'custom', label: 'Ваши текущие настройки', disabled: true }]
-                : []),
-            ]}
-            onChange={(value: DnsPreset | 'custom') => {
-              if (value !== 'custom') onChange(applyDnsPreset(config, value));
-            }}
-          />
-        </Col>
-        <Col xs={24} md={16}>
-          <label className="singbox-field-label" htmlFor="singbox-simple-strategy">
-            Выбор IP-адреса
-          </label>
-          <Select
-            id="singbox-simple-strategy"
-            style={{ width: '100%' }}
-            value={String(dns.strategy || '')}
-            options={[
-              { value: '', label: 'Автоматически — выбор sing-box' },
-              { value: 'prefer_ipv4', label: 'Сначала IPv4' },
-              { value: 'prefer_ipv6', label: 'Сначала IPv6' },
-              { value: 'ipv4_only', label: 'Только IPv4 — если IPv6 не работает' },
-              { value: 'ipv6_only', label: 'Только IPv6' },
-            ]}
-            onChange={(strategy) => {
-              const next = { ...dns };
-              if (strategy) next.strategy = strategy;
-              else delete next.strategy;
-              onChange({ ...config, dns: next });
-            }}
-          />
-        </Col>
-        <Col xs={24} md={8}>
-          <div className="singbox-switch-setting">
-            <div>
-              <span>Кэш DNS</span>
-              <p className="singbox-description">Ускоряет повторные запросы</p>
-            </div>
-            <Switch
-              aria-label="Кэш DNS"
-              checked={dns.disable_cache !== true}
-              onChange={(enabled) => onChange(setDnsCache(config, enabled))}
-            />
-          </div>
-        </Col>
-      </Row>
-      <p className="singbox-description">
-        Готовые HTTPS-сервисы подключаются напрямую с этого сервера. Правила DNS и отдельные серверы
-        сохраняются; правила имеют приоритет над выбранным сервисом.
-      </p>
-      {preset === 'custom' && (
-        <Alert
-          type="info"
-          showIcon
-          title="Используется ваша конфигурация DNS"
-          description="Она сохранится, пока вы не выберете готовый сервис. Для редактирования раскройте раздел «DNS-серверы» ниже."
+    <div className="core-dns-settings">
+      <SettingListItem
+        paddings="small"
+        title="Определение адресов сайтов (DNS)"
+        description="Профиль подставит адрес, порт и параметры TLS. Существующие серверы и правила сохранятся."
+      >
+        <Select
+          aria-label="DNS-сервис"
+          style={{ width: '100%' }}
+          value={preset}
+          options={[
+            { value: 'system', label: 'Системный DNS' },
+            { value: 'cloudflare', label: 'Cloudflare · HTTPS' },
+            { value: 'quad9', label: 'Quad9 · HTTPS' },
+            ...(preset === 'custom'
+              ? [{ value: 'custom', label: 'Своя конфигурация', disabled: true }]
+              : []),
+          ]}
+          onChange={(value: DnsPreset | 'custom') => {
+            if (value !== 'custom') onChange(applyDnsPreset(config, value));
+          }}
         />
-      )}
-    </Card>
+      </SettingListItem>
+      <SettingListItem
+        paddings="small"
+        title="Выбор IP-адреса"
+        description="Задаёт предпочтительную версию IP при разрешении доменных имён."
+      >
+        <Select
+          style={{ width: '100%' }}
+          value={String(dns.strategy || '')}
+          options={[
+            { value: '', label: 'Автоматически' },
+            { value: 'prefer_ipv4', label: 'Сначала IPv4' },
+            { value: 'prefer_ipv6', label: 'Сначала IPv6' },
+            { value: 'ipv4_only', label: 'Только IPv4' },
+            { value: 'ipv6_only', label: 'Только IPv6' },
+          ]}
+          onChange={(strategy) => {
+            const next = { ...dns };
+            if (strategy) next.strategy = strategy;
+            else delete next.strategy;
+            onChange({ ...config, dns: next });
+          }}
+        />
+      </SettingListItem>
+      <SettingListItem
+        paddings="small"
+        title="Кэш DNS"
+        description="Сохраняет ответы для повторных запросов."
+      >
+        <Switch
+          aria-label="Кэш DNS"
+          checked={dns.disable_cache !== true}
+          onChange={(enabled) => onChange(setDnsCache(config, enabled))}
+        />
+      </SettingListItem>
+      <SettingListItem
+        paddings="small"
+        title="Фоновое обновление кэша"
+        description="Ядро может сразу вернуть последний ответ и обновить его в фоне. При включении восстановится обычный кэш со сроком действия."
+      >
+        <Switch
+          checked={optimisticCacheEnabled(dns)}
+          onChange={(enabled) => onChange(setOptimisticCache(config, enabled))}
+        />
+      </SettingListItem>
+    </div>
   );
 }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import SingBoxPage from '@/pages/singbox/SingBoxPage';
 import { HttpUtil } from '@/utils';
 
@@ -49,13 +49,19 @@ async function openImporter() {
 
 function mount(path = '/singbox') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter(
+    [
+      ...['/singbox', '/routing', '/outbound'].map((path) => ({ path, element: <SingBoxPage /> })),
+      { path: '/settings', element: <div>Panel settings</div> },
+    ],
+    { initialEntries: [path] },
+  );
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[path]}>
-        <SingBoxPage />
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return router;
 }
 
 describe('simple sing-box page', () => {
@@ -128,14 +134,7 @@ describe('simple sing-box page', () => {
               managedSections: ['inbounds'],
             },
     }));
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={['/singbox#routing']}>
-          <SingBoxPage />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    mount('/singbox#routing');
     fireEvent.click(await screen.findByText('Каталог готовых списков'));
     await screen.findByText('Built-in categories');
     const row = (await screen.findByText('geosite:youtube', {}, { timeout: 5000 })).closest('tr')!;
@@ -177,7 +176,7 @@ describe('simple sing-box page', () => {
       },
     });
     mount('/routing');
-    fireEvent.click(await screen.findByText('Расширенные правила и порядок выполнения'));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Правила' }));
     const moveUp = await screen.findAllByTitle('Выше');
     fireEvent.click(moveUp[1]);
     const rows = screen.getAllByRole('row');
@@ -215,7 +214,7 @@ describe('simple sing-box page', () => {
       },
     });
     mount('/routing');
-    fireEvent.click(await screen.findByText('Расширенные правила и порядок выполнения'));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Правила' }));
     const search = await screen.findByLabelText('Поиск правил маршрутизации');
     fireEvent.change(search, { target: { value: '443' } });
     fireEvent.click(screen.getByRole('switch', { name: 'Правило 2' }));
@@ -268,6 +267,8 @@ describe('simple sing-box page', () => {
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить изменения' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
+    expect(HttpUtil.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Save').closest('button')!);
     await waitFor(() => expect(HttpUtil.post).toHaveBeenCalled());
     const call = vi
       .mocked(HttpUtil.post)
@@ -349,11 +350,12 @@ describe('simple sing-box page', () => {
     expect(screen.queryByText('DNSTT —')).toBeNull();
   });
 
-  it('exposes rare settings inside expandable expert sections', async () => {
+  it('shows the JSON editor and separates expert settings into tabs', async () => {
     mount('/singbox#advanced');
     fireEvent.click(await screen.findByText('Кэш-файл и служебные API'));
     await screen.findByText('V2Ray API');
-    expect(screen.getByText('Редактировать JSON').closest('button')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Шаблон JSON' }));
+    expect(await screen.findByText('Форматировать')).toBeTruthy();
     expect(screen.queryByRole('tab', { name: 'Основные' })).toBeNull();
   });
 
@@ -378,6 +380,7 @@ describe('simple sing-box page', () => {
 
   it('saves log detail while preserving the custom file and managed accounting settings', async () => {
     mount();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Логирование' }));
     const select = await screen.findByLabelText('Подробность журнала');
     fireEvent.mouseDown(select.closest('.ant-select')!.querySelector('.ant-select-content')!);
     fireEvent.click(await screen.findAllByText('warn').then((items) => items[items.length - 1]));

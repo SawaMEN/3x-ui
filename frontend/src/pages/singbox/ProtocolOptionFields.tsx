@@ -197,6 +197,7 @@ export function dedicatedFields(type: string): Set<string> {
   if (type === 'hysteria2') add('server_ports');
   if (['selector', 'urltest', 'balancer'].includes(type)) add('outbounds');
   if (type === 'selector') add('default');
+  if (type === 'balancer') add('strategy');
   if (type === 'urltest') add('url', 'interval', 'tolerance');
   if (['masque', 'masque-client'].includes(type))
     add('version', 'path', 'username', 'password', 'mtu', 'use_http2', 'use_ipv6', 'udp_timeout');
