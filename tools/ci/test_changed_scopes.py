@@ -44,6 +44,13 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(event_paths.count(f'      - "{path}"'), 2)
                 self.assertEqual(self.classify(path), {"backend": "true", "frontend": "false"})
 
+    def test_vetroff_release_lock_changes_trigger_native_checks(self):
+        workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
+        event_paths = workflow.split("\npermissions:", 1)[0]
+        lock = "internal/externalvpn/testdata/vetroff-release.json"
+        self.assertEqual(event_paths.count(f'      - "{lock}"'), 2)
+        self.assertEqual(self.classify(lock), {"backend": "true", "frontend": "false"})
+
     def test_translation_changes_trigger_both_suites(self):
         workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
         event_paths = workflow.split("\npermissions:", 1)[0]
