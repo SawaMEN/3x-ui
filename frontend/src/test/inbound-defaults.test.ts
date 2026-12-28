@@ -14,6 +14,7 @@ import {
   createDefaultTuicInboundSettings,
   createDefaultTunnelInboundSettings,
   createDefaultVlessClient,
+  createDefaultVkTurnProxyInboundSettings,
   createDefaultVlessInboundSettings,
   createDefaultVmessClient,
   createDefaultVmessInboundSettings,
@@ -37,6 +38,7 @@ import {
 import { TuicClientSchema, TuicInboundSettingsSchema } from '@/schemas/protocols/inbound/tuic';
 import { TunnelInboundSettingsSchema } from '@/schemas/protocols/inbound/tunnel';
 import { VlessClientSchema, VlessInboundSettingsSchema } from '@/schemas/protocols/inbound/vless';
+import { VkTurnProxyInboundSettingsSchema } from '@/schemas/protocols/inbound/vk-turn-proxy';
 import { VmessClientSchema, VmessInboundSettingsSchema } from '@/schemas/protocols/inbound/vmess';
 import { WireguardInboundSettingsSchema } from '@/schemas/protocols/inbound/wireguard';
 
@@ -105,6 +107,17 @@ describe('createDefaultTuicClient', () => {
 });
 
 describe('createDefault*InboundSettings factories', () => {
+  it('VK TURN uses WireGuard by default and normalizes legacy external destinations', () => {
+    const defaults = createDefaultVkTurnProxyInboundSettings();
+    expect(VkTurnProxyInboundSettingsSchema.parse(defaults).forward.type).toBe('wireguardInbound');
+
+    const forward = { type: 'host', host: 'relay.example.com', port: 51820 };
+    expect(VkTurnProxyInboundSettingsSchema.parse({ ...defaults, forward }).forward).toEqual({
+      ...forward,
+      type: 'external',
+    });
+  });
+
   it('shadowtls uses a default handshake server', () => {
     const s = createDefaultShadowTlsInboundSettings();
     expect(s.handshake.server).toBe('cloudflare.com');
@@ -182,6 +195,48 @@ describe('createDefault*InboundSettings factories', () => {
   it('tuic', () => {
     const s = createDefaultTuicInboundSettings();
     expect(TuicInboundSettingsSchema.parse(s)).toEqual(s);
+  });
+});
+
+describe('TuicInboundSettingsSchema', () => {
+  it('canonicalizes congestion-controller aliases and casing', () => {
+    expect(
+      TuicInboundSettingsSchema.parse({ server: { congestion_control: 'RENO' } }).server
+        ?.congestion_control,
+    ).toBe('new_reno');
+    expect(
+      TuicInboundSettingsSchema.parse({ server: { congestion_control: ' CuBiC ' } }).server
+        ?.congestion_control,
+    ).toBe('cubic');
+    expect(
+      TuicInboundSettingsSchema.parse({ server: { congestion_control: '' } }).server
+        ?.congestion_control,
+    ).toBe('bbr');
+    expect(
+      TuicInboundSettingsSchema.parse({ server: { congestion_control: '  ' } }).server
+        ?.congestion_control,
+    ).toBe('bbr');
+    expect(
+      TuicInboundSettingsSchema.parse({ congestion_control: ' CuBiC ' }).congestion_control,
+    ).toBe('cubic');
+    expect(
+      TuicInboundSettingsSchema.parse({ congestion_control: 'invalid' }).congestion_control,
+    ).toBe('new_reno');
+  });
+
+  it('clamps legacy packet-size values to the SOCKS-safe UDP payload maximum', () => {
+    expect(
+      TuicInboundSettingsSchema.parse({ server: { max_udp_relay_packet_size: 65507 } }).server
+        ?.max_udp_relay_packet_size,
+    ).toBe(65245);
+    expect(
+      TuicInboundSettingsSchema.parse({ max_udp_relay_packet_size: 65500 })
+        .max_udp_relay_packet_size,
+    ).toBe(65245);
+    expect(() =>
+      TuicInboundSettingsSchema.parse({ server: { max_udp_relay_packet_size: 65508 } }),
+    ).toThrow();
+    expect(() => TuicInboundSettingsSchema.parse({ max_udp_relay_packet_size: 65508 })).toThrow();
   });
 });
 

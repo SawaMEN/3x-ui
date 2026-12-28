@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SawaMEN/3x-ui/v3/internal/xray"
+	"github.com/SawaMEN/3x-ui/v3/internal/coremodel"
 )
 
 // A single getSubs entry can hold several links (one per host of an inbound)
@@ -20,7 +20,7 @@ func TestBuildPageData_SplitsMultiHostLinks(t *testing.T) {
 	}
 	emails := []string{"john@x", "alice@x"}
 
-	page := s.BuildPageData("s1", "", xray.ClientTraffic{}, 0, subs, emails, "", "", "", "/", "", "")
+	page := s.BuildPageData("s1", "", coremodel.ClientTraffic{}, 0, subs, emails, "", "", "", "/", "", "")
 
 	if len(page.Result) != 4 {
 		t.Fatalf("Result len = %d, want 4 (3 host links + 1 single link)", len(page.Result))
@@ -33,6 +33,26 @@ func TestBuildPageData_SplitsMultiHostLinks(t *testing.T) {
 	wantEmails := []string{"john@x", "john@x", "john@x", "alice@x"}
 	if !reflect.DeepEqual(page.Emails, wantEmails) {
 		t.Fatalf("Emails = %v, want %v", page.Emails, wantEmails)
+	}
+}
+
+// The subscription page must show the same unique connections as the
+// downloadable raw subscription, with email kept in sync after filtering.
+func TestBuildPageData_DeduplicatesAmneziaWGAliases(t *testing.T) {
+	first := testAWGShareLink("Primary", "vpn.example.com:51820")
+	alias := testAWGShareLink("Alias", "vpn.example.com:51820")
+	other := testAWGShareLink("Secondary", "vpn2.example.com:51820")
+	page := (&SubService{}).BuildPageData(
+		"sub", "", coremodel.ClientTraffic{}, 0,
+		[]string{first + "\n" + alias, other, first},
+		[]string{"alice@example.com", "bob@example.com", "alice@example.com"},
+		"", "", "", "/", "", "",
+	)
+	if want := []string{first, other}; !reflect.DeepEqual(page.Result, want) {
+		t.Fatalf("page links = %v, want %v", page.Result, want)
+	}
+	if want := []string{"alice@example.com", "bob@example.com"}; !reflect.DeepEqual(page.Emails, want) {
+		t.Fatalf("page emails = %v, want %v", page.Emails, want)
 	}
 }
 
@@ -61,7 +81,7 @@ func TestSubIsOnline(t *testing.T) {
 func TestBuildPageData_IsOnlineFalseWithoutLiveConnections(t *testing.T) {
 	s := &SubService{}
 
-	page := s.BuildPageData("s1", "", xray.ClientTraffic{}, 0, []string{"vless://a@h1:443?type=tcp#DE-john@x"}, []string{"john@x"}, "", "", "", "/", "", "")
+	page := s.BuildPageData("s1", "", coremodel.ClientTraffic{}, 0, []string{"vless://a@h1:443?type=tcp#DE-john@x"}, []string{"john@x"}, "", "", "", "/", "", "")
 
 	if page.IsOnline {
 		t.Fatal("IsOnline must be false when the subscription's client has no live connection")

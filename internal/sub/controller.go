@@ -21,8 +21,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/SawaMEN/3x-ui/v3/internal/logger"
+	"github.com/SawaMEN/3x-ui/v3/internal/coremodel"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
+	"github.com/SawaMEN/3x-ui/v3/internal/logger"
 	"github.com/SawaMEN/3x-ui/v3/internal/web/service"
 )
 
@@ -40,6 +41,7 @@ func writeSubError(c *gin.Context, err error) {
 		c.Status(http.StatusNotFound)
 		return
 	}
+	logger.Warningf("Subscription request failed (error=%T)", err)
 	c.Status(http.StatusInternalServerError)
 }
 
@@ -53,6 +55,9 @@ type cachedSubTemplate struct {
 
 // SUBController handles HTTP requests for subscription links and JSON configurations.
 type SUBController struct {
+	liveFormats         bool
+	subFormatMode       string
+	subDefaultFormat    string
 	subTitle            string
 	subSupportUrl       string
 	subProfileMode      string
@@ -88,12 +93,17 @@ type SUBController struct {
 
 	subTemplateMu    sync.RWMutex
 	subTemplateCache map[string]*cachedSubTemplate
+
+	releaseSettingsCache func()
 }
 
 type subControllerConfig struct {
-	subPath      string
-	subJsonPath  string
-	subClashPath string
+	liveFormats      bool
+	subFormatMode    string
+	subDefaultFormat string
+	subPath          string
+	subJsonPath      string
+	subClashPath     string
 
 	subClashAutoDetect     bool
 	subClashUserAgentRegex string
@@ -115,6 +125,7 @@ type subControllerConfig struct {
 	subJsonObservatory    string
 	subClashEnableRouting bool
 	subClashRules         string
+	subClashRemoteDNS     bool
 
 	subTitle         string
 	subSupportURL    string
@@ -128,6 +139,13 @@ type subControllerConfig struct {
 
 	subIncyEnableRouting bool
 	subIncyRoutingRules  string
+}
+
+func WithSUBFormats(mode, defaultFormat string) SUBControllerOption {
+	return func(config *subControllerConfig) {
+		config.subFormatMode = mode
+		config.subDefaultFormat = defaultFormat
+	}
 }
 
 type SUBControllerOption func(*subControllerConfig)
@@ -262,13 +280,15 @@ func WithSUBHappConfig(value HappConfig) SUBControllerOption {
 
 func defaultSUBControllerConfig() subControllerConfig {
 	return subControllerConfig{
-		subPath:        "/sub/",
-		subJsonPath:    "/json/",
-		subClashPath:   "/clash/",
-		subEncrypt:     true,
-		remarkTemplate: service.DefaultRemarkTemplate,
-		updateInterval: "12",
-		subProfileMode: service.SubProfileModeNone,
+		subFormatMode:    "both",
+		subDefaultFormat: "auto",
+		subPath:          "/sub/",
+		subJsonPath:      "/json/",
+		subClashPath:     "/clash/",
+		subEncrypt:       true,
+		remarkTemplate:   service.DefaultRemarkTemplate,
+		updateInterval:   "12",
+		subProfileMode:   service.SubProfileModeNone,
 	}
 }
 
@@ -280,10 +300,14 @@ func NewSUBController(g *gin.RouterGroup, options ...SUBControllerOption) *SUBCo
 	}
 
 	sub := NewSubService(config.remarkTemplate)
+	releaseSettingsCache := sub.enableSettingsCache()
 	subJsonSvc := NewSubJsonService(config.subJsonMux, config.subJsonRules, config.subJsonFinalMask, config.subJsonRoutingRules, sub)
 	subJsonSvc.SetObservatoryConfig(config.subJsonObservatory)
 	subJsonSvc.SetDnsConfig(config.subJsonDns)
 	a := &SUBController{
+		liveFormats:         config.liveFormats,
+		subFormatMode:       config.subFormatMode,
+		subDefaultFormat:    config.subDefaultFormat,
 		subTitle:            config.subTitle,
 		subSupportUrl:       config.subSupportURL,
 		subProfileMode:      config.subProfileMode,
@@ -313,9 +337,10 @@ func NewSUBController(g *gin.RouterGroup, options ...SUBControllerOption) *SUBCo
 
 		subService:      sub,
 		subJsonService:  subJsonSvc,
-		subClashService: NewSubClashService(config.subClashEnableRouting, config.subClashRules, sub),
+		subClashService: NewSubClashService(config.subClashEnableRouting, config.subClashRules, sub, config.subClashRemoteDNS),
 
-		subTemplateCache: map[string]*cachedSubTemplate{},
+		subTemplateCache:     map[string]*cachedSubTemplate{},
+		releaseSettingsCache: releaseSettingsCache,
 	}
 	a.initRouter(g)
 	return a
@@ -324,18 +349,19 @@ func NewSUBController(g *gin.RouterGroup, options ...SUBControllerOption) *SUBCo
 // initRouter registers HTTP routes for subscription links and JSON endpoints
 // on the provided router group.
 func (a *SUBController) initRouter(g *gin.RouterGroup) {
-	gLink := g.Group(a.subPath)
+	g.Use(a.loadSubscriptionFormats)
+	gLink := g.Group(a.subPath, setNoCacheHeaders)
 	gLink.GET(":subid", a.subs)
 	gLink.HEAD(":subid", a.subs)
 	gLink.GET(":subid/hwid-status", a.hwidStatus)
 	gLink.HEAD(":subid/hwid-status", a.hwidStatus)
 	if a.jsonEnabled {
-		gJson := g.Group(a.subJsonPath)
+		gJson := g.Group(a.subJsonPath, setNoCacheHeaders)
 		gJson.GET(":subid", a.subJsons)
 		gJson.HEAD(":subid", a.subJsons)
 	}
 	if a.clashEnabled {
-		gClash := g.Group(a.subClashPath)
+		gClash := g.Group(a.subClashPath, setNoCacheHeaders)
 		gClash.GET(":subid", a.subClashs)
 		gClash.HEAD(":subid", a.subClashs)
 		if sameSubscriptionPath(a.subClashPath, subMihomoPath) {
@@ -343,14 +369,14 @@ func (a *SUBController) initRouter(g *gin.RouterGroup) {
 		} else if owner := a.configuredSubscriptionPathOwner(subMihomoPath); owner != "" {
 			logger.Warningf("Mihomo subscription alias %q is unavailable because it conflicts with the configured %s path", subMihomoPath, owner)
 		} else {
-			gMihomo := g.Group(subMihomoPath)
+			gMihomo := g.Group(subMihomoPath, setNoCacheHeaders)
 			gMihomo.GET(":subid", a.subClashs)
 			gMihomo.HEAD(":subid", a.subClashs)
 		}
 		if owner := a.configuredSubscriptionPathOwner(subClashLegacyPath); owner != "" {
 			logger.Warningf("Legacy Clash subscription alias %q is unavailable because it conflicts with the configured %s path", subClashLegacyPath, owner)
 		} else {
-			gLegacy := g.Group(subClashLegacyPath)
+			gLegacy := g.Group(subClashLegacyPath, setNoCacheHeaders)
 			gLegacy.GET(":subid", a.subClashLegacy)
 			gLegacy.HEAD(":subid", a.subClashLegacy)
 		}
@@ -381,16 +407,65 @@ func (a *SUBController) configuredSubscriptionPathOwner(candidate string) string
 // browser viewing the HTML info page gets clean, name-only remarks (usage is
 // shown in the page summary).
 func (a *SUBController) maybeServeSubPage(c *gin.Context) bool {
+	if strings.EqualFold(c.Query("view"), "raw") {
+		return false
+	}
 	accept := c.GetHeader("Accept")
-	wantsHTML := strings.Contains(strings.ToLower(accept), "text/html") || c.Query("html") == "1" || strings.EqualFold(c.Query("view"), "html")
+	explicitHTML := c.Query("html") == "1" || strings.EqualFold(c.Query("view"), "html")
+	isHiddify := strings.Contains(strings.ToLower(c.Request.UserAgent()), "hiddify")
+	wantsHTML := explicitHTML || !isHiddify && strings.Contains(strings.ToLower(accept), "text/html")
 	if !wantsHTML {
 		return false
 	}
+	page, ok := a.buildSubPageWithProfileVisibility(c)
+	if ok {
+		a.serveSubPage(c, page.BasePath, page)
+	}
+	return true
+}
+
+func (a *SUBController) buildSubPageWithProfileVisibility(c *gin.Context) (PageData, bool) {
 	page, ok := a.buildSubPageData(c)
 	if !ok {
+		return PageData{}, false
+	}
+	// HTML previews and in-page refreshes must never expose links protected
+	// by the device limit, and must not consume a slot themselves.
+	hwid, found, err := a.clientService.HwidSlotStatusForSubID(c.Param("subid"))
+	if err != nil {
+		c.AbortWithStatus(http.StatusServiceUnavailable)
+		return PageData{}, false
+	}
+	if !found || hwid.Active {
+		page.Result = []string{}
+		page.Emails = []string{}
+		page.TelegramRemarks = nil
+		page.ClientFiles = nil
+		page.NodeMs = nil
+		page.ClientRoutes = nil
+	}
+	return page, true
+}
+
+func (a *SUBController) maybeServePageRequest(c *gin.Context) bool {
+	// Same-origin HTTP timing. No profile generation, outbound dial or device registration.
+	if strings.EqualFold(c.Query("format"), "ping") {
+		setNoCacheHeaders(c)
+		c.Status(http.StatusNoContent)
 		return true
 	}
-	a.serveSubPage(c, page.BasePath, page)
+	if !strings.EqualFold(c.Query("format"), "page-links") {
+		return false
+	}
+	setNoCacheHeaders(c)
+	if page, ok := a.buildSubPageWithProfileVisibility(c); ok {
+		c.JSON(http.StatusOK, gin.H{
+			"links": page.Result, "telegramRemarks": page.TelegramRemarks,
+			"clientFiles": page.ClientFiles, "nodeMs": page.NodeMs, "clientRoutes": page.ClientRoutes,
+			"subUrl": page.SubUrl, "subJsonUrl": page.SubJsonUrl, "subClashUrl": page.SubClashUrl,
+			"subFormatMode": page.SubFormatMode,
+		})
+	}
 	return true
 }
 
@@ -405,7 +480,6 @@ func (a *SUBController) maybeServeSubInfo(c *gin.Context) bool {
 	info := a.subPageContext(page)
 	delete(info, "links")
 	info["emails"] = dedupeEmails(page.Emails)
-	setNoCacheHeaders(c)
 	c.JSON(http.StatusOK, info)
 	return true
 }
@@ -415,12 +489,25 @@ func (a *SUBController) buildSubPageData(c *gin.Context) (PageData, bool) {
 	_, host, _, hostHeader := a.subService.ResolveRequest(c)
 	subReq := a.subService.ForRequest(host)
 	subReq.subscriptionBody = false
-	subs, emails, lastOnline, traffic, err := subReq.getSubs(subId)
-	if err != nil || subs == nil {
+	telegramRemarks := make(map[string]string)
+	profiles := &pageProfiles{renderer: a.subJsonService, singBox: a.formatAllowed(c, "sing-box"), xray: a.formatAllowed(c, "xray")}
+	subs, emails, lastOnline, traffic, err := subReq.collectSubscription(subId, telegramRemarks, profiles)
+	if err != nil || (subs == nil && len(profiles.files) == 0 && !a.subscriptionFeatures(c).masque) {
 		writeSubError(c, err)
 		return PageData{}, false
 	}
+	// MASQUE has no raw share URI; keep its subscription page accessible even
+	// when it is the subscriber's only enabled inbound.
+	if subs == nil {
+		subs = []string{}
+	}
 	subURL, subJsonURL, subClashURL := subReq.BuildURLs(a.subPath, a.subJsonPath, a.subClashPath, subId)
+	if legacyBase, err := a.settingService.HiddifySubscriptionBase(subId); err != nil {
+		writeSubError(c, err)
+		return PageData{}, false
+	} else if legacyBase != "" {
+		subURL = strings.TrimRight(legacyBase, "/") + "/" + subId + "/"
+	}
 	if !a.jsonEnabled {
 		subJsonURL = ""
 	}
@@ -435,6 +522,37 @@ func (a *SUBController) buildSubPageData(c *gin.Context) (PageData, bool) {
 	metadata := a.metadataForSubRequest(func() *SubService { return subReq }, subId, "")
 	page := subReq.BuildPageData(subId, hostHeader, traffic, lastOnline, subs, emails, subURL, subJsonURL, subClashURL, basePathStr, metadata.Title, metadata.SupportURL)
 	page.SubAnnounce = metadata.Announce
+	page.ClientFiles = profiles.files
+	if len(profiles.routes) > 0 {
+		page.ClientRoutes = make([]*service.ClientPingRoute, len(page.Result))
+		for i, link := range page.Result {
+			page.ClientRoutes[i] = profiles.routes[generatedLinkIdentity(link)]
+		}
+	}
+	if len(profiles.latency) > 0 {
+		page.NodeMs = make([]int, len(page.Result))
+		for i, link := range page.Result {
+			page.NodeMs[i] = profiles.latency[generatedLinkIdentity(link)]
+		}
+	}
+	for _, link := range page.Result {
+		if name := telegramRemarks[link]; name != "" {
+			if page.TelegramRemarks == nil {
+				page.TelegramRemarks = make(map[string]string)
+			}
+			page.TelegramRemarks[link] = name
+		}
+	}
+	page.SubFormatMode = a.formatMode(c)
+	if a.formatAllowed(c, "xray") {
+		jsonURL := subJsonURL
+		if jsonURL == "" {
+			jsonURL = subURL
+		}
+		page.SubJsonUrl = appendSubscriptionFormat(jsonURL, "xray")
+	} else {
+		page.SubJsonUrl = ""
+	}
 	return page, true
 }
 
@@ -457,6 +575,9 @@ func dedupeEmails(emails []string) []string {
 func buildRawSubscriptionBody(subs []string) string {
 	var result strings.Builder
 	for _, link := range normalizeGeneratedLinks(subs) {
+		if coremodel.IsTelegramProxyLink(link) {
+			continue
+		}
 		result.WriteString(link)
 		result.WriteByte('\n')
 	}
@@ -466,6 +587,7 @@ func buildRawSubscriptionBody(subs []string) string {
 // subs handles HTTP requests for subscription links, returning either HTML page or base64-encoded subscription data.
 func (a *SUBController) subs(c *gin.Context) {
 	userAgent := c.GetHeader("User-Agent")
+	isHiddify := strings.Contains(strings.ToLower(userAgent), "hiddify")
 	// Fetch page extras through the URL that actually served the page. This
 	// also works for migrated Hiddify aliases and reverse proxies whose public
 	// port differs from the subscription listener.
@@ -473,56 +595,141 @@ func (a *SUBController) subs(c *gin.Context) {
 		serveTelemtSubscription(c)
 		return
 	}
+	if a.maybeServePageRequest(c) {
+		return
+	}
 	if a.maybeServeSubInfo(c) {
 		logSubscriptionRoute(userAgent, "info")
 		return
 	}
-	if a.maybeServeSubPage(c) {
-		logSubscriptionRoute(userAgent, "html")
-		return
-	}
-	// An explicit format selector on the main subscription URL must be honored
-	// before user-agent auto-detection. sing-box imports a remote profile and
-	// therefore needs the native JSON document instead of the raw link list.
-	if strings.EqualFold(c.Query("format"), "sing-box") {
+	// Explicit native formats must take precedence over both HTML Accept
+	// headers and app-specific User-Agent guessing. This also makes the links
+	// on the subscription page directly inspectable in a browser.
+	format := subscriptionFormat(c)
+	if format == "sing-box" || format == "hiddify" || format == "xray" {
 		if !a.enforceHwid(c) {
 			return
 		}
-		if !a.serveJsonBody(c, a.jsonAlwaysArray, "application/json; charset=utf-8", false, true) {
-			writeSubError(c, nil)
+		if !a.serveJsonBody(c, a.jsonAlwaysArray, "application/json; charset=utf-8", strings.EqualFold(c.Query("view"), "raw"), format != "xray") {
+			if !a.formatAllowed(c, "links") {
+				writeSubError(c, nil)
+			} else {
+				logSubscriptionRoute(userAgent, "native-fallback-raw")
+				a.serveRawSubscription(c)
+			}
+			return
 		}
 		a.recordSubscriptionFetch(c)
-		logSubscriptionRoute(userAgent, "sing-box-json")
+		logSubscriptionRoute(userAgent, format+"-json")
+		return
+	}
+	if (format == "" || format == "all" && a.formatAllowed(c, "links")) && a.maybeServeSubPage(c) {
+		logSubscriptionRoute(userAgent, "html")
 		return
 	}
 	if !a.enforceHwid(c) {
 		return
 	}
-	if strings.Contains(strings.ToLower(userAgent), "hiddify") && a.hasShadowTLSSubscription(c.Param("subid")) &&
+	// A known Hiddify client can import these profiles even when the default
+	// for unknown clients is raw links or Xray JSON.
+	if format == "" && a.formatAllowed(c, "sing-box") &&
+		isHiddify && a.subscriptionFeatures(c).hiddifyNative &&
 		a.serveJsonBody(c, true, "application/json; charset=utf-8", false, true) {
 		a.recordSubscriptionFetch(c)
-		logSubscriptionRoute(userAgent, "hiddify-shadowtls-sing-box")
+		logSubscriptionRoute(userAgent, "hiddify-native-sing-box")
 		return
 	}
-	if shouldAutoServeClash(a.subClashAutoDetect, a.clashEnabled, false, userAgent, a.clashUserAgent) && a.serveClashBody(c, false, false) {
-		a.recordSubscriptionFetch(c)
-		logSubscriptionRoute(userAgent, "clash")
+	// MASQUE has no portable URI scheme. Serve the whole selected subscription
+	// as native JSON by default so unknown User-Agents do not silently lose it.
+	// The all-links export can still carry URI-only siblings when no native
+	// format represents the entire set.
+	if (format == "" || format == "all") && a.subscriptionFeatures(c).masque {
+		if a.serveJsonBody(c, a.jsonAlwaysArray, "application/json; charset=utf-8", false, true) {
+			a.recordSubscriptionFetch(c)
+			logSubscriptionRoute(userAgent, "masque-native-sing-box")
+		} else if format == "all" && a.formatAllowed(c, "links") {
+			a.serveRawSubscription(c)
+		} else {
+			writeMASQUEFormatError(c)
+		}
 		return
 	}
-	if shouldAutoServeJson(a.jsonAutoDetect, a.jsonEnabled, false, userAgent, a.jsonUserAgent) && a.serveJsonBody(c, true, "application/json; charset=utf-8", false, false) {
-		a.recordSubscriptionFetch(c)
-		logSubscriptionRoute(userAgent, "json")
+	// Hiddify reads the same compatible links as the full export. Avoid
+	// auto-detected Clash or native JSON for ordinary URI-capable profiles.
+	if format == "" && isHiddify && a.formatAllowed(c, "links") {
+		logSubscriptionRoute(userAgent, "hiddify-compatible-links")
+		a.serveRawSubscription(c)
 		return
+	}
+	if format == "" {
+		format = a.defaultBodyFormat(c)
+		c.Set("subscriptionFormat", format)
+	}
+	if format == "xray" || format == "sing-box" {
+		if !a.serveJsonBody(c, a.jsonAlwaysArray, "application/json; charset=utf-8", strings.EqualFold(c.Query("view"), "raw"), format == "sing-box") {
+			if !a.formatAllowed(c, "links") {
+				writeSubError(c, nil)
+			} else {
+				logSubscriptionRoute(userAgent, "native-fallback-raw")
+				a.serveRawSubscription(c)
+			}
+			return
+		}
+		a.recordSubscriptionFetch(c)
+		return
+	}
+	if format != "standalone" && !a.formatAllowed(c, "links") {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	if format != "links" && format != "all" && format != "standalone" {
+		// MASQUE endpoints and ShadowTLS detours require native JSON for sing-box clients.
+		if wantsNativeSingBox(userAgent) && a.subscriptionFeatures(c).nativeSingBox && a.serveJsonBody(c, true, "application/json; charset=utf-8", false, true) {
+			a.recordSubscriptionFetch(c)
+			logSubscriptionRoute(userAgent, "native-sing-box")
+			return
+		}
+		if shouldAutoServeFormat(a.subClashAutoDetect, a.clashEnabled, false, userAgent, a.clashUserAgent) && a.serveClashBody(c, false, false, true) {
+			a.recordSubscriptionFetch(c)
+			logSubscriptionRoute(userAgent, "clash")
+			return
+		}
+		if shouldAutoServeFormat(a.jsonAutoDetect, a.jsonEnabled, false, userAgent, a.jsonUserAgent) && a.serveJsonBody(c, true, "application/json; charset=utf-8", false, false) {
+			a.recordSubscriptionFetch(c)
+			logSubscriptionRoute(userAgent, "json")
+			return
+		}
 	}
 	logSubscriptionRoute(userAgent, "raw")
+	a.serveRawSubscription(c)
+}
+
+// serveRawSubscription serves the compatible link feed or an explicitly
+// selected export. The caller already checked device and format access.
+func (a *SUBController) serveRawSubscription(c *gin.Context) {
+	userAgent := c.GetHeader("User-Agent")
 	subId := c.Param("subid")
+	format := subscriptionFormat(c)
+	if format != "standalone" && format != "all" && a.subscriptionFeatures(c).masque {
+		writeMASQUEFormatError(c)
+		return
+	}
 	scheme, host, hostWithPort, _ := a.subService.ResolveRequest(c)
 	subReq := a.subService.ForRequest(host)
 	subReq.subscriptionBody = true
+	subReq.hiddifyLinks = format == "" && strings.Contains(strings.ToLower(userAgent), "hiddify")
 	subs, _, _, traffic, err := subReq.getSubs(subId)
 	if err != nil || subs == nil {
 		writeSubError(c, err)
 	} else {
+		switch format {
+		case "all":
+			// Keep every VPN URI, including those requiring a dedicated client.
+		case "standalone":
+			subs = standaloneSubscriptionLinks(subs)
+		default:
+			subs = coreSubscriptionLinks(subs, subReq.hiddifyLinks)
+		}
 		result := buildRawSubscriptionBody(subs)
 
 		// Add headers
@@ -530,10 +737,13 @@ func (a *SUBController) subs(c *gin.Context) {
 		metadata := a.metadataForSubRequest(func() *SubService { return subReq }, subId, builtinProfileURL(c, scheme, hostWithPort))
 		a.ApplyCommonHeaders(c, header, a.updateInterval, metadata.Title, metadata.SupportURL, metadata.ProfileURL, metadata.Announce, a.subEnableRouting, a.subRoutingRules, a.subHideSettings)
 
-		if a.subIncyEnableRouting && a.subIncyRoutingRules != "" {
+		// Incy's profile rides the raw body; other clients must not see that line (#6062).
+		if format != "standalone" && IsIncyClient(userAgent) && a.subIncyEnableRouting && a.subIncyRoutingRules != "" {
 			incyRules, _, err := resolveIncyRoutingSource(a.subIncyRoutingRules)
 			if err == nil && strings.TrimSpace(incyRules) != "" {
 				result += incyRules + "\n"
+				// INCY prioritizes the Routing header over its own body profile.
+				c.Writer.Header().Del("Routing")
 			}
 		}
 
@@ -546,17 +756,79 @@ func (a *SUBController) subs(c *gin.Context) {
 	}
 }
 
-func (a *SUBController) hasShadowTLSSubscription(subID string) bool {
-	inbounds, err := a.subService.getInboundsBySubId(subID)
-	if err != nil {
-		return false
-	}
-	for _, inbound := range inbounds {
-		if inbound.Protocol == "shadowtls" || model.ShadowTLSTransport(inbound.Settings) != nil {
+func wantsNativeSingBox(agent string) bool {
+	agent = strings.ToLower(agent)
+	for _, name := range []string{"sing-box", "singbox", "nekobox", "nekoray"} {
+		if strings.Contains(agent, name) {
 			return true
 		}
 	}
 	return false
+}
+
+type subscriptionFeatures struct {
+	masque        bool
+	hiddifyNative bool
+	nativeSingBox bool
+}
+
+const subscriptionFeaturesKey = "subscriptionFeatures"
+
+// Keep capability detection request-local: format negotiation and its fallback
+// paths must not repeatedly load the same subscriber assignments and settings.
+func (a *SUBController) subscriptionFeatures(c *gin.Context) subscriptionFeatures {
+	if cached, ok := c.Get(subscriptionFeaturesKey); ok {
+		if features, ok := cached.(subscriptionFeatures); ok {
+			return features
+		}
+	}
+	features := a.loadSubscriptionFeatures(c.Param("subid"))
+	c.Set(subscriptionFeaturesKey, features)
+	return features
+}
+
+func (a *SUBController) loadSubscriptionFeatures(subID string) subscriptionFeatures {
+	req := a.subService.ForRequest("")
+	inbounds, err := req.loadInboundsBySubId(subID)
+	if err != nil {
+		return subscriptionFeatures{}
+	}
+	if err := req.loadSubscriptionClients(inbounds, subID); err != nil {
+		return subscriptionFeatures{}
+	}
+	return inspectSubscriptionFeatures(inbounds, func(inbound *model.Inbound) []model.Client {
+		return req.matchingClients(inbound, subID)
+	})
+}
+
+func inspectSubscriptionFeatures(inbounds []*model.Inbound, clientsFor func(*model.Inbound) []model.Client) subscriptionFeatures {
+	var features subscriptionFeatures
+	for _, inbound := range inbounds {
+		if inbound == nil {
+			continue
+		}
+		masque := inbound.Protocol == model.MASQUE
+		nativeTLS := containsNativeTLSSubscription([]*model.Inbound{inbound})
+		features.nativeSingBox = features.nativeSingBox || masque || nativeTLS
+		if !masque && inbound.Protocol != model.WireGuard && !nativeTLS && !usesXDriveTransport(inbound) {
+			continue
+		}
+		if features.hiddifyNative && (!masque || features.masque) {
+			continue
+		}
+		for _, client := range clientsFor(inbound) {
+			if client.Enable {
+				features.hiddifyNative = true
+				features.masque = features.masque || masque
+				break
+			}
+		}
+	}
+	return features
+}
+
+func writeMASQUEFormatError(c *gin.Context) {
+	c.String(http.StatusNotAcceptable, "MASQUE requires a native sing-box subscription; use ?format=sing-box or ?format=hiddify. Raw links, Xray and Clash cannot encode masque-client.")
 }
 
 func (a *SUBController) recordSubscriptionFetch(c *gin.Context) {
@@ -566,14 +838,6 @@ func (a *SUBController) recordSubscriptionFetch(c *gin.Context) {
 	if err := a.subService.RecordSubscriptionFetch(c.Param("subid")); err != nil {
 		logger.Warning("Failed to record subscription fetch:", err)
 	}
-}
-
-func shouldAutoServeClash(autoDetect, clashEnabled, wantsHTML bool, userAgent string, userAgentRegex *regexp.Regexp) bool {
-	return shouldAutoServeFormat(autoDetect, clashEnabled, wantsHTML, userAgent, userAgentRegex)
-}
-
-func shouldAutoServeJson(autoDetect, jsonEnabled, wantsHTML bool, userAgent string, userAgentRegex *regexp.Regexp) bool {
-	return shouldAutoServeFormat(autoDetect, jsonEnabled, wantsHTML, userAgent, userAgentRegex)
 }
 
 func shouldAutoServeFormat(autoDetect, formatEnabled, wantsHTML bool, userAgent string, userAgentRegex *regexp.Regexp) bool {
@@ -648,6 +912,22 @@ func (a *SUBController) serveSubPage(c *gin.Context, basePath string, page PageD
 	}
 
 	subData := a.subPageContext(page)
+	if len(page.ClientFiles) > 0 {
+		subData["clientFiles"] = page.ClientFiles
+	}
+	if len(page.ClientRoutes) > 0 {
+		subData["clientRoutes"] = page.ClientRoutes
+	}
+	if len(page.NodeMs) > 0 {
+		subData["nodeMs"] = page.NodeMs
+	}
+	if len(page.TelegramRemarks) != 0 {
+		subData["telegramRemarks"] = page.TelegramRemarks
+	}
+	appearance, err := a.settingService.GetSubscriptionAppearance()
+	if err == nil {
+		subData["appearance"] = appearance
+	}
 
 	// When an admin has configured a custom subscription theme, render it
 	// instead of the default SPA. We render into a buffer first so a template
@@ -663,7 +943,6 @@ func (a *SUBController) serveSubPage(c *gin.Context, basePath string, page PageD
 			if execErr := tmpl.Execute(&buf, subData); execErr != nil {
 				logger.Error("sub: custom template execution failed, using default page:", execErr)
 			} else {
-				setNoCacheHeaders(c)
 				c.Data(http.StatusOK, "text/html; charset=utf-8", buf.Bytes())
 				return
 			}
@@ -682,9 +961,9 @@ func (a *SUBController) serveSubPage(c *gin.Context, basePath string, page PageD
 		`"`, `\"`,
 		"\n", `\n`,
 		"\r", `\r`,
-		"<", `<`,
-		">", `>`,
-		"&", `&`,
+		"<", `\u003c`,
+		">", `\u003e`,
+		"&", `\u0026`,
 	)
 	escapedBase := jsEscape.Replace(basePath)
 
@@ -692,7 +971,6 @@ func (a *SUBController) serveSubPage(c *gin.Context, basePath string, page PageD
 		`window.__SUB_PAGE_DATA__=` + string(subDataJSON) + `;</script></head>`)
 	out := bytes.Replace(body, []byte("</head>"), inject, 1)
 
-	setNoCacheHeaders(c)
 	c.Data(http.StatusOK, "text/html; charset=utf-8", out)
 }
 
@@ -725,6 +1003,7 @@ func (a *SUBController) subPageContext(page PageData) map[string]any {
 		"totalByte":     page.TotalByte,
 		"subUrl":        page.SubUrl,
 		"subJsonUrl":    page.SubJsonUrl,
+		"subFormatMode": page.SubFormatMode,
 		"subClashUrl":   page.SubClashUrl,
 		"subTitle":      page.SubTitle,
 		"subSupportUrl": page.SubSupportUrl,
@@ -737,38 +1016,15 @@ func (a *SUBController) subPageContext(page PageData) map[string]any {
 }
 
 func (a *SUBController) enforceHwid(c *gin.Context) bool {
-	result, err := a.clientService.EnforceHwidForSubID(c.Param("subid"), service.HwidRequest{
-		Hwid:        c.GetHeader("X-HWID"),
-		UserAgent:   c.GetHeader("User-Agent"),
-		DeviceOS:    c.GetHeader("X-Device-OS"),
-		OsVersion:   c.GetHeader("X-Ver-OS"),
-		DeviceModel: c.GetHeader("X-Device-Model"),
-	})
+	allowed, err := a.clientService.CheckSubscriptionDevice(c.Writer, c.Request, c.Param("subid"))
 	if err != nil {
 		writeSubError(c, err)
 		return false
 	}
-	applyHwidHeaders(c, result)
-	if !result.Allowed {
+	if !allowed {
 		c.Status(http.StatusNotFound)
-		return false
 	}
-	return true
-}
-
-func applyHwidHeaders(c *gin.Context, result service.HwidGateResult) {
-	if result.Active {
-		c.Header("X-Hwid-Active", "true")
-	}
-	if result.NotSupported {
-		c.Header("X-Hwid-Not-Supported", "true")
-	}
-	if result.LimitReached {
-		c.Header("X-Hwid-Limit", "true")
-	}
-	if result.MaxDevicesReached {
-		c.Header("X-Hwid-Max-Devices-Reached", "true")
-	}
+	return allowed
 }
 
 // hwidStatus serves read-only device-slot counters for a subscription. It
@@ -779,12 +1035,11 @@ func (a *SUBController) hwidStatus(c *gin.Context) {
 		writeSubError(c, err)
 		return
 	}
-	setNoCacheHeaders(c)
 	c.JSON(http.StatusOK, status)
 }
 
-// setNoCacheHeaders marks a subscription page response as non-cacheable so VPN
-// clients and browsers always fetch fresh traffic/expiry data.
+// setNoCacheHeaders runs on every subscription route group: each one serves a per-subscriber body
+// with live traffic, expiry and routing headers that no cache may keep.
 func setNoCacheHeaders(c *gin.Context) {
 	c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
 	c.Header("Pragma", "no-cache")
@@ -845,7 +1100,15 @@ func (a *SUBController) loadSubTemplate(themeDir string) (*template.Template, er
 // subJsons handles HTTP requests for JSON subscription configurations. The
 // device limit is enforced on every body route, ?view=raw included (#GHSA-7ww3).
 func (a *SUBController) subJsons(c *gin.Context) {
-	if strings.EqualFold(c.Query("view"), "raw") {
+	if a.maybeServePageRequest(c) {
+		return
+	}
+	format := subscriptionFormat(c)
+	if format == "" && a.formatMode(c) != "both" && a.formatMode(c) != "" {
+		format = a.defaultBodyFormat(c)
+		c.Set("subscriptionFormat", format)
+	}
+	if format == "xray" || format == "sing-box" || format == "hiddify" || strings.EqualFold(c.Query("view"), "raw") {
 		if !a.enforceHwid(c) {
 			return
 		}
@@ -876,14 +1139,26 @@ func (a *SUBController) serveJsonBody(c *gin.Context, alwaysReturnArray bool, co
 	scheme, host, hostWithPort, _ := a.subService.ResolveRequest(c)
 	var jsonSub, header string
 	var err error
-	if forceSingBox || strings.EqualFold(c.Query("format"), "sing-box") {
-		if strings.Contains(strings.ToLower(c.Request.UserAgent()), "hiddify") {
-			jsonSub, header, err = a.subJsonService.GetHiddifySingBoxJson(subId, host)
-		} else {
-			jsonSub, header, err = a.subJsonService.GetSingBoxJson(subId, host, alwaysReturnArray)
-		}
+	format := subscriptionFormat(c)
+	isHiddify := strings.Contains(strings.ToLower(c.Request.UserAgent()), "hiddify")
+	// Negotiate native Hiddify JSON for profiles that need it, including on
+	// the legacy /json/ path. An explicit format can also select it without
+	// relying on the importing app's User-Agent.
+	native := forceSingBox || format == "sing-box" || format == "hiddify" || (format != "xray" && (isHiddify && a.subscriptionFeatures(c).hiddifyNative || wantsNativeSingBox(c.Request.UserAgent()) && a.subscriptionFeatures(c).nativeSingBox))
+	if !native && a.subscriptionFeatures(c).masque {
+		writeMASQUEFormatError(c)
+		return true
+	}
+	if native && !a.formatAllowed(c, "sing-box") || !native && !a.formatAllowed(c, "xray") {
+		return false
+	}
+	if format == "hiddify" || (isHiddify && native && format != "xray") {
+		compatible := format != "all"
+		jsonSub, header, err = a.subJsonService.getSingBoxJson(subId, host, false, true, compatible, compatible, format == "hiddify")
+	} else if native {
+		jsonSub, header, err = a.subJsonService.getSingBoxJson(subId, host, alwaysReturnArray, false, format == "sing-box", format != "all", false)
 	} else {
-		jsonSub, header, err = a.subJsonService.GetJson(subId, host, alwaysReturnArray)
+		jsonSub, header, err = a.subJsonService.getJson(subId, host, alwaysReturnArray, format == "xray", true)
 	}
 	if err != nil {
 		if errors.Is(err, errSubscriptionFormatUnsupported) {
@@ -920,11 +1195,14 @@ func (a *SUBController) subClashLegacy(c *gin.Context) {
 }
 
 func (a *SUBController) subClash(c *gin.Context, legacy bool) {
+	if a.maybeServePageRequest(c) {
+		return
+	}
 	if strings.EqualFold(c.Query("view"), "raw") {
 		if !a.enforceHwid(c) {
 			return
 		}
-		if !a.serveClashBody(c, true, legacy) {
+		if !a.serveClashBody(c, true, legacy, false) {
 			writeSubError(c, nil)
 		}
 		a.recordSubscriptionFetch(c)
@@ -936,22 +1214,20 @@ func (a *SUBController) subClash(c *gin.Context, legacy bool) {
 	if !a.enforceHwid(c) {
 		return
 	}
-	if !a.serveClashBody(c, false, legacy) {
+	if !a.serveClashBody(c, false, legacy, false) {
 		writeSubError(c, nil)
 	}
 	a.recordSubscriptionFetch(c)
 }
 
-func (a *SUBController) serveClashBody(c *gin.Context, rawDownload bool, legacy bool) bool {
+func (a *SUBController) serveClashBody(c *gin.Context, rawDownload, legacy, coreOnly bool) bool {
 	subId := c.Param("subid")
-	scheme, host, hostWithPort, _ := a.subService.ResolveRequest(c)
-	var clashSub, header string
-	var err error
-	if legacy {
-		clashSub, header, err = a.subClashService.GetClashLegacy(subId, host)
-	} else {
-		clashSub, header, err = a.subClashService.GetClash(subId, host)
+	if a.subscriptionFeatures(c).masque {
+		writeMASQUEFormatError(c)
+		return true
 	}
+	scheme, host, hostWithPort, _ := a.subService.ResolveRequest(c)
+	clashSub, header, err := a.subClashService.getClash(subId, host, legacy, coreOnly)
 	if err != nil {
 		if errors.Is(err, errSubscriptionFormatUnsupported) {
 			return false
@@ -1019,6 +1295,12 @@ func (a *SUBController) ApplyCommonHeaders(
 		c.Writer.Header().Set("Announce", "base64:"+base64.StdEncoding.EncodeToString([]byte(profileAnnounce)))
 	}
 
+	// The Happ tab is Happ-only, so INCY reads it as blank and gets the shared
+	// JSON profile instead; INCY takes a routing link of any scheme (#6062).
+	incyClient := c.Request != nil && IsIncyClient(c.GetHeader("User-Agent"))
+	if incyClient {
+		profileEnableRouting, profileRoutingRules = false, ""
+	}
 	rules, remote, routingErr := resolveRoutingSource(remoteRoutingHapp, profileRoutingRules)
 	if strings.TrimSpace(profileRoutingRules) == "" {
 		// Happ/INCY fetch the geo files the baked rules reference through this
@@ -1043,4 +1325,13 @@ func (a *SUBController) ApplyCommonHeaders(
 	}
 
 	ApplyHappHeaders(c, a.happConfig, happManaged)
+}
+
+func WithSUBClashRemoteDNS(value bool) SUBControllerOption {
+	return func(config *subControllerConfig) { config.subClashRemoteDNS = value }
+}
+
+// Close unhooks the controller's settings cache from panel mutations.
+func (a *SUBController) Close() {
+	a.releaseSettingsCache()
 }

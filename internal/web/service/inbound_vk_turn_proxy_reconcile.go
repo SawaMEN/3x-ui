@@ -3,10 +3,11 @@ package service
 import (
 	"strings"
 
+	"github.com/SawaMEN/3x-ui/v3/internal/coremodel"
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
-	"github.com/SawaMEN/3x-ui/v3/internal/xray"
+	"github.com/SawaMEN/3x-ui/v3/internal/util/common"
 )
 
 // ReconcileVKTurnProxyClientPeers brings each managed client peer in the target
@@ -34,8 +35,8 @@ func (s *InboundService) ReconcileVKTurnProxyClientPeers() error {
 		wgInboundID := settings.Forward.WireGuardInboundID
 
 		trafficEnabled := map[string]bool{}
-		var rows []xray.ClientTraffic
-		if err := db.Model(&xray.ClientTraffic{}).Where("inbound_id = ?", inbound.Id).Find(&rows).Error; err == nil {
+		var rows []coremodel.ClientTraffic
+		if err := db.Model(&coremodel.ClientTraffic{}).Where("inbound_id = ?", inbound.Id).Find(&rows).Error; err == nil {
 			for _, row := range rows {
 				trafficEnabled[row.Email] = row.Enable
 			}
@@ -116,12 +117,8 @@ func (s *InboundService) ReconcileVKTurnProxyClientPeers() error {
 			continue
 		}
 
-		// WireGuard peers are static in xray-core: a running inbound cannot accept a
-		// new peer over the gRPC API (AlterInbound re-adds the whole inbound and
-		// xray rejects it with "empty peers"), so a peer-set change only takes
-		// effect on a config reload. Flag a restart; the periodic restart job
-		// (~30s) reloads the regenerated config, which now carries the delta.
-		isNeedXrayRestart.Store(true)
+		// Persisted peer changes require regeneration of the owner configuration.
+		SelectedNativeCore().SetToNeedRestart()
 	}
 	return nil
 }
@@ -180,6 +177,19 @@ func (s *InboundService) applyVKTurnProxyInboundOnSave(oldInbound, inbound *mode
 	settings, err := s.getVKTurnProxySettings(inbound.Settings)
 	if err != nil {
 		return false, err
+	}
+	// Do not silently leave managed peers behind when changing a relay target.
+	// Remove the existing client bindings and save before moving to another target.
+	if oldInbound != nil && oldInbound.Protocol == model.VKTurnProxy {
+		oldSettings, err := s.getVKTurnProxySettings(oldInbound.Settings)
+		if err != nil {
+			return false, err
+		}
+		if oldSettings.Forward.Type == VKTurnProxyForwardWireGuardInbound && len(oldSettings.Clients) > 0 &&
+			(settings.Forward.Type != VKTurnProxyForwardWireGuardInbound ||
+				settings.Forward.WireGuardInboundID != oldSettings.Forward.WireGuardInboundID) {
+			return false, common.NewError("remove existing VK TURN clients and save before changing the forward target")
+		}
 	}
 	isWG := settings.Forward.Type == VKTurnProxyForwardWireGuardInbound
 	if err := s.validateVKTurnProxySettings(settings, isWG); err != nil {

@@ -1,0 +1,85 @@
+name: OlcRTC Linux smoke
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "internal/olcrtc/**"
+      - "internal/web/controller/olcrtc.go"
+      - ".github/workflows/olcrtc-smoke.yml"
+  pull_request:
+    paths:
+      - "internal/olcrtc/**"
+      - "internal/web/controller/olcrtc.go"
+      - "frontend/src/api/olcrtc.ts"
+      - "frontend/src/pages/inbounds/form/protocols/olcrtc/**"
+      - ".github/workflows/olcrtc-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  olcrtc-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Go unit tests for the integration
+        run: go test -count=1 ./internal/olcrtc
+      - name: Verify native interface ownership and quiescing in private Linux namespace
+        run: |
+          go test -c -o /tmp/olcrtc-native-tests ./internal/olcrtc
+          sudo env OLCRTC_NATIVE_KERNEL_TEST=1 unshare --net -- /tmp/olcrtc-native-tests -test.v -test.run '^TestNativeLinuxInterfaceGuardKernel$'
+      - name: Verify the native isolated room driver with real Linux networking
+        run: |
+          # Only Ubuntu packages are needed; unrelated third-party mirrors must not block this test.
+          sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y --no-install-recommends nftables iproute2 util-linux curl
+          go build -o /tmp/olcrtc-isolated-fixture ./internal/olcrtc/testdata/native-isolated-fixture
+          sudo env OLCRTC_NATIVE_KERNEL_TEST=1 OLCRTC_NATIVE_ISOLATED_FIXTURE=/tmp/olcrtc-isolated-fixture \
+            unshare --mount --net --propagation private -- sh -ec '
+              mount -t sysfs sysfs /sys
+              sysctl -w net.ipv4.ip_forward=1
+              /tmp/olcrtc-native-tests -test.v -test.run "^TestNativeLinuxIsolatedDriverKernel$"
+            '
+      - name: Install native OlcRTC on an isolated CI VM
+        run: |
+          set -euo pipefail
+          bash -n internal/olcrtc/installer_adapter.sh
+          sudo sysctl -w net.ipv4.ip_forward=1
+          sudo env -u HOME -u GOPATH -u GOCACHE -u GOMODCACHE PATH="$PATH" \
+            GOPATH=/tmp/olcrtc-smoke-go GOCACHE=/tmp/olcrtc-smoke-cache \
+            OLCRTC_RUN_INSTALL_SMOKE=1 go test -count=1 ./internal/olcrtc -run '^TestNativeManagedInstallationSmoke$' -timeout 28m
+      - name: Validate native room configuration against the installed engine
+        run: |
+          OLCRTC_SMOKE_ENGINE=/usr/local/bin/olcrtc go test -count=1 ./internal/olcrtc -run '^TestNative(RoomConfigAcceptedByPinnedEngine|PinnedEngineLocalLifecycle)$'
+      - name: Verify native installation and absence of Manager
+        run: |
+          test -x /usr/local/bin/olcrtc
+          /usr/local/bin/olcrtc --version | grep -E '^olcrtc (v0\.17\.0|.*00189effcb03)'
+          test ! -e /usr/local/bin/olcrtc-manager
+          test ! -e /etc/systemd/system/olcrtc-manager.service
+          sudo test -s /var/lib/3x-ui/olcrtc-native/store/native-accounting.json
+
+  olcrtc-arch-installer:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update Arch packages and install test prerequisites
+        run: |
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm --needed go bash curl ca-certificates git tar xz iproute2 iptables openssl
+      - name: Validate Go integration on real Arch Linux
+        run: |
+          go version
+          go test -count=1 ./internal/olcrtc
+      - name: Validate Bash syntax
+        run: bash -n internal/olcrtc/installer_adapter.sh

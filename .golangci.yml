@@ -28,16 +28,16 @@ linters:
           - errcheck
           - bodyclose
           - noctx
-      # tools/openapigen relies on go/parser.ParseDir; migrating it to
-      # golang.org/x/tools/go/packages is a generator change, out of scope here.
-      - linters:
-          - staticcheck
-        text: 'SA1019: (go/)?parser\.ParseDir'
       # ST1005 (capitalized error strings) conflicts with intentional
       # user-facing error copy that tests assert verbatim.
       - linters:
           - staticcheck
         text: "ST1005:"
+
+issues:
+  # Report every violation, not only the first three identical diagnostics.
+  max-issues-per-linter: 0
+  max-same-issues: 0
 
 formatters:
   enable:

@@ -25,6 +25,7 @@ import type { RuleRow } from './types';
 
 interface RuleCardListProps {
   rows: RuleRow[];
+  reorderDisabled?: boolean;
   draggedIndex: number | null;
   dropTargetIndex: number | null;
   onHandlePointerDown: (idx: number, ev: React.PointerEvent) => void;
@@ -37,6 +38,7 @@ interface RuleCardListProps {
 
 export default function RuleCardList({
   rows,
+  reorderDisabled = false,
   draggedIndex,
   dropTargetIndex,
   onHandlePointerDown,
@@ -67,11 +69,13 @@ export default function RuleCardList({
             data-row-key={index}
           >
             <div className="rule-card-head">
-              <HolderOutlined
-                className="drag-handle"
-                aria-hidden="true"
-                onPointerDown={(ev) => onHandlePointerDown(index, ev)}
-              />
+              {!reorderDisabled && (
+                <HolderOutlined
+                  className="drag-handle"
+                  aria-hidden="true"
+                  onPointerDown={(ev) => onHandlePointerDown(index, ev)}
+                />
+              )}
               <span className="rule-number">#{index + 1}</span>
               <Dropdown
                 trigger={['click']}
@@ -81,7 +85,7 @@ export default function RuleCardList({
                       key: 'edit',
                       label: (
                         <>
-                          <EditOutlined /> {t('edit')}
+                          <EditOutlined aria-hidden /> {t('edit')}
                         </>
                       ),
                       onClick: () => openEdit(index),
@@ -90,20 +94,20 @@ export default function RuleCardList({
                       key: 'up',
                       label: (
                         <>
-                          <ArrowUpOutlined /> {t('pages.inbounds.form.moveUp')}
+                          <ArrowUpOutlined aria-hidden /> {t('pages.inbounds.form.moveUp')}
                         </>
                       ),
-                      disabled: index === 0,
+                      disabled: reorderDisabled || index === 0,
                       onClick: () => moveUp(index),
                     },
                     {
                       key: 'down',
                       label: (
                         <>
-                          <ArrowDownOutlined /> {t('pages.inbounds.form.moveDown')}
+                          <ArrowDownOutlined aria-hidden /> {t('pages.inbounds.form.moveDown')}
                         </>
                       ),
-                      disabled: index === rows.length - 1,
+                      disabled: reorderDisabled || index === rows.length - 1,
                       onClick: () => moveDown(index),
                     },
                     {
@@ -111,7 +115,7 @@ export default function RuleCardList({
                       danger: true,
                       label: (
                         <>
-                          <DeleteOutlined /> {t('delete')}
+                          <DeleteOutlined aria-hidden /> {t('delete')}
                         </>
                       ),
                       onClick: () => confirmDelete(index),
@@ -122,12 +126,13 @@ export default function RuleCardList({
                 <Button
                   shape="circle"
                   size="small"
-                  icon={<MoreOutlined />}
+                  icon={<MoreOutlined aria-hidden />}
                   aria-label={t('more')}
                 />
               </Dropdown>
               <Switch
                 size="small"
+                aria-label={t('enable')}
                 checked={rule.enabled !== false}
                 onChange={(checked) => toggleRule(index, checked)}
                 disabled={isApiRule(rule)}

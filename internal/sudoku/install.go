@@ -5,59 +5,56 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/githubrelease"
 )
 
 const releasesAPI = "https://api.github.com/repos/SUDOKU-ASCII/sudoku/releases"
 
-type release struct {
-	TagName string `json:"tag_name"`
-	Assets  []struct {
-		Name string `json:"name"`
-		URL  string `json:"browser_download_url"`
-	} `json:"assets"`
-}
+type release = githubrelease.Release
 
 func LatestRelease(ctx context.Context) (string, error) {
 	rel, err := fetchLatestRelease(ctx)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(rel.TagName), nil
+	return releaseVersion(rel)
 }
 
 func fetchLatestRelease(ctx context.Context) (release, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesAPI+"/latest", nil)
-	if err != nil {
-		return release{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "3x-ui")
-	resp, err := http.DefaultClient.Do(req)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return fetchRelease(ctx, http.DefaultClient)
+}
+
+// Both stable and development panels use the official stable Sudoku release.
+func fetchRelease(ctx context.Context, client *http.Client) (release, error) {
+	rel, err := githubrelease.Fetch(ctx, client, releasesAPI+"/latest")
 	if err != nil {
 		return release{}, fmt.Errorf("fetch Sudoku release: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return release{}, fmt.Errorf("Sudoku release API returned %s", resp.Status)
-	}
-
-	var rel release
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+	if _, err := releaseVersion(rel); err != nil {
 		return release{}, err
 	}
-	if strings.TrimSpace(rel.TagName) == "" {
-		return release{}, fmt.Errorf("Sudoku release API returned an empty tag")
-	}
 	return rel, nil
+}
+
+func releaseVersion(rel release) (string, error) {
+	tag := strings.TrimSpace(rel.TagName)
+	if tag == "" {
+		return "", fmt.Errorf("Sudoku release API returned an empty tag")
+	}
+	return tag, nil
 }
 
 func GetBinaryPath(binDir string) string {
@@ -71,12 +68,12 @@ func GetBinaryPath(binDir string) string {
 // IsInstalled reports whether the Sudoku tunnel binary is present.
 func IsInstalled(binDir string) bool {
 	st, err := os.Stat(GetBinaryPath(binDir))
-	return err == nil && !st.IsDir()
+	return err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0 && readInstalledVersion(binDir) != ""
 }
 
 func EnsureInstalled(ctx context.Context, binDir string) (string, error) {
 	path := GetBinaryPath(binDir)
-	if st, err := os.Stat(path); err == nil && !st.IsDir() {
+	if IsInstalled(binDir) {
 		return path, nil
 	}
 	return InstallLatest(ctx, binDir)
@@ -132,10 +129,26 @@ func InstallLatest(ctx context.Context, binDir string) (string, error) {
 	if err := os.Chmod(staged, 0o755); err != nil {
 		return "", err
 	}
+	// Check the official CLI before replacing an existing working executable.
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	output, checkErr := exec.CommandContext(checkCtx, staged, "-h").CombinedOutput()
+	cancel()
+	if checkErr != nil {
+		return "", fmt.Errorf("check downloaded Sudoku executable: %w", checkErr)
+	}
+	for _, flag := range []string{"-c ", "-test", "-keygen"} {
+		if !strings.Contains(string(output), flag) {
+			return "", fmt.Errorf("downloaded Sudoku executable lacks %s support", strings.TrimSpace(flag))
+		}
+	}
 	if err := os.Rename(staged, target); err != nil {
 		return "", err
 	}
-	if err := writeInstalledVersion(binDir, rel.TagName); err != nil {
+	version, err := releaseVersion(rel)
+	if err != nil {
+		return "", err
+	}
+	if err := writeInstalledVersion(binDir, version); err != nil {
 		return "", err
 	}
 	return target, nil
@@ -161,38 +174,21 @@ func writeInstalledVersion(binDir, version string) error {
 	return os.WriteFile(installedVersionPath(binDir), []byte(version+"\n"), 0o644)
 }
 
-func pickAsset(assets []struct {
-	Name string `json:"name"`
-	URL  string `json:"browser_download_url"`
-}) (struct {
-	Name string
-	URL  string
-}, error) {
+func pickAsset(assets []githubrelease.Asset) (githubrelease.Asset, error) {
 	arch := runtime.GOARCH
 	switch arch {
 	case "amd64", "arm64":
 	default:
-		return struct {
-			Name string
-			URL  string
-		}{}, fmt.Errorf("Sudoku is not published for %s/%s", runtime.GOOS, runtime.GOARCH)
+		return githubrelease.Asset{}, fmt.Errorf("Sudoku is not published for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	prefix := "sudoku-" + runtime.GOOS + "-" + arch
-	var out struct {
-		Name string
-		URL  string
-	}
 	for _, a := range assets {
 		if strings.HasPrefix(a.Name, prefix+".") &&
 			(strings.HasSuffix(strings.ToLower(a.Name), ".tar.gz") || strings.HasSuffix(strings.ToLower(a.Name), ".zip")) {
-			out.Name, out.URL = a.Name, a.URL
-			break
+			return a, nil
 		}
 	}
-	if out.Name == "" {
-		return out, fmt.Errorf("no Sudoku release asset for %s/%s", runtime.GOOS, runtime.GOARCH)
-	}
-	return out, nil
+	return githubrelease.Asset{}, fmt.Errorf("no Sudoku release asset for %s/%s", runtime.GOOS, runtime.GOARCH)
 }
 
 func download(ctx context.Context, url, dst string) error {
@@ -218,7 +214,26 @@ func download(ctx context.Context, url, dst string) error {
 	return err
 }
 
+const maxSudokuBinaryBytes int64 = 256 << 20
+
+func safeArchiveEntryName(entryName string) (string, error) {
+	if entryName == "" || strings.ContainsRune(entryName, 0) {
+		return "", fmt.Errorf("unsafe archive entry %q", entryName)
+	}
+	normalized := strings.ReplaceAll(entryName, "\\", "/")
+	if strings.HasPrefix(normalized, "/") {
+		return "", fmt.Errorf("unsafe archive entry %q", entryName)
+	}
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("unsafe archive entry %q", entryName)
+		}
+	}
+	return filepath.Base(normalized), nil
+}
+
 func extractBinary(archivePath, dir string) (string, error) {
+	cleanDir := filepath.Clean(dir)
 	lower := strings.ToLower(archivePath)
 	if strings.HasSuffix(lower, ".zip") {
 		z, err := zip.OpenReader(archivePath)
@@ -227,30 +242,50 @@ func extractBinary(archivePath, dir string) (string, error) {
 		}
 		defer z.Close()
 		for _, f := range z.File {
-			baseName := filepath.Base(f.Name)
-			if baseName == "sudoku" || baseName == "sudoku.exe" ||
-				baseName == "sudoku-tunnel" || baseName == "sudoku-tunnel.exe" {
-				dst := filepath.Join(dir, filepath.Base(f.Name))
-				r, err := f.Open()
-				if err != nil {
-					return "", err
-				}
-				out, err := os.Create(dst)
-				if err != nil {
-					r.Close()
-					return "", err
-				}
-				_, copyErr := io.Copy(out, r)
-				closeErr := out.Close()
-				r.Close()
-				if copyErr != nil {
-					return "", copyErr
-				}
-				if closeErr != nil {
-					return "", closeErr
-				}
-				return dst, nil
+			if f.FileInfo().IsDir() {
+				continue
 			}
+			baseName, err := safeArchiveEntryName(f.Name)
+			if err != nil {
+				return "", err
+			}
+			var targetName string
+			switch baseName {
+			case "sudoku":
+				targetName = "sudoku"
+			case "sudoku.exe":
+				targetName = "sudoku.exe"
+			case "sudoku-tunnel":
+				targetName = "sudoku-tunnel"
+			case "sudoku-tunnel.exe":
+				targetName = "sudoku-tunnel.exe"
+			default:
+				continue
+			}
+			dst := filepath.Join(cleanDir, targetName)
+			r, err := f.Open()
+			if err != nil {
+				return "", err
+			}
+			out, err := os.Create(dst)
+			if err != nil {
+				r.Close()
+				return "", err
+			}
+			written, copyErr := io.Copy(out, io.LimitReader(r, maxSudokuBinaryBytes+1))
+			closeErr := out.Close()
+			r.Close()
+			if copyErr != nil {
+				return "", copyErr
+			}
+			if closeErr != nil {
+				return "", closeErr
+			}
+			if written > maxSudokuBinaryBytes {
+				_ = os.Remove(dst)
+				return "", fmt.Errorf("sudoku-tunnel binary exceeds maximum size")
+			}
+			return dst, nil
 		}
 		return "", fmt.Errorf("sudoku-tunnel binary not found in archive")
 	}
@@ -274,21 +309,32 @@ func extractBinary(archivePath, dir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		baseName := filepath.Base(h.Name)
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		baseName, err := safeArchiveEntryName(h.Name)
+		if err != nil {
+			return "", err
+		}
 		if baseName != "sudoku" && baseName != "sudoku-tunnel" {
 			continue
 		}
-		dst := filepath.Join(dir, "sudoku-tunnel")
+		dst := filepath.Join(cleanDir, "sudoku-tunnel")
 		out, err := os.Create(dst)
 		if err != nil {
 			return "", err
 		}
-		if _, err := io.Copy(out, tr); err != nil {
+		written, copyErr := io.Copy(out, io.LimitReader(tr, maxSudokuBinaryBytes+1))
+		if copyErr != nil {
 			out.Close()
-			return "", err
+			return "", copyErr
 		}
 		if err := out.Close(); err != nil {
 			return "", err
+		}
+		if written > maxSudokuBinaryBytes {
+			_ = os.Remove(dst)
+			return "", fmt.Errorf("sudoku-tunnel binary exceeds maximum size")
 		}
 		return dst, nil
 	}

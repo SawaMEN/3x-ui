@@ -22,6 +22,20 @@ export class WebSocketClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null;
   private listeners: Map<string, Set<WebSocketListener>>;
 
+  // When a laptop wakes or a mobile browser returns from the background,
+  // reconnect immediately instead of retaining the previous 30–60s backoff.
+  // The socket identity guard in #openSocket prevents duplicate connections.
+  readonly #resumeDisconnected = () => {
+    if (!this.shouldReconnect || this.ws) return;
+    this.reconnectAttempts = 0;
+    this.#cancelReconnect();
+    this.#openSocket();
+  };
+
+  readonly #onVisible = () => {
+    if (document.visibilityState === 'visible') this.#resumeDisconnected();
+  };
+
   constructor(basePath = '') {
     this.basePath = basePath;
     this.maxReconnectAttempts = 10;
@@ -42,12 +56,18 @@ export class WebSocketClient {
       return;
     }
     this.shouldReconnect = true;
+    window.addEventListener('online', this.#resumeDisconnected);
+    document.addEventListener('visibilitychange', this.#onVisible);
     this.#cancelReconnect();
+    this.ws = null;
+    this.isConnected = false;
     this.#openSocket();
   }
 
   disconnect(): void {
     this.shouldReconnect = false;
+    window.removeEventListener('online', this.#resumeDisconnected);
+    document.removeEventListener('visibilitychange', this.#onVisible);
     this.#cancelReconnect();
     this.reconnectAttempts = 0;
     if (this.ws) {
@@ -83,6 +103,7 @@ export class WebSocketClient {
   }
 
   #openSocket(): void {
+    if (this.ws) return;
     const url = this.#buildUrl();
     let socket: WebSocket;
     try {
@@ -135,12 +156,14 @@ export class WebSocketClient {
       // UTF-8 uses at most three bytes per UTF-16 code unit. Most status
       // messages fit below this bound and need no Blob allocation.
       if (
-        data.length > WebSocketClient.#MAX_PAYLOAD_BYTES / 3 &&
-        new Blob([data]).size > WebSocketClient.#MAX_PAYLOAD_BYTES
+        data.length > WebSocketClient.#MAX_PAYLOAD_BYTES ||
+        (data.length > WebSocketClient.#MAX_PAYLOAD_BYTES / 3 &&
+          new Blob([data]).size > WebSocketClient.#MAX_PAYLOAD_BYTES)
       ) {
         console.error('WebSocket: payload too large, closing');
         try {
-          this.ws?.close(1009, 'message too big');
+          // Browser clients require an application code for this reason.
+          this.ws?.close(4009, 'message too big');
         } catch {}
         return;
       }
@@ -178,7 +201,7 @@ export class WebSocketClient {
   }
 
   #scheduleReconnect(): void {
-    if (!this.shouldReconnect) return;
+    if (!this.shouldReconnect || this.ws) return;
     this.#cancelReconnect();
 
     let base: number;

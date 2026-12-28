@@ -1,6 +1,9 @@
 package sub
 
 import (
+	"encoding/base64"
+	"fmt"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -74,6 +77,35 @@ func TestNormalizeGeneratedLinks_DeduplicatesAcrossEntries(t *testing.T) {
 	}
 }
 
+// Two Host entries with different names must not advertise the same
+// AmneziaWG tunnel twice. Different effective endpoints remain distinct.
+func testAWGShareLink(remark, endpoint string) string {
+	conf := "[Interface]\nPrivateKey = client-key\nAddress = 10.0.0.2/32\n\n# " +
+		remark + "\n[Peer]\nPublicKey = server-key\nAllowedIPs = 0.0.0.0/0\nEndpoint = " + endpoint
+	return "vpn://" + base64.RawURLEncoding.EncodeToString([]byte(conf))
+}
+
+func TestNormalizeGeneratedLinks_DeduplicatesAmneziaWGByConnection(t *testing.T) {
+	first := testAWGShareLink("Host A", "vpn.example.com:51820")
+	alias := testAWGShareLink("Host B", "vpn.example.com:51820")
+	other := testAWGShareLink("Different endpoint", "vpn2.example.com:51820")
+	want := []string{first, other}
+	if got := normalizeGeneratedLinks([]string{first, alias, other}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("normalized AWG links = %v, want %v", got, want)
+	}
+	if got := splitLinkLines(first + "\n" + alias + "\n" + other); !reflect.DeepEqual(got, want) {
+		t.Fatalf("split AWG links = %v, want %v", got, want)
+	}
+}
+
+func TestGeneratedLinkIdentity_LeavesNonAWGAndInvalidAWGUntouched(t *testing.T) {
+	for _, link := range []string{"vless://user@host:443#remark", "vpn://not-base64%%", "vpn://Y29uZmln"} {
+		if got := generatedLinkIdentity(link); got != link {
+			t.Fatalf("generatedLinkIdentity(%q) = %q, want unchanged", link, got)
+		}
+	}
+}
+
 func TestSplitLinkLines_EmptyInputIsNil(t *testing.T) {
 	if got := splitLinkLines(""); got != nil {
 		t.Fatalf("splitLinkLines(\"\") = %#v, want nil", got)
@@ -102,6 +134,35 @@ func TestLinksForClient_UsesHostEndpoints(t *testing.T) {
 	}
 	if !strings.Contains(links[0], "proxy.example.com:443") {
 		t.Fatalf("link = %q, want the host endpoint proxy.example.com:443", links[0])
+	}
+}
+
+func TestNodeRouteLinksIgnoreSubscriptionFormatExclusions(t *testing.T) {
+	seedSubDB(t)
+	inbound := seedSubInbound(t, "route-sub", "route", 4431, 1, wsTLSStream)
+	seedHost(t, &model.Host{
+		InboundId: inbound.Id, Address: "disabled.example.com", IsDisabled: true,
+	})
+	seedHost(t, &model.Host{
+		InboundId: inbound.Id, Address: "node.example.com", Port: 8443, Security: "tls",
+		Sni: "node-tls.example.com", Path: "/cascade", ExcludeFromSubTypes: []string{"raw"},
+	})
+
+	provider := NewLinkProvider()
+	if links := provider.LinksForClient("panel.example.com", inbound, "route@e"); len(links) != 0 {
+		t.Fatal("client link export included a host excluded from raw")
+	}
+	links, err := provider.NodeRouteLinks("panel.example.com", inbound, "route@e")
+	if err != nil || len(links) != 1 {
+		t.Fatalf("route links: got %d, error %v", len(links), err)
+	}
+	link, err := url.Parse(links[0])
+	if err != nil {
+		t.Fatal("invalid route link")
+	}
+	if link.Host != "node.example.com:8443" || link.Query().Get("security") != "tls" ||
+		link.Query().Get("sni") != "node-tls.example.com" || link.Query().Get("path") != "/cascade" {
+		t.Fatalf("route did not retain host, TLS and transport settings: %s", link.Redacted())
 	}
 }
 
@@ -139,5 +200,25 @@ func TestLinksForClient_UsesClientsTableUUIDWhenSettingsStale(t *testing.T) {
 	}
 	if strings.Contains(links[0], stale) {
 		t.Fatalf("link still carries stale settings UUID %q: %s", stale, links[0])
+	}
+}
+
+func TestLinksForClient_SharedIngressDraftDoesNotExposeBackend(t *testing.T) {
+	seedSubDB(t)
+	inbound := seedSubInbound(t, "shared-sub", "shared", 18200, 1, wsTLSStream)
+	inbound.Listen = "127.0.0.1"
+	if err := database.GetDB().Save(inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	draft := &model.Setting{Key: "sharedIngressDraftV1", Value: fmt.Sprintf(`{"groups":[{"port":2053,"inboundIds":[%d]}]}`, inbound.Id)}
+	if err := database.GetDB().Create(draft).Error; err != nil {
+		t.Fatal(err)
+	}
+	provider := NewLinkProvider()
+	if links := provider.LinksForClient("panel.example.com", inbound, "shared@e"); len(links) != 0 {
+		t.Fatalf("inactive shared route exposed %d client links", len(links))
+	}
+	if links := provider.LinksForInbounds("panel.example.com", []*model.Inbound{inbound}); len(links) != 0 {
+		t.Fatalf("inactive shared route exposed %d exported links", len(links))
 	}
 }

@@ -1,6 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { selectHysteriaObfs } from '@/lib/xray/hysteria-obfs';
+import { useOpenFluxInstalled } from '@/api/useOpenFluxInstalled';
+import { checkOpenFluxInstalled } from '@/api/openflux-install';
+import { useOlcRTCStatus } from '@/api/olcrtc';
+import { VetroffFields, type VetroffStatus } from './protocols/vetroff';
+import { FptnFields, OpenFluxFields } from './protocols/additional-vpn';
+import { lazy, Suspense, useId, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { QuestionCircleOutlined } from '@ant-design/icons';
+
 import dayjs from 'dayjs';
 import {
   Alert,
@@ -10,9 +16,9 @@ import {
   Modal,
   Radio,
   Select,
+  Spin,
   Switch,
   Tabs,
-  Tooltip,
   message,
 } from 'antd';
 import { Controller, FormProvider, useForm, useWatch } from 'react-hook-form';
@@ -21,7 +27,6 @@ import { HttpUtil, NumberFormatter, RandomUtil, SizeFormatter, Wireguard } from 
 import type { RealityScanResult } from '@/generated/types';
 import { rawInboundToFormValues, formValuesToWirePayload } from '@/lib/xray/inbound-form-adapter';
 import { createDefaultInboundSettings } from '@/lib/xray/inbound-defaults';
-import { generateAwgObfuscation } from '@/lib/xray/amneziawg-obfuscation';
 import { composeInboundTag, isAutoInboundTag, type InboundTagInput } from '@/lib/xray/inbound-tag';
 import {
   canEnableReality,
@@ -45,10 +50,10 @@ import { NODE_ELIGIBLE_PROTOCOLS, nodeSupportsProtocol } from '@/lib/xray/node-p
 import { VLESS_AUTH_LABEL_KEYS, vlessEncryptionAuthKind } from '@/lib/xray/vless-encryption';
 import { SniffingSchema } from '@/schemas/primitives/sniffing';
 import { TcpStreamSettingsSchema } from '@/schemas/protocols/stream/tcp';
-import { KcpStreamSettingsSchema } from '@/schemas/protocols/stream/kcp';
 import { WsStreamSettingsSchema } from '@/schemas/protocols/stream/ws';
 import { GrpcStreamSettingsSchema } from '@/schemas/protocols/stream/grpc';
 import { HttpUpgradeStreamSettingsSchema } from '@/schemas/protocols/stream/httpupgrade';
+import { XDriveStreamSettingsSchema } from '@/schemas/protocols/stream/xdrive';
 import { XHttpStreamSettingsSchema } from '@/schemas/protocols/stream/xhttp';
 import { DateTimePicker } from '@/components/form';
 import { FinalMaskField } from '@/lib/xray/forms/fields';
@@ -59,12 +64,14 @@ import { AdvancedAllEditor, AdvancedSliceEditor } from './advanced-editors';
 import { formatInboundIssue, formatInboundValidation } from './formatValidationError';
 import {
   AmneziawgFields,
+  SnellFields,
   AnyTlsFields,
   ShadowTlsFields,
   HttpFields,
   HysteriaFields,
   MixedFields,
   MtprotoFields,
+  MasqueFields,
   NaiveFields,
   MieruFields,
   SudokuFields,
@@ -84,6 +91,7 @@ import {
   SockoptForm,
   WsForm,
   XhttpForm,
+  XDriveForm,
 } from './transport';
 import { RealityForm, TlsForm } from './security';
 import { useSecurityActions } from './useSecurityActions';
@@ -94,19 +102,14 @@ import SniffingTab from './SniffingTab';
 import type { DBInbound } from '@/models/dbinbound';
 import type { NodeRecord } from '@/api/queries/useNodesQuery';
 
+const OlcRTCProtocol = lazy(() => import('./protocols/olcrtc/OlcRTCProtocol'));
+
 /* Render a field label with a hover tooltip icon instead of an `extra` help line below. */
-const labelWithHint = (label: string, hint: string) => (
-  <span>
-    {label}
-    <Tooltip title={hint}>
-      <QuestionCircleOutlined style={{ marginInlineStart: 4, color: 'rgba(128,128,128,0.65)' }} />
-    </Tooltip>
-  </span>
-);
 
 const PROTOCOL_OPTIONS = Object.values(Protocols)
   .filter((p) => p !== Protocols.SHADOWTLS)
   .map((p) => ({ value: p, label: p }));
+const OLCRTC_OPTION = { value: 'olcrtc', label: 'OlcRTC' };
 const SHADOWTLS_TCP_PROTOCOLS = new Set<string>([
   Protocols.SHADOWSOCKS,
   Protocols.VLESS,
@@ -184,6 +187,7 @@ function tabForValidationPath(path: PropertyKey[]): string {
 }
 
 interface InboundFormModalProps {
+  onDraft?: (payload: ReturnType<typeof formValuesToWirePayload>) => void;
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
@@ -217,21 +221,21 @@ function buildAddModeValues(): InboundFormValues {
  * Switching `network` swaps which per-network key (tcpSettings, wsSettings,
  * grpcSettings, ...) appears on the wire. Seed each network's blob with its
  * Zod schema defaults so every field inside the network sub-form has a
- * defined starting value (KCP needs MTU=1350 etc., XHTTP needs the ""
+ * defined starting value (XHTTP needs the ""
  * sentinels so the "Default" option shows instead of blank).
  */
 function newStreamSlice(n: string): Record<string, unknown> {
   switch (n) {
     case 'tcp':
       return TcpStreamSettingsSchema.parse({ header: { type: 'none' } });
-    case 'kcp':
-      return KcpStreamSettingsSchema.parse({});
     case 'ws':
       return WsStreamSettingsSchema.parse({});
     case 'grpc':
       return GrpcStreamSettingsSchema.parse({});
     case 'httpupgrade':
       return HttpUpgradeStreamSettingsSchema.parse({});
+    case 'xdrive':
+      return XDriveStreamSettingsSchema.parse({});
     case 'xhttp':
       return XHttpStreamSettingsSchema.parse({});
     default:
@@ -243,6 +247,7 @@ export default function InboundFormModal({
   open,
   onClose,
   onSaved,
+  onDraft,
   mode,
   dbInbound,
   dbInbounds,
@@ -250,6 +255,7 @@ export default function InboundFormModal({
   availableNodesFetched = true,
 }: InboundFormModalProps) {
   const { t } = useTranslation();
+  const uid = useId();
   const [messageApi, messageContextHolder] = message.useMessage();
   const [modal, modalContextHolder] = Modal.useModal();
   const methods = useForm<InboundFormValues>({ defaultValues: buildAddModeValues() });
@@ -260,6 +266,9 @@ export default function InboundFormModal({
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<RealityScanResult | null>(null);
   const [activeTab, setActiveTab] = useState('basic');
+  const [olcRTCSelected, setOlcRTCSelected] = useState(false);
+  const canManageOlcRTC = mode === 'add' && !onDraft;
+  const olcRTC = useOlcRTCStatus(open && canManageOlcRTC);
   const {
     fallbacks,
     fallbackChildOptions,
@@ -273,19 +282,63 @@ export default function InboundFormModal({
   } = useInboundFallbacks(dbInbound, dbInbounds);
 
   const protocol = (useWatch({ control, name: 'protocol' }) ?? '') as string;
+  const mtprotoWebEnabled = useWatch({ control, name: 'settings.webProxy.enabled' });
+  const isMtprotoWeb = protocol === Protocols.MTPROTO && !!mtprotoWebEnabled;
+  useEffect(() => {
+    if (
+      !open ||
+      !isMtprotoWeb ||
+      getV('protocol') !== Protocols.MTPROTO ||
+      !getV('settings.webProxy.enabled')
+    )
+      return;
+    setV('port', 443);
+    setV('listen', '');
+  }, [open, isMtprotoWeb, getV, setV]);
   const selectableNodes = (availableNodes || []).filter(
     (n) => n.enable && nodeSupportsProtocol(n, protocol),
   );
-  const [sudokuInstalled, setSudokuInstalled] = useState(false);
+  const wNodeId = useWatch({ control, name: 'nodeId' }) ?? null;
+  const openFluxInstalled = useOpenFluxInstalled(open, wNodeId ?? 0);
+  const [vetroffStatus, setVetroffStatus] = useState<VetroffStatus>();
+  const [installedProtocols, setInstalledProtocols] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    void HttpUtil.get<{ installed?: boolean }>('/panel/api/setting/sudoku/status', undefined, {
-      silent: true,
-    }).then((msg) => {
+    setInstalledProtocols({});
+    setVetroffStatus(undefined);
+    void Promise.all([
+      HttpUtil.get<{ installed?: boolean }>(
+        '/panel/api/setting/sudoku/status?local=true',
+        undefined,
+        {
+          silent: true,
+        },
+      ),
+      HttpUtil.get<{
+        pingtunnel?: { installed?: boolean };
+        trusttunnel?: { installed?: boolean };
+        vetroff?: VetroffStatus;
+      }>('/panel/api/server/externalvpn/status?local=true', undefined, { silent: true }),
+      HttpUtil.get<{ installed?: boolean }>('/panel/api/telemt/status', undefined, {
+        silent: true,
+      }),
+    ]).then(([sudoku, external, telemt]) => {
       if (!cancelled) {
-        setSudokuInstalled(msg?.success === true && msg.obj?.installed === true);
+        setVetroffStatus(external.obj?.vetroff);
+        setInstalledProtocols({
+          [Protocols.MTPROTO]: telemt.success === true && telemt.obj?.installed === true,
+          [Protocols.SUDOKU]: sudoku.success === true && sudoku.obj?.installed === true,
+          [Protocols.PINGTUNNEL]:
+            external.success === true && external.obj?.pingtunnel?.installed === true,
+          [Protocols.VETROFF]:
+            external.success === true &&
+            (external.obj?.vetroff?.installed === true ||
+              external.obj?.vetroff?.realityInstalled === true),
+          [Protocols.TRUSTTUNNEL]:
+            external.success === true && external.obj?.trusttunnel?.installed === true,
+        });
       }
     });
     return () => {
@@ -293,15 +346,38 @@ export default function InboundFormModal({
     };
   }, [open]);
 
+  const nodeTelemtAvailable = availableNodes?.some(
+    (node) =>
+      node.enable && node.status === 'online' && nodeSupportsProtocol(node, Protocols.MTPROTO),
+  );
   const protocolOptions = useMemo(
     () =>
       PROTOCOL_OPTIONS.filter(
         (option) =>
-          option.value !== Protocols.SUDOKU ||
-          sudokuInstalled ||
-          (mode === 'edit' && protocol === Protocols.SUDOKU),
+          option.value !== Protocols.OPENFLUX ||
+          openFluxInstalled ||
+          (mode === 'edit' && dbInbound?.protocol === Protocols.OPENFLUX),
+      ).filter(
+        (option) =>
+          ![
+            Protocols.MTPROTO,
+            Protocols.SUDOKU,
+            Protocols.PINGTUNNEL,
+            Protocols.TRUSTTUNNEL,
+            Protocols.VETROFF,
+          ].some((value) => value === option.value) ||
+          installedProtocols[option.value] === true ||
+          (option.value === Protocols.MTPROTO && nodeTelemtAvailable) ||
+          (mode === 'edit' && protocol === option.value),
       ),
-    [mode, protocol, sudokuInstalled],
+    [
+      mode,
+      protocol,
+      installedProtocols,
+      openFluxInstalled,
+      nodeTelemtAvailable,
+      dbInbound?.protocol,
+    ],
   );
   const isNodeEligible = !!NODE_ELIGIBLE_PROTOCOLS[protocol];
   /*
@@ -321,6 +397,8 @@ export default function InboundFormModal({
   const mixedUdpOn = (useWatch({ control, name: 'settings.udp' }) ?? false) as boolean;
   const network = (useWatch({ control, name: 'streamSettings.network' }) ?? '') as string;
   const security = (useWatch({ control, name: 'streamSettings.security' }) ?? 'none') as string;
+  const hysteriaVersion =
+    useWatch({ control, name: 'streamSettings.hysteriaSettings.version' }) ?? 2;
   const streamEnabled =
     canEnableStream({ protocol }) || SHADOWTLS_STREAMLESS_PROTOCOLS.has(protocol);
   const sniffingSupported = canEnableSniffing({ protocol });
@@ -328,7 +406,7 @@ export default function InboundFormModal({
    * Wireguard (always a UDP listener) and Tunnel (dokodemo-door) expose no
    * user-selectable transport — their stream tab is just sockopt, which is all
    * Tunnel's TProxy/redirect mode needs (sockopt.tproxy). Hysteria carries its
-   * own dedicated transport form. For all of these the RAW/mKCP/WS/... network
+   * own dedicated transport form. For all of these the RAW/WS/... network
    * picker and the per-network sub-forms are hidden.
    */
   const hasSelectableTransport =
@@ -337,10 +415,15 @@ export default function InboundFormModal({
     protocol !== Protocols.TUNNEL &&
     protocol !== Protocols.TUIC &&
     protocol !== Protocols.PINGTUNNEL &&
+    protocol !== Protocols.VETROFF &&
     protocol !== Protocols.TRUSTTUNNEL &&
+    protocol !== Protocols.FPTN &&
+    protocol !== Protocols.OPENFLUX &&
+    protocol !== Protocols.MASQUE &&
     protocol !== Protocols.NAIVE &&
     protocol !== Protocols.MIERU &&
     protocol !== Protocols.SUDOKU &&
+    protocol !== Protocols.SNELL &&
     protocol !== Protocols.SHADOWTLS;
 
   const wPort = useWatch({ control, name: 'port' });
@@ -360,9 +443,14 @@ export default function InboundFormModal({
     }
 
     const autoPortProtocols = new Set<string>([
+      Protocols.MASQUE,
       Protocols.NAIVE,
       Protocols.MIERU,
       Protocols.SUDOKU,
+      Protocols.SNELL,
+      Protocols.FPTN,
+      Protocols.VETROFF,
+      Protocols.OPENFLUX,
       Protocols.ANYTLS,
       Protocols.SHADOWTLS,
     ]);
@@ -385,7 +473,6 @@ export default function InboundFormModal({
     }
   }, [dbInbounds, mode, protocol, shadowTlsEnabled, setV, wListen]);
 
-  const wNodeId = useWatch({ control, name: 'nodeId' }) ?? null;
   const shareAddrStrategy = useWatch({ control, name: 'shareAddrStrategy' }) ?? 'node';
   const wTag = (useWatch({ control, name: 'tag' }) ?? '') as string;
   const wSsNetwork = useWatch({ control, name: 'settings.network' });
@@ -478,15 +565,6 @@ export default function InboundFormModal({
     setV('settings.server.publicKey', kp.publicKey);
   };
 
-  // Randomizes the AmneziaWG 3.1 obfuscation set client-side; the shared
-  // generator mirrors the Go backend's amneziawg.GenerateObfuscation31.
-  const regenInboundAwgObfuscation = () => {
-    const obf = generateAwgObfuscation();
-    for (const [field, value] of Object.entries(obf)) {
-      setV(`settings.server.${field}`, value);
-    }
-  };
-
   const matchesVlessAuth = (
     block: { id?: string; label?: string } | undefined | null,
     authId: string,
@@ -540,10 +618,13 @@ export default function InboundFormModal({
   useEffect(() => {
     if (!open) return;
     const initial =
-      mode === 'edit' && dbInbound ? rawInboundToFormValues(dbInbound) : buildAddModeValues();
+      (mode === 'edit' || onDraft) && dbInbound
+        ? rawInboundToFormValues(dbInbound)
+        : buildAddModeValues();
     methods.reset(initial);
     setScanResult(null);
     setActiveTab('basic');
+    setOlcRTCSelected(false);
     const initialTag = (initial.tag ?? '') as string;
     autoTagRef.current = isAutoInboundTag(initialTag, {
       port: initial.port ?? 0,
@@ -621,6 +702,16 @@ export default function InboundFormModal({
       const next = getV('protocol') as string;
       const settings = createDefaultInboundSettings(next) ?? undefined;
       setV('settings', settings);
+      if (
+        next === Protocols.VETROFF &&
+        !getV('nodeId') &&
+        vetroffStatus?.realityInstalled &&
+        !vetroffStatus.installed
+      ) {
+        setV('settings.vetroff.security', 'reality');
+        setV('settings.vetroff.autoTLS', false);
+        setV('settings.vetroff.autoPin', false);
+      }
       const selectedNodeId = getV('nodeId');
       const selectedNode =
         typeof selectedNodeId === 'number'
@@ -635,26 +726,25 @@ export default function InboundFormModal({
       if (next !== Protocols.VLESS) {
         setV('disableFlow', false);
       }
-      if (next === Protocols.PINGTUNNEL) setV('port', 0);
+      if (next === Protocols.PINGTUNNEL || next === Protocols.TUN) setV('port', 0);
       if (next === Protocols.HYSTERIA) {
         setV('streamSettings', {
           network: 'hysteria',
           security: 'tls',
-          hysteriaSettings: HysteriaStreamSettingsSchema.parse({}),
+          hysteriaSettings: HysteriaStreamSettingsSchema.parse({
+            obfs: selectHysteriaObfs('salamander', undefined, true),
+          }),
           tlsSettings: createHysteriaTlsSettingsWithDefaultCert(),
-          finalmask: {
-            tcp: [],
-            udp: [
-              {
-                type: 'salamander',
-                settings: { password: RandomUtil.randomLowerAndNum(16) },
-              },
-            ],
-          },
         });
       } else if (
         next === Protocols.WIREGUARD ||
+        next === Protocols.TUN ||
         next === Protocols.TUNNEL ||
+        next === Protocols.MASQUE ||
+        next === Protocols.SNELL ||
+        next === Protocols.FPTN ||
+        next === Protocols.VETROFF ||
+        next === Protocols.OPENFLUX ||
         next === Protocols.ANYTLS ||
         next === Protocols.SHADOWTLS
       ) {
@@ -668,7 +758,7 @@ export default function InboundFormModal({
     });
     return () => sub.unsubscribe();
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [mode, methods]);
+  }, [mode, methods, vetroffStatus]);
 
   const saveValues = async () => {
     /*
@@ -693,6 +783,36 @@ export default function InboundFormModal({
     setSaving(true);
     try {
       const payload = formValuesToWirePayload(parsed.data);
+      if (onDraft) {
+        onDraft(payload);
+        onClose();
+        return;
+      }
+      if (
+        parsed.data.protocol === 'vetroff' &&
+        parsed.data.enable &&
+        !parsed.data.nodeId &&
+        vetroffStatus?.installed !== undefined
+      ) {
+        const reality = getV('settings.vetroff.security') === 'reality';
+        if (reality ? !vetroffStatus.realityInstalled : !vetroffStatus.installed) {
+          messageApi.error(
+            t(
+              reality
+                ? 'pages.inbounds.form.vetroffOptions.missingReality'
+                : 'pages.inbounds.form.vetroffOptions.missingTLS',
+            ),
+          );
+          return;
+        }
+      }
+      if (parsed.data.protocol === 'openflux' && parsed.data.enable) {
+        const component = await checkOpenFluxInstalled(parsed.data.nodeId ?? 0);
+        if (!component.success) {
+          messageApi.error(t(component.msg || 'pages.inbounds.form.vpnInstallFailed'));
+          return;
+        }
+      }
       const url =
         mode === 'edit' && dbInbound
           ? `/panel/api/inbounds/update/${dbInbound.id}`
@@ -728,10 +848,40 @@ export default function InboundFormModal({
 
   const okText = mode === 'edit' ? t('pages.clients.submitEdit') : t('create');
 
+  // OlcRTC rooms belong to its own manager and have no Xray/sing-box listener.
+  const protocolPicker = (
+    <Controller
+      name="protocol"
+      control={control}
+      render={({ field }) => (
+        <Form.Item label={t('pages.inbounds.protocol')} htmlFor="protocol">
+          <Select
+            id="protocol"
+            ref={field.ref}
+            onBlur={field.onBlur}
+            value={olcRTCSelected ? OLCRTC_OPTION.value : field.value}
+            disabled={mode === 'edit'}
+            showSearch={{ optionFilterProp: 'label' }}
+            options={
+              canManageOlcRTC && (olcRTC.data?.installed || olcRTCSelected)
+                ? [...protocolOptions, OLCRTC_OPTION]
+                : protocolOptions
+            }
+            onChange={(value) => {
+              const isOlcRTC = value === OLCRTC_OPTION.value;
+              setOlcRTCSelected(isOlcRTC);
+              if (!isOlcRTC && value !== field.value) field.onChange(value);
+            }}
+          />
+        </Form.Item>
+      )}
+    />
+  );
+
   const basicTab = (
     <>
       <FormField name="enable" label={t('enable')} valueProp="checked">
-        <Switch />
+        <Switch disabled={!!onDraft} />
       </FormField>
 
       <FormField name="remark" label={t('pages.inbounds.remark')}>
@@ -756,25 +906,22 @@ export default function InboundFormModal({
         </FormField>
       )}
 
-      <FormField name="protocol" label={t('pages.inbounds.protocol')}>
-        <Select id="protocol" disabled={mode === 'edit'} options={protocolOptions} />
-      </FormField>
+      {protocolPicker}
 
       <FormField
         name="listen"
-        label={labelWithHint(t('pages.inbounds.address'), t('pages.inbounds.form.listenHelp'))}
+        label={t('pages.inbounds.address')}
+        tooltip={t('pages.inbounds.form.listenHelp')}
       >
-        <Input placeholder={t('pages.inbounds.monitorDesc')} />
+        <Input disabled={isMtprotoWeb} placeholder={t('pages.inbounds.monitorDesc')} />
       </FormField>
 
       {protocol !== Protocols.MTPROTO && (
         <>
           <FormField
             name="shareAddrStrategy"
-            label={labelWithHint(
-              t('pages.inbounds.form.shareAddrStrategy'),
-              t('pages.inbounds.form.shareAddrStrategyHelp'),
-            )}
+            label={t('pages.inbounds.form.shareAddrStrategy')}
+            tooltip={t('pages.inbounds.form.shareAddrStrategyHelp')}
           >
             <Select
               options={SHARE_ADDR_STRATEGIES.filter(
@@ -789,10 +936,8 @@ export default function InboundFormModal({
           {shareAddrStrategy === 'custom' && (
             <FormField
               name="shareAddr"
-              label={labelWithHint(
-                t('pages.inbounds.form.shareAddr'),
-                t('pages.inbounds.form.shareAddrHelp'),
-              )}
+              label={t('pages.inbounds.form.shareAddr')}
+              tooltip={t('pages.inbounds.form.shareAddrHelp')}
               rules={{
                 validate: (value) =>
                   isValidShareAddrInput(String(value ?? '')) ||
@@ -807,10 +952,8 @@ export default function InboundFormModal({
 
       <FormField
         name="subSortIndex"
-        label={labelWithHint(
-          t('pages.inbounds.form.subSortIndex'),
-          t('pages.inbounds.form.subSortIndexHelp'),
-        )}
+        label={t('pages.inbounds.form.subSortIndex')}
+        tooltip={t('pages.inbounds.form.subSortIndexHelp')}
       >
         <InputNumber />
       </FormField>
@@ -819,10 +962,8 @@ export default function InboundFormModal({
         <FormField
           name="disableFlow"
           valueProp="checked"
-          label={labelWithHint(
-            t('pages.inbounds.form.disableFlow'),
-            t('pages.inbounds.form.disableFlowHelp'),
-          )}
+          label={t('pages.inbounds.form.disableFlow')}
+          tooltip={t('pages.inbounds.form.disableFlowHelp')}
         >
           <Switch />
         </FormField>
@@ -840,7 +981,13 @@ export default function InboundFormModal({
         }}
       >
         <InputNumber
-          disabled={protocol === Protocols.PINGTUNNEL || hasMieruPortBindings}
+          disabled={
+            !!onDraft ||
+            isMtprotoWeb ||
+            protocol === Protocols.PINGTUNNEL ||
+            protocol === Protocols.TUN ||
+            hasMieruPortBindings
+          }
           min={
             protocol === Protocols.PINGTUNNEL || isUdsListen
               ? 0
@@ -853,13 +1000,14 @@ export default function InboundFormModal({
       </FormField>
 
       <Form.Item
-        label={
-          <Tooltip title={t('pages.inbounds.meansNoLimit')}>
-            {t('pages.inbounds.totalFlow')}
-          </Tooltip>
-        }
+        htmlFor={`${uid}-totalFlow`}
+        label={t('pages.inbounds.totalFlow')}
+        tooltip={t('pages.inbounds.meansNoLimit')}
       >
         <InputNumber
+          id={`${uid}-totalFlow`}
+          disabled={!!onDraft}
+          aria-describedby={`${uid}-totalFlow-hint`}
           value={wTotal ? Math.round((wTotal / SizeFormatter.ONE_GB) * 100) / 100 : 0}
           min={0}
           step={1}
@@ -868,10 +1016,14 @@ export default function InboundFormModal({
             setV('total', bytes);
           }}
         />
+        <span id={`${uid}-totalFlow-hint`} hidden>
+          {t('pages.inbounds.meansNoLimit')}
+        </span>
       </Form.Item>
 
       <FormField name="trafficReset" label={t('pages.inbounds.periodicTrafficResetTitle')}>
         <Select
+          disabled={!!onDraft}
           options={TRAFFIC_RESETS.map((r) => ({
             value: r,
             label: t(`pages.inbounds.periodicTrafficReset.${r}`),
@@ -890,16 +1042,20 @@ export default function InboundFormModal({
       )}
 
       <Form.Item
-        label={
-          <Tooltip title={t('pages.inbounds.leaveBlankToNeverExpire')}>
-            {t('pages.inbounds.expireDate')}
-          </Tooltip>
-        }
+        htmlFor={`${uid}-expiryTime`}
+        label={t('pages.inbounds.expireDate')}
+        tooltip={t('pages.inbounds.leaveBlankToNeverExpire')}
       >
         <DateTimePicker
+          id={`${uid}-expiryTime`}
+          disabled={!!onDraft}
+          aria-describedby={`${uid}-expiryTime-hint`}
           value={wExpiry > 0 ? dayjs(wExpiry) : null}
           onChange={(d) => setV('expiryTime', d ? d.valueOf() : 0)}
         />
+        <span id={`${uid}-expiryTime-hint`} hidden>
+          {t('pages.inbounds.leaveBlankToNeverExpire')}
+        </span>
       </Form.Item>
     </>
   );
@@ -922,7 +1078,7 @@ export default function InboundFormModal({
         <Alert
           type="info"
           showIcon
-          message={t('pages.inbounds.form.shadowTlsProtocol', { protocol })}
+          title={t('pages.inbounds.form.shadowTlsProtocol', { protocol })}
           description={t('pages.inbounds.form.shadowTlsHint')}
         />
       )}
@@ -931,17 +1087,22 @@ export default function InboundFormModal({
       )}
 
       {protocol === Protocols.AMNEZIAWG && (
-        <AmneziawgFields
-          awgPubKey={awgPubKey}
-          regenInboundAwg={regenInboundAwg}
-          regenInboundAwgObfuscation={regenInboundAwgObfuscation}
-        />
+        <AmneziawgFields awgPubKey={awgPubKey} regenInboundAwg={regenInboundAwg} />
       )}
 
       {protocol === Protocols.TUIC && <TuicFields />}
       {protocol === Protocols.PINGTUNNEL && <PingtunnelFields />}
+      {protocol === Protocols.VETROFF && (
+        <VetroffFields status={wNodeId ? undefined : vetroffStatus} />
+      )}
       {protocol === Protocols.TRUSTTUNNEL && <TrustTunnelFields />}
+      {protocol === Protocols.MASQUE && <MasqueFields />}
       {protocol === Protocols.NAIVE && <NaiveFields />}
+      {protocol === Protocols.SNELL && <SnellFields />}
+      {protocol === Protocols.FPTN && <FptnFields />}
+      {protocol === Protocols.OPENFLUX && (
+        <OpenFluxFields inboundId={mode === 'edit' ? dbInbound?.id : 0} />
+      )}
       {protocol === Protocols.ANYTLS && <AnyTlsFields />}
       {protocol === Protocols.MIERU && <MieruFields />}
       {protocol === Protocols.SUDOKU && <SudokuFields />}
@@ -955,7 +1116,12 @@ export default function InboundFormModal({
         <MixedFields mixedUdpOn={mixedUdpOn} tcpOnly={shadowTlsEnabled} />
       )}
 
-      {protocol === Protocols.MTPROTO && <MtprotoFields />}
+      {protocol === Protocols.MTPROTO && (
+        <MtprotoFields
+          inboundId={mode === 'edit' ? dbInbound?.id : undefined}
+          nodeId={mode === 'edit' ? dbInbound?.nodeId : wNodeId}
+        />
+      )}
 
       {protocol === Protocols.VK_TURN_PROXY && <VkTurnProxyFields />}
 
@@ -976,7 +1142,7 @@ export default function InboundFormModal({
         />
       )}
 
-      {isFallbackHost && fallbacksCard}
+      {isFallbackHost && !onDraft && fallbacksCard}
       {(protocol === Protocols.VLESS || protocol === Protocols.TROJAN) &&
         network === 'tcp' &&
         !isFallbackHost && (
@@ -993,7 +1159,7 @@ export default function InboundFormModal({
   /*
    * Switching `network` swaps which per-network key appears on the wire. Clear
    * the old network's blob and seed the new one with schema defaults, plus the
-   * FinalMask mkcp-legacy UDP mask when moving to mKCP (removed otherwise).
+   * any obsolete mKCP mask when switching away from an imported legacy transport.
    */
   const onNetworkChange = (next: string) => {
     if (next === 'shadowtls') {
@@ -1035,6 +1201,7 @@ export default function InboundFormModal({
       'grpcSettings',
       'httpupgradeSettings',
       'xhttpSettings',
+      'xdriveSettings',
     ];
     const current = (getV('streamSettings') as Record<string, unknown>) ?? {};
     const cleaned: Record<string, unknown> = { ...current, network: next };
@@ -1042,27 +1209,18 @@ export default function InboundFormModal({
       if (k !== `${next}Settings`) delete cleaned[k];
     }
     cleaned[`${next}Settings`] = newStreamSlice(next);
-    if (next === 'kcp') {
-      const fm = (cleaned.finalmask as Record<string, unknown> | undefined) ?? {};
-      const udp = Array.isArray(fm.udp) ? (fm.udp as unknown[]) : [];
-      const hasMkcp = udp.some((m) => {
-        const entry = m as { type?: string };
-        return entry?.type === 'mkcp-legacy';
-      });
-      if (!hasMkcp) {
-        cleaned.finalmask = {
-          ...fm,
-          udp: [...udp, { type: 'mkcp-legacy', settings: { header: '', value: '' } }],
-        };
-      }
-    } else {
-      const fm = cleaned.finalmask as Record<string, unknown> | undefined;
-      if (fm && Array.isArray(fm.udp)) {
-        const udp = (fm.udp as unknown[]).filter(
-          (m) => (m as { type?: string })?.type !== 'mkcp-legacy',
-        );
-        cleaned.finalmask = { ...fm, udp };
-      }
+    if (next === 'xdrive') {
+      cleaned.security = 'none';
+      delete cleaned.tlsSettings;
+      delete cleaned.realitySettings;
+      delete cleaned.finalmask;
+    }
+    const fm = cleaned.finalmask as Record<string, unknown> | undefined;
+    if (next !== 'kcp' && fm && Array.isArray(fm.udp)) {
+      cleaned.finalmask = {
+        ...fm,
+        udp: (fm.udp as unknown[]).filter((m) => (m as { type?: string })?.type !== 'mkcp-legacy'),
+      };
     }
     setV('streamSettings', cleaned);
   };
@@ -1070,8 +1228,9 @@ export default function InboundFormModal({
   const streamTab = (
     <>
       {hasSelectableTransport && (
-        <Form.Item label={t('transmission')}>
+        <Form.Item htmlFor={`${uid}-network`} label={t('transmission')}>
           <Select
+            id={`${uid}-network`}
             style={{ width: '75%' }}
             value={
               shadowTlsEnabled
@@ -1084,12 +1243,17 @@ export default function InboundFormModal({
             disabled={mode === 'edit' && dbInbound?.protocol === Protocols.SHADOWTLS}
             options={[
               { value: 'tcp', label: 'RAW' },
+              ...(protocol === Protocols.VLESS
+                ? [{ value: 'xdrive', label: 'XDrive (cloud storage)' }]
+                : []),
+              ...(['vless', 'vmess', 'trojan'].includes(protocol)
+                ? [{ value: 'kcp', label: 'mKCP' }]
+                : []),
               ...(SHADOWTLS_TCP_PROTOCOLS.has(protocol)
                 ? [{ value: 'shadowtls', label: 'ShadowTLS' }]
                 : []),
               ...(!SHADOWTLS_STREAMLESS_PROTOCOLS.has(protocol)
                 ? [
-                    { value: 'kcp', label: 'mKCP' },
                     { value: 'ws', label: 'WebSocket' },
                     { value: 'grpc', label: 'gRPC' },
                     { value: 'httpupgrade', label: 'HTTPUpgrade' },
@@ -1115,16 +1279,16 @@ export default function InboundFormModal({
         !SHADOWTLS_STREAMLESS_PROTOCOLS.has(protocol) && (
           <>
             {network === 'tcp' && <RawForm />}
+            {network === 'kcp' && <KcpForm />}
 
             {network === 'ws' && <WsForm />}
 
             {network === 'grpc' && <GrpcForm />}
 
             {network === 'xhttp' && <XhttpForm />}
+            {network === 'xdrive' && <XDriveForm />}
 
             {network === 'httpupgrade' && <HttpUpgradeForm />}
-
-            {network === 'kcp' && <KcpForm />}
           </>
         )}
 
@@ -1151,6 +1315,7 @@ export default function InboundFormModal({
                 onChange={field.onChange}
                 network={network}
                 protocol={protocol}
+                nativeHysteriaQuic={hysteriaVersion === 2}
               />
             )}
           />
@@ -1316,99 +1481,126 @@ export default function InboundFormModal({
         confirmLoading={saving}
         mask={{ closable: false }}
         width={780}
-        onOk={submit}
+        onOk={olcRTCSelected ? undefined : submit}
+        footer={olcRTCSelected ? null : undefined}
         onCancel={onClose}
         destroyOnHidden
       >
         <FormProvider {...methods}>
           <Form
+            component={olcRTCSelected ? false : 'form'}
             colon={false}
             labelCol={{ sm: { span: 8 } }}
             wrapperCol={{ sm: { span: 14 } }}
             labelWrap
           >
-            <Tabs
-              activeKey={activeTab}
-              onChange={setActiveTab}
-              items={[
-                {
-                  key: 'basic',
-                  label: t('pages.xray.basicTemplate'),
-                  children: basicTab,
-                  forceRender: true,
-                },
-                ...((
-                  [
-                    Protocols.VLESS,
-                    Protocols.SHADOWSOCKS,
-                    Protocols.HTTP,
-                    Protocols.MIXED,
-                    Protocols.TUNNEL,
-                    Protocols.TUN,
-                    Protocols.WIREGUARD,
-                    Protocols.MTPROTO,
-                    Protocols.AMNEZIAWG,
-                    Protocols.ANYTLS,
-                    Protocols.SHADOWTLS,
-                    Protocols.TUIC,
-                    Protocols.PINGTUNNEL,
-                    Protocols.TRUSTTUNNEL,
-                    Protocols.NAIVE,
-                    Protocols.MIERU,
-                    Protocols.SUDOKU,
-                  ] as string[]
-                ).includes(protocol) || isFallbackHost
-                  ? [
-                      {
-                        key: 'protocol',
-                        label: t('pages.inbounds.protocol'),
-                        children: protocolTab,
-                        forceRender: true,
-                      },
-                    ]
-                  : []),
-                ...(streamEnabled
-                  ? [
-                      {
-                        key: 'stream',
-                        label: t('pages.inbounds.streamTab'),
-                        children: streamTab,
-                        forceRender: true,
-                      },
-                      ...(protocol !== Protocols.WIREGUARD &&
-                      protocol !== Protocols.TUNNEL &&
-                      !shadowTlsEnabled &&
-                      !SHADOWTLS_STREAMLESS_PROTOCOLS.has(protocol)
-                        ? [
-                            {
-                              key: 'security',
-                              label: t('pages.inbounds.securityTab'),
-                              children: securityTab,
-                              forceRender: true,
-                            },
-                          ]
-                        : []),
-                    ]
-                  : []),
-                ...(sniffingSupported
-                  ? [
-                      {
-                        key: 'sniffing',
-                        label: t('pages.inbounds.sniffingTab'),
-                        children: sniffingTab,
-                        forceRender: true,
-                      },
-                    ]
-                  : []),
-                {
-                  key: 'advanced',
-                  label: t('pages.xray.advancedTemplate'),
-                  children: advancedTab,
-                  forceRender: true,
-                },
-              ]}
-            />
+            {olcRTCSelected ? (
+              protocolPicker
+            ) : (
+              <Tabs
+                activeKey={activeTab}
+                onChange={setActiveTab}
+                items={[
+                  {
+                    key: 'basic',
+                    label: t('pages.xray.basicTemplate'),
+                    children: basicTab,
+                    forceRender: true,
+                  },
+                  ...((
+                    [
+                      Protocols.VLESS,
+                      Protocols.SHADOWSOCKS,
+                      Protocols.HTTP,
+                      Protocols.MIXED,
+                      Protocols.TUNNEL,
+                      Protocols.TUN,
+                      Protocols.WIREGUARD,
+                      Protocols.MTPROTO,
+                      Protocols.AMNEZIAWG,
+                      Protocols.SNELL,
+                      Protocols.FPTN,
+                      Protocols.VETROFF,
+                      Protocols.OPENFLUX,
+                      Protocols.ANYTLS,
+                      Protocols.SHADOWTLS,
+                      Protocols.TUIC,
+                      Protocols.PINGTUNNEL,
+                      Protocols.TRUSTTUNNEL,
+                      Protocols.MASQUE,
+                      Protocols.NAIVE,
+                      Protocols.MIERU,
+                      Protocols.VK_TURN_PROXY,
+                      Protocols.SUDOKU,
+                    ] as string[]
+                  ).includes(protocol) || isFallbackHost
+                    ? [
+                        {
+                          key: 'protocol',
+                          label: t('pages.inbounds.protocol'),
+                          children: protocolTab,
+                          forceRender: true,
+                        },
+                      ]
+                    : []),
+                  ...(streamEnabled
+                    ? [
+                        {
+                          key: 'stream',
+                          label: t('pages.inbounds.streamTab'),
+                          children: streamTab,
+                          forceRender: true,
+                        },
+                        ...(protocol !== Protocols.WIREGUARD &&
+                        protocol !== Protocols.TUNNEL &&
+                        !shadowTlsEnabled &&
+                        !SHADOWTLS_STREAMLESS_PROTOCOLS.has(protocol)
+                          ? [
+                              {
+                                key: 'security',
+                                label: t('pages.inbounds.securityTab'),
+                                children: securityTab,
+                                forceRender: true,
+                              },
+                            ]
+                          : []),
+                      ]
+                    : []),
+                  ...(sniffingSupported
+                    ? [
+                        {
+                          key: 'sniffing',
+                          label: t('pages.inbounds.sniffingTab'),
+                          children: sniffingTab,
+                          forceRender: true,
+                        },
+                      ]
+                    : []),
+                  {
+                    key: 'advanced',
+                    label: t('pages.xray.advancedTemplate'),
+                    children: advancedTab,
+                    forceRender: true,
+                  },
+                ]}
+              />
+            )}
           </Form>
+          {olcRTCSelected && (
+            <Suspense fallback={<Spin />}>
+              <OlcRTCProtocol
+                status={olcRTC.data}
+                statusError={olcRTC.error}
+                refreshStatus={() => olcRTC.refetch()}
+                onCancel={onClose}
+                onSaved={() => {
+                  messageApi.success(t('pages.inbounds.olcrtc.connectionCreated'));
+                  onClose();
+                  void onSaved?.();
+                }}
+              />
+            </Suspense>
+          )}
         </FormProvider>
       </Modal>
     </>

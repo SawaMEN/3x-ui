@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/SawaMEN/3x-ui/v3/internal/coremodel"
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
-	"github.com/SawaMEN/3x-ui/v3/internal/mieru"
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
-	"github.com/SawaMEN/3x-ui/v3/internal/xray"
+	"github.com/SawaMEN/3x-ui/v3/internal/mieru"
+	"github.com/SawaMEN/3x-ui/v3/internal/sidecaregress"
+	"github.com/SawaMEN/3x-ui/v3/internal/sidecartraffic"
 )
 
 func validateMieruInbound(inbound *model.Inbound, clients []model.Client) error {
@@ -34,7 +36,11 @@ func validateMieruInbound(inbound *model.Inbound, clients []model.Client) error 
 }
 
 func (s *InboundService) DesiredMieruInstances() ([]mieru.Instance, error) {
-	db := database.GetDB()
+	return s.DesiredMieruInstancesContext(context.Background())
+}
+
+func (s *InboundService) DesiredMieruInstancesContext(ctx context.Context) ([]mieru.Instance, error) {
+	db := database.GetDB().WithContext(ctx)
 	var inbounds []*model.Inbound
 	if err := db.Model(model.Inbound{}).
 		Where("protocol = ? AND enable = ? AND node_id IS NULL", model.Mieru, true).
@@ -49,8 +55,8 @@ func (s *InboundService) DesiredMieruInstances() ([]mieru.Instance, error) {
 	for _, ib := range inbounds {
 		ids = append(ids, ib.Id)
 	}
-	var disabledRows []xray.ClientTraffic
-	if err := db.Model(xray.ClientTraffic{}).
+	var disabledRows []coremodel.ClientTraffic
+	if err := db.Model(coremodel.ClientTraffic{}).
 		Where("inbound_id IN ? AND enable = ?", ids, false).
 		Select("inbound_id", "email").Find(&disabledRows).Error; err != nil {
 		return nil, err
@@ -63,7 +69,12 @@ func (s *InboundService) DesiredMieruInstances() ([]mieru.Instance, error) {
 		disabled[row.InboundId][row.Email] = struct{}{}
 	}
 	for _, ib := range inbounds {
+		if !sidecaregress.Ready(ib.Id, ib.Tag, false) {
+			continue
+		}
 		if inst, ok := mieru.InstanceFromInbound(ib); ok {
+			inst.ClientRevision = sidecartraffic.DisabledRevision(disabled[ib.Id])
+
 			if off := disabled[ib.Id]; len(off) > 0 {
 				users := inst.Users[:0]
 				for _, user := range inst.Users {

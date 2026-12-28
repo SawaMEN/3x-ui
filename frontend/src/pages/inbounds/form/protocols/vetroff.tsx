@@ -1,0 +1,590 @@
+import { useEffect, useRef } from 'react';
+import {
+  Alert,
+  Card,
+  Button,
+  Collapse,
+  Flex,
+  Input,
+  InputNumber,
+  Select,
+  Switch,
+  Tag,
+  Typography,
+  Divider,
+} from 'antd';
+import { useFieldArray, useFormContext, useWatch } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
+import { supportsVetroffFirefox, VETROFF_FIREFOX_OPTIONS } from '@/lib/xray/vetroff-profile';
+import VetroffCluster from './VetroffCluster';
+import {
+  CloudServerOutlined,
+  ApiOutlined,
+  NodeIndexOutlined,
+  SlidersOutlined,
+  TeamOutlined,
+} from '@ant-design/icons';
+import { FormField } from '@/components/form/rhf';
+import VetroffSecurity from './VetroffSecurity';
+import {
+  VETROFF_TRANSPORTS,
+  VetroffOptionsSchema,
+  VetroffUserPolicySchema,
+} from '@/schemas/protocols/inbound/vetroff';
+
+const prefix = 'settings.vetroff';
+export type VetroffStatus = {
+  installed?: boolean;
+  realityInstalled?: boolean;
+  version?: string;
+  updateAvailable?: boolean;
+};
+
+export function VetroffFields({ status }: { status?: VetroffStatus }) {
+  const { t } = useTranslation();
+  const { control, getValues, setValue } = useFormContext();
+  const options = useWatch({ control, name: prefix });
+  const clients = useWatch({ control, name: 'settings.clients' }) as
+    | { email?: string }[]
+    | undefined;
+  const reality = options?.security === 'reality';
+  const isVAT = options?.transport === 'vat';
+  const beforeVAT = useRef<Record<string, unknown> | null>(null);
+  const vatConflict =
+    options?.protocolPolicy === 'strict' || options?.padding || options?.adaptivePadding;
+  const isH3 = options?.transport?.startsWith('h3-');
+  const isXHTTP = options?.transport?.startsWith('xhttp-');
+  const supportsBrowser = supportsVetroffFirefox(
+    options?.transport ?? 'h2-connect',
+    options?.tlsBackend ?? 'auto',
+  );
+  const port = useWatch({ control, name: 'port' });
+  const listen = String(useWatch({ control, name: 'listen' }) || '0.0.0.0').replace(/^\[|\]$/g, '');
+  const tcpBind = (listen.includes(':') ? '[' + listen + ']' : listen) + ':' + port;
+  const separateH3 = !!options?.h3Listen && options.h3Listen !== tcpBind;
+  const fallbackH2 =
+    isH3 && (options?.h3Fallback === 'h2' || (!options?.h3Fallback && !separateH3));
+  const automaticH3 = useRef(!!(isVAT || isH3) && !options?.h3Listen);
+  const automaticFirefox = supportsBrowser && !isH3 && !isVAT;
+  const selectedBrowser =
+    (!options?.browserProfile || options.browserProfile === 'auto') && automaticFirefox
+      ? 'firefox-162'
+      : options?.browserProfile;
+  const browser = VETROFF_FIREFOX_OPTIONS.find(
+    ({ value }) =>
+      value === (selectedBrowser === 'firefox-162.0.1' ? 'firefox-162' : selectedBrowser),
+  );
+  const goTLS =
+    !reality && (options?.tlsBackend === 'go' || (!browser && isH3 && (fallbackH2 || vatConflict)));
+  const policies = useFieldArray({ control, name: `${prefix}.userPolicies` });
+  const set = (key: string, value: unknown) =>
+    setValue(`${prefix}.${key}`, value, { shouldDirty: true });
+  const tr = (key: string) => t(`pages.inbounds.form.vetroffOptions.${key}`);
+  const label = (key: string) => tr(key.split('.').at(-1) ?? key);
+  useEffect(() => {
+    if (getValues(prefix)) return;
+    const defaults = VetroffOptionsSchema.parse({});
+    defaults.autoTLS = !getValues('settings.certificate') && !getValues('settings.privateKey');
+    setValue(prefix, defaults);
+  }, [getValues, setValue]);
+  const text = (key: string, placeholder?: string) => (
+    <FormField key={key} name={`${prefix}.${key}`} label={label(key)}>
+      <Input placeholder={placeholder} />
+    </FormField>
+  );
+  const number = (key: string, min: number, max: number, step = 1) => (
+    <FormField key={key} name={`${prefix}.${key}`} label={label(key)}>
+      <InputNumber style={{ width: '100%' }} min={min} max={max} step={step} />
+    </FormField>
+  );
+  const toggle = (key: string) => (
+    <FormField key={key} name={`${prefix}.${key}`} label={label(key)} valueProp="checked">
+      <Switch />
+    </FormField>
+  );
+  function clearAdaptivePadding() {
+    set('adaptivePadding', false);
+    set('adaptiveFragmentation', false);
+    set('trafficShaping', false);
+    set('timingJitter', '');
+  }
+  const userPolicy = (path: string) => (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,190px),1fr))',
+        columnGap: 12,
+      }}
+    >
+      {['maxRequests', 'maxTunnels', 'requestsPerSecond', 'burst', 'quotaBytes'].map((key) => (
+        <FormField key={key} name={`${path}.${key}`} label={label(key)}>
+          <InputNumber
+            style={{ width: '100%' }}
+            min={key === 'quotaBytes' ? 0 : key === 'requestsPerSecond' ? 0.1 : 1}
+            step={key === 'requestsPerSecond' ? 0.1 : 1}
+            max={
+              key === 'quotaBytes'
+                ? Number.MAX_SAFE_INTEGER
+                : key === 'maxRequests' || key === 'maxTunnels'
+                  ? 4096
+                  : key === 'burst'
+                    ? 20000
+                    : 10000
+            }
+          />
+        </FormField>
+      ))}
+    </div>
+  );
+
+  return (
+    <Flex vertical gap={16}>
+      {!reality && status?.updateAvailable && (
+        <Alert showIcon type="warning" description={label('updateCore')} />
+      )}
+      <VetroffSecurity />
+      {status?.installed !== undefined &&
+        (reality ? !status.realityInstalled : !status.installed) && (
+          <Alert
+            showIcon
+            type="warning"
+            description={label(reality ? 'missingReality' : 'missingTLS')}
+          />
+        )}
+      <Card
+        size="small"
+        title={
+          <Flex align="center" gap={8}>
+            <ApiOutlined />
+            VetroffProxy
+          </Flex>
+        }
+        extra={
+          <Tag color={reality ? 'purple' : 'blue'}>
+            {reality ? 'NSS · Neqo' : status?.version || '≥ 0.1.7'}
+          </Tag>
+        }
+      >
+        <Flex gap={6} wrap align="center" style={{ marginBottom: 12 }}>
+          <Tag color="blue">TCP{port ? ' · ' + port : ''}</Tag>
+          {options?.http3 && <Tag color="cyan">UDP · {options.h3Listen || port || 'HTTP/3'}</Tag>}
+          {(options?.bondHub || options?.bondUpstream) && (
+            <Tag color="purple">{options?.bondUpstream ? 'Bond Relay' : 'Bond Hub'}</Tag>
+          )}
+          {fallbackH2 && <Tag color="green">HTTP/3 → HTTP/2</Tag>}
+          <Tag>
+            {goTLS
+              ? 'Go TLS'
+              : browser && supportsBrowser
+                ? browser.label
+                : options?.tlsBackend === 'nss' || reality
+                  ? 'NSS'
+                  : 'TLS 1.3'}
+          </Tag>
+        </Flex>
+
+        <FormField
+          name={`${prefix}.transport`}
+          label={label('transport')}
+          style={{ marginBottom: 12 }}
+          tooltip={label(
+            isVAT
+              ? 'vatHint'
+              : isH3
+                ? 'http3TransportHint'
+                : isXHTTP
+                  ? 'xhttpHint'
+                  : options?.transport === 'wss'
+                    ? 'wsHint'
+                    : 'h2Hint',
+          )}
+          onAfterChange={(value) => {
+            const next = String(value);
+            if (next === 'vat') {
+              const previous = getValues(prefix);
+              const overrides = {
+                http3: true,
+                h3Fallback: '',
+                ...(previous.tlsBackend === 'nss' && { tlsBackend: 'auto' }),
+                h3Listen: '',
+                bond: true,
+                discover: !!previous.discover && !previous.bondUpstream,
+                bondHub: !previous.bondUpstream,
+                enableUDP: false,
+                ...(previous.balance === 'adaptive' && { balance: 'failover' }),
+              };
+              beforeVAT.current = Object.fromEntries(
+                Object.keys(overrides).map((key) => [key, previous[key]]),
+              );
+              for (const [key, field] of Object.entries(overrides)) set(key, field);
+              return;
+            }
+            if (isVAT) {
+              const prior = beforeVAT.current;
+              const clusterChanged =
+                !!options?.bondUpstream || !!options?.nodes?.length || !!options?.discover;
+              for (const [key, field] of Object.entries(prior ?? {})) {
+                if (clusterChanged && ['bond', 'bondHub', 'discover'].includes(key)) continue;
+                set(key, field);
+              }
+              beforeVAT.current = null;
+              if (
+                !getValues(`${prefix}.discover`) &&
+                !getValues(`${prefix}.fallbackServers`)?.length
+              ) {
+                set('bond', false);
+                if (!prior && !clusterChanged) set('bondHub', false);
+              }
+            }
+            if (!next.startsWith('h3-')) set('h3Fallback', '');
+            if (next.startsWith('h3-')) {
+              if (!getValues(`${prefix}.http3`)) automaticH3.current = true;
+              set('http3', true);
+              if (getValues(`${prefix}.tlsBackend`) === 'nss') set('tlsBackend', 'auto');
+            } else if (automaticH3.current) {
+              if (!getValues(`${prefix}.h3Listen`)) set('http3', false);
+              automaticH3.current = false;
+            }
+            if (
+              !supportsVetroffFirefox(next, getValues(`${prefix}.tlsBackend`) ?? 'auto') &&
+              getValues(`${prefix}.browserProfile`)?.startsWith('firefox-')
+            )
+              set('browserProfile', 'auto');
+          }}
+        >
+          <Select
+            aria-label={label('transport')}
+            virtual={false}
+            options={VETROFF_TRANSPORTS.filter(
+              (value) => !reality || (value !== 'wss' && value !== 'vat'),
+            ).map((value) => ({
+              value,
+              disabled: value === 'vat' && !!vatConflict,
+              label: t(`pages.inbounds.form.vetroffOptions.transportNames.${value}`),
+            }))}
+          />
+        </FormField>
+
+        {!reality && vatConflict && (
+          <Alert type="warning" showIcon description={label('vatConflict')} />
+        )}
+        {isH3 && (
+          <FormField
+            name={`${prefix}.h3Fallback`}
+            label={label('h3Fallback')}
+            extra={label('recoveryHint')}
+            transform={{ input: (value) => value || '' }}
+          >
+            <Select
+              options={[
+                { value: '', label: label('automatic') },
+                { value: 'h2', label: 'HTTP/2', disabled: separateH3 },
+                { value: 'none', label: tr('udpMode.off') },
+              ]}
+            />
+          </FormField>
+        )}
+        {isXHTTP && (
+          <>
+            {text('xhttpPath', '/.well-known/vetroff-xhttp/')}
+            {text('xhttpHost', label('automatic'))}
+          </>
+        )}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))',
+            columnGap: 12,
+          }}
+        >
+          {supportsBrowser && (
+            <FormField
+              name={`${prefix}.browserProfile`}
+              label={label('browserProfile')}
+              style={{ marginBottom: 12 }}
+              extra={!reality && (isH3 || isVAT) && label('quicBrowserHint')}
+              transform={{
+                input: (value) => (value === 'firefox-162.0.1' ? 'firefox-162' : value || 'auto'),
+              }}
+            >
+              <Select
+                options={[
+                  { value: 'auto', label: label('automatic') },
+                  { value: 'none', label: label('noBrowser') },
+                  ...VETROFF_FIREFOX_OPTIONS,
+                ]}
+              />
+            </FormField>
+          )}
+          {!isVAT && (
+            <FormField
+              name={`${prefix}.enableUDP`}
+              label={label('enableUDP')}
+              valueProp="checked"
+              style={{ marginBottom: 12 }}
+              tooltip={options?.bond ? label('bondUDP') : label('udpHint')}
+            >
+              <Switch aria-label={label('enableUDP')} />
+            </FormField>
+          )}
+        </div>
+        <Flex gap={8} wrap align="center">
+          <Tag color={reality || (browser && supportsBrowser) ? 'green' : 'default'}>
+            {reality || (browser && supportsBrowser) ? 'vetroff:// · v2' : 'vetroff:// · v1'}
+          </Tag>
+          <Typography.Text type="secondary">
+            {label(
+              reality ? 'realityLink' : browser && supportsBrowser ? 'profileLink' : 'portableLink',
+            )}
+          </Typography.Text>
+        </Flex>
+      </Card>
+      <Collapse
+        size="small"
+        items={[
+          {
+            key: 'profile',
+            label: (
+              <Flex gap={8}>
+                <SlidersOutlined />
+                {label('profile')}
+              </Flex>
+            ),
+            children: (
+              <>
+                {!reality && (
+                  <FormField
+                    name={`${prefix}.tlsBackend`}
+                    label={label('tlsBackend')}
+                    extra={!supportsBrowser && label('browserUnavailable')}
+                    onAfterChange={(value) => {
+                      if (value === 'go' && options?.browserProfile?.startsWith('firefox-'))
+                        set('browserProfile', 'auto');
+                    }}
+                  >
+                    <Select
+                      options={(isH3 || isVAT ? ['auto', 'go'] : ['auto', 'go', 'nss']).map(
+                        (value) => ({
+                          value,
+                          label: tr('choices.' + value),
+                        }),
+                      )}
+                    />
+                  </FormField>
+                )}
+                {!options?.bond && !options?.bondHub && !options?.bondUpstream && (
+                  <FormField
+                    name={`${prefix}.protocolPolicy`}
+                    label={label('protocolPolicy')}
+                    onAfterChange={(value) => {
+                      if (value !== 'strict') set('probeKey', '');
+                    }}
+                  >
+                    <Select
+                      options={['builtin', 'strict'].map((value) => ({
+                        value,
+                        label: tr('choices.' + value),
+                      }))}
+                    />
+                  </FormField>
+                )}
+                {!isVAT && (
+                  <>
+                    {toggle('padding')}
+                    <FormField
+                      name={`${prefix}.adaptivePadding`}
+                      label={label('adaptivePadding')}
+                      valueProp="checked"
+                      onAfterChange={(value) => {
+                        if (!value) clearAdaptivePadding();
+                      }}
+                    >
+                      <Switch />
+                    </FormField>
+                    {options?.adaptivePadding && (
+                      <>
+                        {toggle('adaptiveFragmentation')}
+                        {toggle('trafficShaping')}
+                        {text('timingJitter', '2ms')}
+                      </>
+                    )}
+                  </>
+                )}
+                {options?.protocolPolicy === 'strict' && (
+                  <>
+                    <FormField name={`${prefix}.probeKey`} label={label('probeKey')}>
+                      <Input.Password autoComplete="new-password" spellCheck={false} />
+                    </FormField>
+                    <Button
+                      onClick={() => {
+                        const bytes = crypto.getRandomValues(new Uint8Array(32));
+                        const key = btoa(String.fromCharCode(...bytes))
+                          .replaceAll('+', '-')
+                          .replaceAll('/', '_')
+                          .replace(/=+$/, '');
+                        set('probeKey', key);
+                      }}
+                    >
+                      {label('generateProbeKey')}
+                    </Button>
+                  </>
+                )}
+
+                {text('connectTimeout', '15s')}
+                {text('attemptTimeout', '5s')}
+              </>
+            ),
+          },
+          {
+            key: 'cluster',
+            label: (
+              <Flex gap={8}>
+                <NodeIndexOutlined />
+                {label('cluster')}
+              </Flex>
+            ),
+            children: <VetroffCluster />,
+          },
+          {
+            key: 'server',
+            label: (
+              <Flex gap={8}>
+                <CloudServerOutlined />
+                {label('server')}
+              </Flex>
+            ),
+            children: (
+              <>
+                {!isVAT && !isH3 && (
+                  <FormField
+                    name={`${prefix}.http3`}
+                    label={label('http3')}
+                    valueProp="checked"
+                    onAfterChange={(v) => {
+                      if (!v) set('h3Listen', '');
+                    }}
+                  >
+                    <Switch />
+                  </FormField>
+                )}
+                {!isVAT && (isH3 || options?.http3) && (
+                  <FormField
+                    name={`${prefix}.h3Listen`}
+                    label={label('h3Listen')}
+                    onAfterChange={(v) => {
+                      if (v && v !== tcpBind && options?.h3Fallback === 'h2') set('h3Fallback', '');
+                    }}
+                  >
+                    <Input placeholder={label('automatic')} />
+                  </FormField>
+                )}
+                <Flex gap={12} wrap>
+                  {number('maxConnections', 1, 65536)}
+                  {number('maxTunnels', 1, 65536)}
+                </Flex>
+                <Button
+                  onClick={() => {
+                    const defaults = VetroffOptionsSchema.parse({});
+                    set('maxConnections', defaults.maxConnections);
+                    set('maxTunnels', defaults.maxTunnels);
+                  }}
+                >
+                  {t('reset')}
+                </Button>
+
+                <Divider />
+                {!reality && text('webRoot')}
+                {toggle('allowPrivate')}
+                <FormField
+                  name={`${prefix}.egressProxy`}
+                  label={label('egressProxy')}
+                  onAfterChange={(v) => {
+                    if (!v) set('egressDNS', '');
+                  }}
+                >
+                  <Input.Password
+                    autoComplete="new-password"
+                    placeholder="socks5://127.0.0.1:1080"
+                  />
+                </FormField>
+                {(options?.egressProxy || options?.egressDNS) && text('egressDNS', '1.1.1.1:53')}
+              </>
+            ),
+          },
+          {
+            key: 'access',
+            label: (
+              <Flex gap={8}>
+                <TeamOutlined />
+                {label('access')}
+              </Flex>
+            ),
+            children: (
+              <>
+                {number('attemptsPerSecond', 0.1, 10000, 0.1)}
+                {number('attemptBurst', 1, 20000)}
+                {number('accessMaxRequests', 1, 65536)}
+                <Divider>{label('defaultsForClients')}</Divider>
+                {userPolicy(`${prefix}.userPolicy`)}
+                <Alert type="info" description={label('nativeQuota')} />
+                {policies.fields.map((row, index) => (
+                  <div key={row.id}>
+                    <Divider />
+                    <FormField
+                      name={`${prefix}.userPolicies.${index}.email`}
+                      label={t('pages.clients.email')}
+                    >
+                      <Select
+                        showSearch
+                        options={(clients ?? []).flatMap(({ email }) =>
+                          email
+                            ? [
+                                {
+                                  value: email,
+                                  label: email,
+                                  disabled: options?.userPolicies?.some(
+                                    (policy: { email: string }, i: number) =>
+                                      i !== index && policy.email === email,
+                                  ),
+                                },
+                              ]
+                            : [],
+                        )}
+                      />
+                    </FormField>
+                    {userPolicy(`${prefix}.userPolicies.${index}`)}
+                    <Button onClick={() => policies.remove(index)}>{t('delete')}</Button>
+                  </div>
+                ))}
+                <Button
+                  onClick={() => {
+                    const used = new Set(
+                      (getValues(`${prefix}.userPolicies`) ?? []).map(
+                        (policy: { email: string }) => policy.email,
+                      ),
+                    );
+                    const email = clients?.find(
+                      (client) => client.email && !used.has(client.email),
+                    )?.email;
+                    if (email)
+                      policies.append({
+                        ...VetroffUserPolicySchema.parse({}),
+                        ...getValues(`${prefix}.userPolicy`),
+                        email,
+                      });
+                  }}
+                  disabled={
+                    !clients?.some((client) => client.email) ||
+                    policies.fields.length >= clients.length
+                  }
+                >
+                  {label('addPolicy')}
+                </Button>
+              </>
+            ),
+          },
+        ]}
+      />
+    </Flex>
+  );
+}

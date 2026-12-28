@@ -14,21 +14,22 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/SawaMEN/3x-ui/v3/internal/amneziawg"
+	"github.com/SawaMEN/3x-ui/v3/internal/coremodel"
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
 	"github.com/SawaMEN/3x-ui/v3/internal/mtproto"
+	"github.com/SawaMEN/3x-ui/v3/internal/sidecartraffic"
 	"github.com/SawaMEN/3x-ui/v3/internal/tuic"
 	"github.com/SawaMEN/3x-ui/v3/internal/util/common"
-	"github.com/SawaMEN/3x-ui/v3/internal/util/netsafe"
-	wgutil "github.com/SawaMEN/3x-ui/v3/internal/util/wireguard"
-	"github.com/SawaMEN/3x-ui/v3/internal/xray"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/util/netsafe"
+	wgutil "github.com/SawaMEN/3x-ui/v3/internal/util/wireguard"
 )
 
 type InboundService struct {
@@ -366,20 +367,23 @@ func (s *InboundService) annotateFallbackParents(db *gorm.DB, inbounds []*model.
 }
 
 type InboundOption struct {
-	Id             int    `json:"id" example:"1"`
-	Remark         string `json:"remark" example:"VLESS-443"`
-	Tag            string `json:"tag" example:"in-443-tcp"`
-	Protocol       string `json:"protocol" example:"vless"`
-	Port           int    `json:"port" example:"443"`
-	Enable         bool   `json:"enable" example:"true"`
-	Network        string `json:"network,omitempty"`
-	Security       string `json:"security,omitempty"`
-	TlsFlowCapable bool   `json:"tlsFlowCapable" example:"true"`
-	SsMethod       string `json:"ssMethod"`
-	WgPublicKey    string `json:"wgPublicKey,omitempty"`
-	WgMtu          int    `json:"wgMtu,omitempty"`
-	WgDns          string `json:"wgDns,omitempty"`
-	MtprotoDomain  string `json:"mtprotoDomain,omitempty"`
+	SharedIngressSNI   string `json:"sharedIngressSni,omitempty"`
+	SharedIngressError string `json:"sharedIngressError,omitempty"`
+	UDP443             bool   `json:"udp443,omitempty"`
+	Id                 int    `json:"id" example:"1"`
+	Remark             string `json:"remark" example:"VLESS-443"`
+	Tag                string `json:"tag" example:"in-443-tcp"`
+	Protocol           string `json:"protocol" example:"vless"`
+	Port               int    `json:"port" example:"443"`
+	Enable             bool   `json:"enable" example:"true"`
+	Network            string `json:"network,omitempty"`
+	Security           string `json:"security,omitempty"`
+	TlsFlowCapable     bool   `json:"tlsFlowCapable" example:"true"`
+	SsMethod           string `json:"ssMethod"`
+	WgPublicKey        string `json:"wgPublicKey,omitempty"`
+	WgMtu              int    `json:"wgMtu,omitempty"`
+	WgDns              string `json:"wgDns,omitempty"`
+	MtprotoDomain      string `json:"mtprotoDomain,omitempty"`
 	// AwgServer carries the full AmneziaWG server block (keys, subnet,
 	// obfuscation params) so the clients page can render a downloadable
 	// per-client .conf without a second round trip.
@@ -431,35 +435,74 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 	for _, r := range rows {
 		wgPublicKey, wgMtu, wgDns := inboundWireguardHints(r.Protocol, r.Settings)
 		netHint, secHint := inboundStreamHints(r.Protocol, r.StreamSettings, r.Settings)
+		// Native TLS settings do not use streamSettings. Expose the actual
+		// TCP/SNI eligibility to the WEB ingress selector without exposing keys.
+		switch model.Protocol(r.Protocol) {
+		case model.VetroffProxy, model.AnyTLS, model.TrustTunnel, model.MASQUE, model.ShadowTLS:
+			candidate := &model.Inbound{Protocol: model.Protocol(r.Protocol), Settings: r.Settings}
+			if _, err := telemtIngressNativeTLS(candidate); err == nil && model.ShadowTLSTransport(r.Settings) == nil {
+				netHint, secHint = "tcp", "tls"
+			} else {
+				secHint = ""
+			}
+		}
 		shareAddrStrategy := r.ShareAddrStrategy
 		if shareAddrStrategy == "node" {
 			shareAddrStrategy = ""
 		}
+		// Use the same validator as preflight. For node options, eligibility is
+		// a preview relative to the hosting node; its own panel validates again.
+		candidate := &model.Inbound{Id: r.Id, Protocol: model.Protocol(r.Protocol), Enable: r.Enable, Listen: r.Listen, Port: r.Port, StreamSettings: r.StreamSettings, Settings: r.Settings}
+		sni, ingressErr := telemtIngressOptionSNI(candidate)
+		ingressError := ""
+		if ingressErr != nil {
+			ingressError = ingressErr.Error()
+		}
 		out = append(out, InboundOption{
-			Id:                r.Id,
-			Remark:            r.Remark,
-			Tag:               r.Tag,
-			Protocol:          r.Protocol,
-			Port:              r.Port,
-			Enable:            r.Enable,
-			Network:           netHint,
-			Security:          secHint,
-			TlsFlowCapable:    !r.DisableFlow && inboundCanEnableTlsFlow(r.Protocol, r.StreamSettings, r.Settings),
-			SsMethod:          inboundShadowsocksMethod(r.Protocol, r.Settings),
-			WgPublicKey:       wgPublicKey,
-			WgMtu:             wgMtu,
-			WgDns:             wgDns,
-			MtprotoDomain:     inboundMtprotoDomain(r.Protocol, r.Settings),
-			AwgServer:         inboundAmneziaWGServer(r.Protocol, r.Settings),
-			TuicServer:        inboundTuicServer(r.Protocol, r.Settings),
-			NodeId:            r.NodeId,
-			NodeAddress:       r.NodeAddress,
-			Listen:            r.Listen,
-			ShareAddr:         r.ShareAddr,
-			ShareAddrStrategy: shareAddrStrategy,
+			SharedIngressSNI:   sni,
+			SharedIngressError: ingressError,
+			UDP443:             telemtInboundUsesUDP443(candidate),
+			Id:                 r.Id,
+			Remark:             r.Remark,
+			Tag:                r.Tag,
+			Protocol:           r.Protocol,
+			Port:               r.Port,
+			Enable:             r.Enable,
+			Network:            netHint,
+			Security:           secHint,
+			TlsFlowCapable:     !r.DisableFlow && inboundCanEnableTlsFlow(r.Protocol, r.StreamSettings, r.Settings),
+			SsMethod:           inboundShadowsocksMethod(r.Protocol, r.Settings),
+			WgPublicKey:        wgPublicKey,
+			WgMtu:              wgMtu,
+			WgDns:              wgDns,
+			MtprotoDomain:      inboundMtprotoDomain(r.Protocol, r.Settings),
+			AwgServer:          inboundAmneziaWGServer(r.Protocol, r.Settings),
+			TuicServer:         inboundTuicServer(r.Protocol, r.Settings),
+			NodeId:             r.NodeId,
+			NodeAddress:        r.NodeAddress,
+			Listen:             r.Listen,
+			ShareAddr:          r.ShareAddr,
+			ShareAddrStrategy:  shareAddrStrategy,
 		})
 	}
 	return out, nil
+}
+
+// The picker includes eligible TCP 443 listeners before relocation. The
+// actual migration plan still checks dependencies, conflicts and client probes.
+func telemtIngressOptionSNI(inbound *model.Inbound) (string, error) {
+	sni, _, _, _, err := telemtIngressProxyEndpoint(inbound, "")
+	if err == nil || inbound == nil || inbound.Port != 443 {
+		return sni, err
+	}
+	move, relevant := telemtVPNMigrationCandidate(*inbound, "", nil)
+	if relevant && move.Reason == "" {
+		return move.SNI, nil
+	}
+	if relevant && move.Reason != "" {
+		return "", fmt.Errorf("VPN migration: %s", move.Reason)
+	}
+	return "", err
 }
 
 func inboundStreamHints(protocol string, streamSettings string, settings string) (string, string) {
@@ -550,15 +593,22 @@ func inboundTuicServer(protocol string, settings string) *tuic.TuicServerSetting
 	if protocol != string(model.TUIC) || strings.TrimSpace(settings) == "" {
 		return nil
 	}
-	var parsed struct {
-		Server *tuic.TuicServerSettings `json:"server"`
-	}
-	if err := json.Unmarshal([]byte(settings), &parsed); err != nil || parsed.Server == nil {
+	inst, ok := tuic.InstanceFromInbound(&model.Inbound{Protocol: model.TUIC, Settings: settings})
+	if !ok {
 		return nil
 	}
-	redacted := *parsed.Server
-	redacted.PrivateKey = ""
-	return &redacted
+	return &tuic.TuicServerSettings{
+		Certificate:           inst.Certificate,
+		CongestionControl:     inst.CongestionControl,
+		ALPN:                  inst.ALPN,
+		UDPRelayMode:          inst.UDPRelayMode,
+		ZeroRTTHandshake:      inst.ZeroRTTHandshake,
+		LogLevel:              inst.LogLevel,
+		MaxIdleTime:           inst.MaxIdleTime,
+		AuthenticationTimeout: inst.AuthenticationTimeout,
+		MaxUdpRelayPacketSize: inst.MaxUdpRelayPacketSize,
+		SNI:                   inst.SNI,
+	}
 }
 
 // inboundMtprotoDomain returns the inbound-level FakeTLS default domain, used by
@@ -685,17 +735,9 @@ func (s *InboundService) emailSubIDsForClients(clients []model.Client) (map[stri
 // "network" — are canonicalized to "network", which every panel reader (link
 // generation, port-conflict detection, flow eligibility) keys on.
 func (s *InboundService) normalizeStreamSettings(inbound *model.Inbound) {
-	protocolsWithStream := map[model.Protocol]bool{
-		model.VMESS:       true,
-		model.VLESS:       true,
-		model.Trojan:      true,
-		model.Shadowsocks: true,
-		model.Hysteria:    true,
-		model.WireGuard:   true,
-		model.Tunnel:      true,
-	}
-
-	if !protocolsWithStream[inbound.Protocol] {
+	switch inbound.Protocol {
+	case model.VMESS, model.VLESS, model.Trojan, model.Shadowsocks, model.Hysteria, model.WireGuard, model.Tunnel:
+	default:
 		inbound.StreamSettings = ""
 		return
 	}
@@ -1033,7 +1075,7 @@ func (s *InboundService) normalizeMtprotoSecret(inbound *model.Inbound) {
 // mtprotoRoutesThroughXray reports whether an mtproto inbound is configured to
 // egress through the core's router (the loopback SOCKS bridge in §xray.go).
 func mtprotoRoutesThroughXray(inbound *model.Inbound) bool {
-	if inbound == nil || inbound.Protocol != model.MTProto {
+	if inbound == nil || inbound.Protocol != model.MTProto || mtproto.WebProxyInbound(inbound) {
 		return false
 	}
 	var parsed struct {
@@ -1088,28 +1130,65 @@ func (s *InboundService) normalizeMtprotoXrayPort(inbound *model.Inbound, oldSet
 	}
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(inbound.Settings), &parsed); err != nil || parsed == nil {
-		return nil
+		return mtproto.ValidateSettings(inbound.Settings)
 	}
 	routed, _ := parsed["routeThroughXray"].(bool)
-	if !routed {
-		_, hadPort := parsed["routeXrayPort"]
-		_, hadTag := parsed["outboundTag"]
-		if !hadPort && !hadTag {
-			return nil
-		}
+	primary, _ := parsed["outboundTag"].(string)
+	_, hadPort := parsed["routeXrayPort"]
+	_, hadTag := parsed["outboundTag"]
+	_, hadFallbacks := parsed["fallbackOutboundTags"]
+	removeBridge := !routed && (hadPort || hadTag)
+	removeFallbacks := hadFallbacks && (!routed || strings.TrimSpace(primary) == "")
+	if removeBridge {
 		delete(parsed, "routeXrayPort")
 		delete(parsed, "outboundTag")
-		if bs, err := json.MarshalIndent(parsed, "", "  "); err == nil {
-			inbound.Settings = string(bs)
-		} else {
-			logger.Warning("mtproto: failed to marshal settings after disabling routing:", err)
+	}
+	if removeFallbacks {
+		delete(parsed, "fallbackOutboundTags")
+	}
+	settings := inbound.Settings
+	if removeBridge || removeFallbacks {
+		bs, err := json.MarshalIndent(parsed, "", "  ")
+		if err != nil {
+			return err
 		}
+		settings = string(bs)
+	}
+	if err := mtproto.ValidateSettings(settings); err != nil {
+		return err
+	}
+	inbound.Settings = settings
+	if !routed || mtproto.WebProxyInbound(inbound) {
 		return nil
+	}
+	if raw, ok := parsed["fallbackOutboundTags"].([]any); ok && len(raw) > 0 {
+		coreType, err := s.coreTypeForInbound(inbound)
+		if err != nil {
+			return err
+		}
+		if !IsNativeCore(coreType) {
+			return fmt.Errorf("MTProto fallback outbounds require a Sing-box core, got %q", coreType)
+		}
 	}
 
 	// Prefer the already-stored port (carried across edits), then any value the
 	// client sent, then allocate a fresh one.
 	port := parseRouteXrayPort(oldSettings)
+	if inbound.NodeID != nil {
+		// The port is free or taken on the node's host, not here: the node's own
+		// panel allocates it, and node sync brings its choice back as oldSettings.
+		if port <= 0 {
+			delete(parsed, "routeXrayPort")
+		} else {
+			parsed["routeXrayPort"] = port
+		}
+		bs, err := json.MarshalIndent(parsed, "", "  ")
+		if err != nil {
+			return common.NewError("mtproto: could not persist the Xray egress port:", err)
+		}
+		inbound.Settings = string(bs)
+		return nil
+	}
 	if port <= 0 {
 		port = settingsRouteXrayPort(parsed)
 	}
@@ -1137,11 +1216,21 @@ func (s *InboundService) normalizeMtprotoXrayPort(inbound *model.Inbound, oldSet
 // then saves the inbound to the database and optionally adds it to the running Xray instance.
 // Returns the created inbound, whether Xray needs restart, and any error.
 func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, bool, error) {
+	defer InvalidateSubData()
+	defer beginLocalConfigBatch()()
 	inbound.Id = 0
+	if err := normalizeTuicSettings(inbound); err != nil {
+		return inbound, false, err
+	}
 	legacyShareAddr := legacyMtprotoShareAddr(inbound)
 	inbound.TrafficResetDay = normalizeTrafficResetDay(inbound.TrafficResetDay)
 	// Normalize streamSettings based on protocol
 	s.normalizeStreamSettings(inbound)
+	// Check the requested host before generating credentials or saving anything.
+	// NodeID selects the node's core; a local row uses this panel's selection.
+	if err := validateInboundRuntimeTarget(inbound); err != nil {
+		return inbound, false, err
+	}
 	if err := validateShadowTLSTransport(inbound); err != nil {
 		return inbound, false, err
 	}
@@ -1150,11 +1239,7 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 	if shadowTLSErr != nil {
 		return inbound, false, shadowTLSErr
 	}
-	// Validate against the actual destination. For a centrally managed node
-	// inbound, NodeID selects that node's configured/running core; for a local
-	// inbound (including a payload received through node sync, where NodeID is
-	// stripped on the wire) this resolves to the local selected core.
-	if err := validateInboundRuntimeProtocol(inbound.Protocol, inbound); err != nil {
+	if err := ValidateMtprotoWebInbound(inbound); err != nil {
 		return inbound, false, err
 	}
 	if !s.FromNodeSync {
@@ -1176,7 +1261,7 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 			return inbound, false, keyErr
 		}
 	}
-	if err := s.normalizeMtprotoXrayPort(inbound, ""); err != nil {
+	if err := s.prepareMtprotoRouting(inbound, ""); err != nil {
 		return inbound, false, err
 	}
 	if err := s.normalizeAmneziaWGSettings(inbound, ""); err != nil {
@@ -1185,8 +1270,10 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 	if err := prepareExternalVPN(inbound, ""); err != nil {
 		return inbound, false, err
 	}
-	if inbound.NodeID != nil && !isNodeEligibleProtocol(inbound.Protocol) {
-		return inbound, false, common.NewErrorf("%s inbounds cannot be assigned to a node", inbound.Protocol)
+	if inbound.NodeID != nil {
+		if err := checkNodeCanHostProtocol(database.GetDB(), *inbound.NodeID, inbound.Protocol); err != nil {
+			return inbound, false, err
+		}
 	}
 	inbound.SubSortIndex = normalizeSubSortIndex(inbound.SubSortIndex)
 	if err := normalizeInboundShareAddressStrict(inbound); err != nil {
@@ -1295,7 +1382,7 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 			if client.Email == "" {
 				return inbound, false, common.NewError("empty client email")
 			}
-		case "naive", "mieru", "anytls", "shadowtls":
+		case "masque", "naive", "mieru", "anytls", "shadowtls":
 			if client.Email == "" {
 				return inbound, false, common.NewError("empty client email")
 			}
@@ -1327,6 +1414,13 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		if err := tx.Omit("ClientStats").Save(inbound).Error; err != nil {
 			return err
 		}
+		if inbound.NodeID == nil {
+			if conflict, err := checkRoutedSidecarRelayConflict(tx, inbound, inbound.Id); err != nil {
+				return err
+			} else if conflict != nil {
+				return common.NewError(conflict.String())
+			}
+		}
 		// The relay port is derived from the id, only known after Save, and only a
 		// local row owns one: checkPortConflictTx ran no relay check with ignoreId==0.
 		if inbound.NodeID == nil && inbound.Protocol == model.AmneziaWG {
@@ -1351,6 +1445,25 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 			// so the ports it now derives were never in the guard's context.
 			if aErr := s.checkAmneziaWGForwardedPorts(tx, inbound.Settings); aErr != nil {
 				return aErr
+			}
+		}
+		if inbound.NodeID == nil && inbound.Protocol == model.TUIC {
+			if self := tuicSocksSelfConflict(inbound, inbound.Id); self != "" {
+				return common.NewError(self)
+			}
+			conflict, cErr := checkTuicSocksRelayCollision(tx, inbound.Id)
+			if cErr != nil {
+				return cErr
+			}
+			if conflict != nil {
+				return common.NewError(conflict.String())
+			}
+			conflict, cErr = checkTuicSocksReverseConflict(tx, inbound.Id)
+			if cErr != nil {
+				return cErr
+			}
+			if conflict != nil {
+				return common.NewError(conflict.String())
 			}
 		}
 		// Emails seeded here (import's ClientStats, e.g. the controller's forced
@@ -1399,10 +1512,10 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		if inbound.Enable && (isXrayManagedProtocol(inbound.Protocol) ||
 			inbound.Protocol == model.MTProto ||
 			inbound.Protocol == model.TUIC ||
-			inbound.Protocol == model.Pingtunnel || inbound.Protocol == model.TrustTunnel ||
+			inbound.Protocol == model.Pingtunnel || inbound.Protocol == model.TrustTunnel || inbound.Protocol == model.FPTN || inbound.Protocol == model.VetroffProxy || inbound.Protocol == model.OpenFlux ||
 			inbound.Protocol == model.AmneziaWG ||
 			inbound.Protocol == model.NaiveProxy ||
-			inbound.Protocol == model.AnyTLS ||
+			inbound.Protocol == model.MASQUE || inbound.Protocol == model.Snell || inbound.Protocol == model.AnyTLS ||
 			inbound.Protocol == model.ShadowTLS) {
 			if inbound.NodeID != nil {
 				markDirty = true
@@ -1448,6 +1561,7 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 	if postCommitApply != nil {
 		postCommitApply()
 	}
+	scheduleMtprotoWebApply(inbound)
 	if inbound.Protocol == model.Sudoku {
 		if err := RefreshSudokuCredentialsOnInbound(inbound); err != nil {
 			logger.Warning("AddInbound: Sudoku credentials initialization failed:", err)
@@ -1457,7 +1571,7 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 	// A routed mtproto inbound is not an Xray inbound itself, so the runtime
 	// push above only (re)starts the mtg sidecar. The egress SOCKS bridge lives
 	// in the generated config, so force a regen to wire it in.
-	if mtprotoRoutesThroughXray(inbound) {
+	if mtprotoRoutesThroughXray(inbound) || usesCoreSidecarRelay(inbound) {
 		needRestart = true
 	}
 
@@ -1465,6 +1579,8 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 }
 
 func (s *InboundService) DelInbound(id int) (bool, error) {
+	defer InvalidateSubData()
+	defer beginLocalConfigBatch()()
 	needRestart, nodePush, err := s.delInbound(id)
 	if nodePush != nil {
 		nodePush()
@@ -1482,17 +1598,20 @@ func (s *InboundService) delInbound(id int) (bool, func(), error) {
 	var ib model.Inbound
 	loadErr := db.Model(model.Inbound{}).Where("id = ?", id).First(&ib).Error
 	if loadErr == nil {
+		if err := protectSharedIngressDraftInbound(db, &ib, nil); err != nil {
+			return false, nil, err
+		}
 		naiveSingBox := false
-		if ib.Protocol == model.NaiveProxy || ib.Protocol == model.AnyTLS || ib.Protocol == model.ShadowTLS {
+		if ib.Protocol == model.MASQUE || ib.Protocol == model.Snell || ib.Protocol == model.NaiveProxy || ib.Protocol == model.AnyTLS || ib.Protocol == model.ShadowTLS {
 			if core, coreErr := s.coreTypeForInbound(&ib); coreErr == nil {
-				naiveSingBox = core == CoreTypeSingBox
+				naiveSingBox = IsNativeCore(core)
 			}
 		}
 		shouldPushToRuntime := (ib.NodeID != nil || ib.Enable) &&
 			(isXrayManagedProtocol(ib.Protocol) ||
 				ib.Protocol == model.MTProto ||
 				ib.Protocol == model.TUIC ||
-				ib.Protocol == model.Pingtunnel || ib.Protocol == model.TrustTunnel ||
+				ib.Protocol == model.Pingtunnel || ib.Protocol == model.TrustTunnel || ib.Protocol == model.FPTN || ib.Protocol == model.VetroffProxy || ib.Protocol == model.OpenFlux ||
 				ib.Protocol == model.AmneziaWG ||
 				naiveSingBox)
 		if shouldPushToRuntime {
@@ -1537,14 +1656,33 @@ func (s *InboundService) delInbound(id int) (bool, func(), error) {
 		s.cleanupVKTurnProxyInboundPeers(&ib)
 	}
 
-	if err := db.Transaction(func(tx *gorm.DB) error {
+	if err := runSerializedTx(func(tx *gorm.DB) error {
+		if loadErr == nil {
+			if err := protectSharedIngressDraftInbound(tx, &ib, nil); err != nil {
+				return err
+			}
+		}
 		if err := s.clientService.DetachInbound(tx, id); err != nil {
 			return err
+		}
+		if loadErr == nil {
+			// Delete all route references in the same transaction as the inbound,
+			// including its generated node-route destination on either core.
+			changed, err := cleanupDeletedInboundReferencesTx(tx, &ib)
+			if err != nil {
+				return err
+			}
+			if changed {
+				needRestart = true
+			}
+			if err := cleanupManagedNodeRouteClientTx(tx, &ib); err != nil {
+				return err
+			}
 		}
 		if err := tx.Delete(model.Inbound{}, id).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("inbound_id = ?", id).Delete(&model.Host{}).Error; err != nil {
+		if _, err := database.DeleteHosts(tx, "inbound_id = ?", id); err != nil {
 			return err
 		}
 		// Drop the deleted inbound from any sub-balancer that selects it; a
@@ -1573,13 +1711,8 @@ func (s *InboundService) delInbound(id int) (bool, func(), error) {
 	if postCommitApply != nil {
 		postCommitApply()
 	}
-	if loadErr == nil && ib.Tag != "" {
-		if routingChanged, syncErr := (&XraySettingService{}).RemoveInboundTagReferences(ib.Tag); syncErr != nil {
-			logger.Warning("DelInbound: sync routing on inbound delete failed:", syncErr)
-		} else if routingChanged {
-			needRestart = true
-		}
-	}
+	// Routing cleanup was committed with the deleted inbound above, so there
+	// cannot be an intermediate state pointing to its removed cascade.
 	if !database.IsPostgres() {
 		var count int64
 		if err := db.Model(&model.Inbound{}).Count(&count).Error; err != nil {
@@ -1592,9 +1725,10 @@ func (s *InboundService) delInbound(id int) (bool, func(), error) {
 		}
 	}
 	// Drop the egress SOCKS bridge a routed mtproto inbound left in the config.
-	if mtprotoRoutesThroughXray(&ib) {
+	if mtprotoRoutesThroughXray(&ib) || usesCoreSidecarRelay(&ib) {
 		needRestart = true
 	}
+	scheduleMtprotoWebApply(&ib)
 	return needRestart, nodePush, nil
 }
 
@@ -1613,6 +1747,8 @@ type BulkDelInboundReport struct {
 // the rest; the aggregated needRestart is returned so the caller restarts
 // xray at most once.
 func (s *InboundService) DelInbounds(ids []int) (BulkDelInboundResult, bool, error) {
+	defer InvalidateSubData()
+	defer beginLocalConfigBatch()()
 	result := BulkDelInboundResult{}
 	needRestart := false
 	var pushIDs []int
@@ -1665,6 +1801,7 @@ func (s *InboundService) GetInboundDetail(id int) (*model.Inbound, error) {
 // SetInboundSubSortIndex changes only the subscription sort order, so a
 // reorder cannot carry a stale settings/client payload over another edit.
 func (s *InboundService) SetInboundSubSortIndex(id int, index int) error {
+	defer InvalidateSubData()
 	index = normalizeSubSortIndex(index)
 	inbound, err := s.GetInbound(id)
 	if err != nil {
@@ -1711,6 +1848,8 @@ func (s *InboundService) SetInboundSubSortIndex(id int, index int) error {
 }
 
 func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
+	defer InvalidateSubData()
+	defer beginLocalConfigBatch()()
 	inbound, err := s.GetInbound(id)
 	if err != nil {
 		return false, err
@@ -1722,7 +1861,12 @@ func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
 	// Refuse to mark one enabled centrally when its actual runtime cannot run
 	// the protocol; disabling must always remain possible for recovery.
 	if enable {
-		if err := validateInboundRuntimeProtocol(inbound.Protocol, inbound); err != nil {
+		if err := validateInboundRuntimeTarget(inbound); err != nil {
+			return false, err
+		}
+		candidate := *inbound
+		candidate.Enable = true
+		if err := ValidateMtprotoWebInbound(&candidate); err != nil {
 			return false, err
 		}
 	}
@@ -1753,17 +1897,19 @@ func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
 	}
 	inbound.Enable = enable
 
-	if inbound.Protocol == model.NaiveProxy || inbound.Protocol == model.AnyTLS || inbound.Protocol == model.ShadowTLS {
+	scheduleMtprotoWebApply(inbound)
+
+	if inbound.Protocol == model.NaiveProxy || inbound.Protocol == model.MASQUE || inbound.Protocol == model.Snell || inbound.Protocol == model.AnyTLS || inbound.Protocol == model.ShadowTLS {
 		core, coreErr := s.coreTypeForInbound(inbound)
 		if coreErr != nil {
 			return false, coreErr
 		}
-		if core != CoreTypeSingBox {
+		if !IsNativeCore(core) {
 			return false, nil
 		}
 	}
 
-	needRestart := false
+	needRestart := usesCoreSidecarRelay(inbound)
 	rt, push, _, perr := s.nodePushPlan(inbound)
 	if perr != nil {
 		return false, perr
@@ -1791,6 +1937,12 @@ func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
 		return true, nil
 	}
 
+	if rtUsesNativeConfig(rt) && !isLocalSidecarInbound(inbound.Protocol) {
+		if err := rt.UpdateInbound(context.Background(), inbound, inbound); err != nil {
+			return true, nil
+		}
+		return needRestart, nil
+	}
 	if err := rt.DelInbound(context.Background(), inbound); err != nil &&
 		!strings.Contains(err.Error(), "not found") {
 		logger.Debug("SetInboundEnable: DelInbound on", rt.Name(), "failed:", err)
@@ -1813,6 +1965,8 @@ func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
 }
 
 func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, bool, error) {
+	defer InvalidateSubData()
+	defer beginLocalConfigBatch()()
 	legacyShareAddr := legacyMtprotoShareAddr(inbound)
 	inbound.TrafficResetDay = normalizeTrafficResetDay(inbound.TrafficResetDay)
 	// Normalize streamSettings based on protocol
@@ -1830,6 +1984,17 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	if err != nil {
 		return inbound, false, err
 	}
+	// Keep node ownership authoritative before protocol validation and port allocation.
+	inbound.NodeID = oldInbound.NodeID
+	if trustTunnelSeparateUDPListener(oldInbound) != nil && (inbound.Protocol != oldInbound.Protocol || inbound.Port != oldInbound.Port || inbound.Listen != oldInbound.Listen) {
+		return inbound, false, fmt.Errorf("return the shared HTTPS migration before editing the TrustTunnel listener")
+	}
+	if err := ValidateMtprotoWebInbound(inbound); err != nil {
+		return inbound, false, err
+	}
+	if err := normalizeTuicSettings(inbound); err != nil {
+		return inbound, false, err
+	}
 	if err := validateShadowTLSTransport(inbound); err != nil {
 		return inbound, false, err
 	}
@@ -1843,7 +2008,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 			return inbound, false, err
 		}
 	}
-	if err := validateInboundRuntimeProtocol(inbound.Protocol, oldInbound); err != nil {
+	if err := validateInboundRuntimeTarget(inbound); err != nil {
 		return inbound, false, err
 	}
 	if err := s.normalizeAmneziaWGSettings(inbound, oldInbound.Settings); err != nil {
@@ -1881,7 +2046,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 			}
 		}
 	}
-	if inbound.Protocol == model.NaiveProxy || inbound.Protocol == model.AnyTLS || inbound.Protocol == model.ShadowTLS || inbound.Protocol == model.Mieru {
+	if inbound.Protocol == model.NaiveProxy || inbound.Protocol == model.MASQUE || inbound.Protocol == model.Snell || inbound.Protocol == model.AnyTLS || inbound.Protocol == model.ShadowTLS || inbound.Protocol == model.Mieru {
 		for _, client := range clients {
 			if client.Email == "" {
 				return inbound, false, common.NewError("empty client email")
@@ -1901,13 +2066,12 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 			}
 		}
 	}
-	// Restore the stored NodeID before the port-conflict check so a node inbound
-	// stays scoped to its own node (the payload's nodeId is unreliable, often absent).
-	inbound.NodeID = oldInbound.NodeID
 	// The node assignment is the stored one, so only a protocol change can
 	// introduce one; a row adopted from a node keeps the protocol it arrived with.
-	if inbound.NodeID != nil && inbound.Protocol != oldInbound.Protocol && !isNodeEligibleProtocol(inbound.Protocol) {
-		return inbound, false, common.NewErrorf("%s inbounds cannot be assigned to a node", inbound.Protocol)
+	if inbound.NodeID != nil && inbound.Protocol != oldInbound.Protocol {
+		if err := checkNodeCanHostProtocol(database.GetDB(), *inbound.NodeID, inbound.Protocol); err != nil {
+			return inbound, false, err
+		}
 	}
 
 	// Capture the pre-edit protocol and routing state before oldInbound is
@@ -1915,7 +2079,8 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	// inbound keeps a stable egress port (reusing the one already stored).
 	oldProtocol := oldInbound.Protocol
 	oldRoutedMtproto := mtprotoRoutesThroughXray(oldInbound)
-	if err := s.normalizeMtprotoXrayPort(inbound, oldInbound.Settings); err != nil {
+	oldRoutedSidecar := usesCoreSidecarRelay(oldInbound)
+	if err := s.prepareMtprotoRouting(inbound, oldInbound.Settings); err != nil {
 		return inbound, false, err
 	}
 
@@ -1936,12 +2101,59 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	var postCommitApply func()
 
 	txErr := runSerializedTx(func(tx *gorm.DB) error {
+		var current model.Inbound
+		if err := tx.First(&current, inbound.Id).Error; err != nil {
+			return err
+		}
+		if current.Protocol == model.MTProto || oldInbound.Protocol == model.MTProto {
+			journal, err := loadTelemtVPNMigration(tx)
+			if err != nil {
+				return err
+			}
+			if journal != nil && journal.ManagedInboundID == current.Id {
+				if mtprotoWebMigrationDraft(oldInbound) || inbound.Protocol != model.MTProto ||
+					inbound.Listen != current.Listen || inbound.Port != current.Port || inbound.Enable != current.Enable {
+					return fmt.Errorf("return the managed WEB migration before changing its listener")
+				}
+				oldWeb, err := mtprotoWebForInbound(&current)
+				if err != nil {
+					return err
+				}
+				newWeb, err := mtprotoWebForInbound(inbound)
+				if err != nil {
+					return err
+				}
+				if !newWeb.Enabled || newWeb.MigrationDraft || !telemtWebIngressEqual(oldWeb.SharedIngress, newWeb.SharedIngress) {
+					return fmt.Errorf("return the managed WEB migration before changing shared ingress routes")
+				}
+			}
+			if mtprotoWebMigrationDraft(oldInbound) != mtprotoWebMigrationDraft(&current) {
+				return fmt.Errorf("MTProto migration changed; reopen the inbound editor")
+			}
+		}
+		// The preview may have been applied or rolled back while the editor
+		// was open. Do not overwrite the migration-owned listener with stale
+		// settings, even when the requested port happens to be free.
+		if oldInbound.Protocol == model.TrustTunnel || current.Protocol == model.TrustTunnel {
+			oldUDP, currentUDP := trustTunnelSeparateUDPListener(oldInbound), trustTunnelSeparateUDPListener(&current)
+			if (oldUDP == nil) != (currentUDP == nil) ||
+				(oldUDP != nil && currentUDP != nil && (oldUDP.Listen != currentUDP.Listen || oldUDP.Port != currentUDP.Port)) ||
+				((oldUDP != nil || currentUDP != nil) && (oldInbound.Listen != current.Listen || oldInbound.Port != current.Port)) {
+				return fmt.Errorf("TrustTunnel migration changed; reopen the inbound editor")
+			}
+		}
+		if err := protectSharedIngressDraftInbound(tx, &current, inbound); err != nil {
+			return err
+		}
 		conflict, cErr := checkPortConflictTx(tx, inbound, inbound.Id)
 		if cErr != nil {
 			return cErr
 		}
 		if conflict != nil {
 			return common.NewError(conflict.String())
+		}
+		if err := database.SyncHostsFromExternalProxy(tx, inbound.Id, oldInbound.StreamSettings, inbound.StreamSettings); err != nil {
+			return err
 		}
 		if err := s.updateClientTraffics(tx, oldInbound, inbound); err != nil {
 			return err
@@ -2066,16 +2278,16 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		oldInbound.Tag = resolvedTag
 		inbound.Tag = oldInbound.Tag
 
-		localSidecarTransition := oldProtocol == model.MTProto || oldInbound.Protocol == model.MTProto || oldProtocol == model.TUIC || oldInbound.Protocol == model.TUIC || oldProtocol == model.Mieru || oldInbound.Protocol == model.Mieru || oldProtocol == model.Pingtunnel || oldInbound.Protocol == model.Pingtunnel || oldProtocol == model.TrustTunnel || oldInbound.Protocol == model.TrustTunnel
+		localSidecarTransition := oldProtocol == model.MTProto || oldInbound.Protocol == model.MTProto || oldProtocol == model.TUIC || oldInbound.Protocol == model.TUIC || oldProtocol == model.Mieru || oldInbound.Protocol == model.Mieru || oldProtocol == model.Pingtunnel || oldInbound.Protocol == model.Pingtunnel || oldProtocol == model.TrustTunnel || oldInbound.Protocol == model.TrustTunnel || oldProtocol == model.FPTN || oldInbound.Protocol == model.FPTN || oldProtocol == model.VetroffProxy || oldProtocol == model.OpenFlux || oldInbound.Protocol == model.VetroffProxy || oldInbound.Protocol == model.OpenFlux
 		naiveSingBoxRuntime := false
 		if oldProtocol == model.NaiveProxy || oldInbound.Protocol == model.NaiveProxy ||
-			oldProtocol == model.AnyTLS || oldInbound.Protocol == model.AnyTLS ||
+			oldProtocol == model.MASQUE || oldProtocol == model.Snell || oldInbound.Protocol == model.MASQUE || oldInbound.Protocol == model.Snell || oldProtocol == model.AnyTLS || oldInbound.Protocol == model.AnyTLS ||
 			oldProtocol == model.ShadowTLS || oldInbound.Protocol == model.ShadowTLS {
 			core, coreErr := s.coreTypeForInbound(oldInbound)
 			if coreErr != nil {
 				return coreErr
 			}
-			naiveSingBoxRuntime = core == CoreTypeSingBox
+			naiveSingBoxRuntime = IsNativeCore(core)
 		}
 		if oldInbound.NodeID == nil && (isXrayManagedProtocol(oldInbound.Protocol) || localSidecarTransition || naiveSingBoxRuntime) {
 			rt, push, _, perr := s.nodePushPlan(oldInbound)
@@ -2084,17 +2296,17 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 			}
 			if !push {
 				needRestart = true
-			} else if naiveSingBoxRuntime {
+			} else if naiveSingBoxRuntime || (rtUsesNativeConfig(rt) && !isLocalSidecarInbound(oldProtocol) && !isLocalSidecarInbound(oldInbound.Protocol)) {
 				oldSnapshot := *oldInbound
 				oldSnapshot.Tag = tag
 				oldSnapshot.Protocol = oldProtocol
 				payload := oldInbound
 				postCommitApply = func() {
 					if err2 := rt.UpdateInbound(context.Background(), &oldSnapshot, payload); err2 != nil {
-						logger.Debug("Unable to update Naive inbound on", rt.Name(), ":", err2)
+						logger.Debug("Unable to update native inbound on", rt.Name(), ":", err2)
 						needRestart = true
 					} else {
-						logger.Debug("Updated Naive inbound applied on", rt.Name(), ":", oldInbound.Tag)
+						logger.Debug("Updated native inbound applied on", rt.Name(), ":", oldInbound.Tag)
 					}
 				}
 			} else if localSidecarTransition {
@@ -2111,7 +2323,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 						pushable = false
 					}
 				}
-				newProtocolIsSidecar := oldInbound.Protocol == model.MTProto || oldInbound.Protocol == model.TUIC || oldInbound.Protocol == model.Mieru || oldInbound.Protocol == model.Pingtunnel || oldInbound.Protocol == model.TrustTunnel
+				newProtocolIsSidecar := oldInbound.Protocol == model.MTProto || oldInbound.Protocol == model.TUIC || oldInbound.Protocol == model.Mieru || oldInbound.Protocol == model.Pingtunnel || oldInbound.Protocol == model.TrustTunnel || oldInbound.Protocol == model.FPTN || oldInbound.Protocol == model.VetroffProxy || oldInbound.Protocol == model.OpenFlux
 				if pushable {
 					postCommitApply = func() {
 						if err2 := rt.UpdateInbound(context.Background(), &oldSnapshot, payload); err2 == nil {
@@ -2176,7 +2388,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		// (Re)generate the Xray config whenever routing was or is now enabled, so
 		// the egress SOCKS bridge is added, moved, or dropped to match the new
 		// settings.
-		if mtprotoRoutesThroughXray(inbound) || oldRoutedMtproto {
+		if mtprotoRoutesThroughXray(inbound) || oldRoutedMtproto || oldRoutedSidecar || usesCoreSidecarRelay(inbound) {
 			needRestart = true
 		}
 		return nil
@@ -2186,6 +2398,10 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	}
 	if postCommitApply != nil {
 		postCommitApply()
+	}
+	scheduleMtprotoWebApply(inbound)
+	if !mtproto.WebProxyInbound(inbound) {
+		scheduleMtprotoWebApply(oldInbound)
 	}
 	if inbound.Protocol == model.Sudoku {
 		if err := RefreshSudokuCredentialsOnInbound(inbound); err != nil {
@@ -2252,27 +2468,55 @@ func (s *InboundService) buildInboundForLocalRuntime(tx *gorm.DB, inbound *model
 		return nil, err
 	}
 
+	built.RuntimeSourceRevision = sidecartraffic.RevisionOf(inbound)
+
 	settings := map[string]any{}
 	if err := json.Unmarshal([]byte(built.Settings), &settings); err != nil {
 		return nil, err
 	}
 	clients, ok := settings["clients"].([]any)
-	if !ok {
-		return built, nil
-	}
 
-	var clientStats []xray.ClientTraffic
-	if err := tx.Model(xray.ClientTraffic{}).
+	var clientStats []coremodel.ClientTraffic
+	if err := tx.Model(coremodel.ClientTraffic{}).
 		Where("inbound_id = ?", built.Id).
 		Select("email", "enable").
 		Find(&clientStats).Error; err != nil {
 		return nil, err
 	}
 	enableMap := make(map[string]bool, len(clientStats))
+	disabled := make(map[string]struct{})
 	for _, clientTraffic := range clientStats {
 		enableMap[clientTraffic.Email] = clientTraffic.Enable
+		if !clientTraffic.Enable {
+			disabled[clientTraffic.Email] = struct{}{}
+		}
 	}
 
+	built.RuntimeClientRevision = sidecartraffic.DisabledRevision(disabled)
+	if !ok {
+		return built, nil
+	}
+
+	emails := make([]string, 0, len(clients))
+	for _, client := range clients {
+		if c, ok := client.(map[string]any); ok {
+			email, _ := c["email"].(string)
+			if email != "" {
+				emails = append(emails, email)
+			}
+		}
+	}
+
+	trafficIDs := make(map[string]int)
+	if inbound.Protocol == model.TUIC {
+		var rows []coremodel.ClientTraffic
+		if err := tx.Select("id", "email").Where("email IN ?", emails).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			trafficIDs[row.Email] = row.Id
+		}
+	}
 	finalClients := make([]any, 0, len(clients))
 	for _, client := range clients {
 		c, ok := client.(map[string]any)
@@ -2285,6 +2529,12 @@ func (s *InboundService) buildInboundForLocalRuntime(tx *gorm.DB, inbound *model
 		}
 		if manualEnable, ok := c["enable"].(bool); ok && !manualEnable {
 			continue
+		}
+		if inbound.Protocol == model.TUIC {
+			delete(c, "traffic_id")
+			if id := trafficIDs[email]; id > 0 {
+				c["traffic_id"] = id
+			}
 		}
 		finalClients = append(finalClients, c)
 	}
@@ -2342,7 +2592,7 @@ func (s *InboundService) updateClientTraffics(tx *gorm.DB, oldInbound *model.Inb
 		if _, kept := newEmails[email]; kept {
 			continue
 		}
-		stillUsed, err := s.emailUsedByOtherInbounds(email, oldInbound.Id)
+		stillUsed, err := s.emailUsedByOtherInbounds(tx, email, oldInbound.Id)
 		if err != nil {
 			return err
 		}
@@ -2376,10 +2626,10 @@ func (s *InboundService) updateClientTraffics(tx *gorm.DB, oldInbound *model.Inb
 	return nil
 }
 
-func (s *InboundService) GetInboundTags() (string, error) {
+func (s *InboundService) GetInboundTags(userId int) (string, error) {
 	db := database.GetDB()
 	var inboundTags []string
-	err := db.Model(model.Inbound{}).Select("tag").Find(&inboundTags).Error
+	err := db.Model(model.Inbound{}).Where("user_id = ?", userId).Order("sort_order ASC, id ASC").Pluck("tag", &inboundTags).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", err
 	}

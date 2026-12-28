@@ -1,5 +1,6 @@
 import type { NodeRecord } from '@/api/queries/useNodesQuery';
 import type { HostRecord } from '@/schemas/api/host';
+import type { Client, LiveClient } from '../form/protocols/olcrtc/olcrtc';
 
 export interface StreamHints {
   network: string;
@@ -38,6 +39,28 @@ export interface DBInboundRecord extends ProtocolFlags {
   streamSettings: unknown;
 }
 
+export interface OlcRTCInboundRecord extends Omit<DBInboundRecord, 'id'> {
+  id: string;
+  olcRTC: Client;
+  live?: LiveClient;
+  busy: boolean;
+  statusUnknown?: boolean;
+  canEdit: boolean;
+  serviceRunning: boolean;
+}
+
+export type InboundRecord = DBInboundRecord | OlcRTCInboundRecord;
+export type OlcRTCAction =
+  | 'edit'
+  | 'info'
+  | 'qrcode'
+  | 'copy'
+  | 'export'
+  | 'rotate-key'
+  | 'delete'
+  | 'enable'
+  | 'disable';
+
 export interface ClientCountEntry {
   clients: number;
   active: string[];
@@ -68,6 +91,8 @@ export type GeneralAction = 'import' | 'export' | 'subs' | 'resetInbounds';
 
 export interface InboundListProps {
   dbInbounds: DBInboundRecord[];
+  olcRTCInbounds?: OlcRTCInboundRecord[];
+  onOlcRTCAction?: (action: OlcRTCAction, client: OlcRTCInboundRecord) => void;
   clientCount: Record<number, ClientCountEntry>;
   onlineClients: string[];
   lastOnlineMap: Record<string, number>;

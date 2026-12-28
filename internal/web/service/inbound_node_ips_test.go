@@ -2,8 +2,11 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
@@ -28,8 +31,8 @@ func TestRecordLocalClientIps_RoundTripByGuid(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("want 2 entries, got %v", got)
 	}
-	if got[0].IP != "1.1.1.1" { // newest-first ordering
-		t.Fatalf("want newest first, got %v", got)
+	if got[0].IP != "2.2.2.2" || got[0].Timestamp != now-10 || got[1].IP != "1.1.1.1" || got[1].Timestamp != now {
+		t.Fatalf("want ascending timestamps, got %v", got)
 	}
 }
 
@@ -164,5 +167,89 @@ func TestGetClientIpsWithNodes_LabelsNodes(t *testing.T) {
 	}
 	if byIP["2.2.2.2"] != "edge-1" {
 		t.Fatalf("node IP should be labelled edge-1, got %q", byIP["2.2.2.2"])
+	}
+}
+
+func TestConcurrentNodeClientIpMergesPreserveObservations(t *testing.T) {
+	setupClientIpTestDB(t)
+	now := time.Now().Unix()
+	const writers = 8
+	start := make(chan struct{})
+	results := make(chan error, writers)
+	for i := range writers {
+		go func() {
+			<-start
+			results <- upsertNodeClientIps("shared", map[string][]model.ClientIpEntry{
+				"u@x": {{IP: fmt.Sprintf("1.1.1.%d", i+1), Timestamp: now}},
+			})
+		}()
+	}
+	close(start)
+	for range writers {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	trees, err := (&InboundService{}).GetClientIpsByGuid()
+	if err != nil || len(trees["shared"]["u@x"]) != writers {
+		t.Fatalf("concurrent observations lost: %v, err=%v", trees, err)
+	}
+}
+
+func TestClientIpMergeRetainsMaximumTimestamp(t *testing.T) {
+	old := []model.ClientIpEntry{
+		{IP: "1.1.1.1", Timestamp: 100},
+		{IP: "1.1.1.1", Timestamp: 90},
+		{IP: "", Timestamp: 110},
+	}
+	for _, merge := range []func([]model.ClientIpEntry, []model.ClientIpEntry, int64) []model.ClientIpEntry{
+		mergeClientIpEntries,
+		mergeModelClientIpEntries,
+	} {
+		got := merge(old, nil, 80)
+		if len(got) != 1 || got[0].IP != "1.1.1.1" || got[0].Timestamp != 100 {
+			t.Fatalf("invalid merge: %+v", got)
+		}
+	}
+}
+
+func TestNodeClientIpCreateConflictMergesWinner(t *testing.T) {
+	setupClientIpTestDB(t)
+	db := database.GetDB()
+	now := time.Now().Unix()
+	winner, err := model.MarshalClientIpEntries([]model.ClientIpEntry{{IP: "192.0.2.1", Timestamp: now}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const callback = "test:node_ip_create_winner"
+	injected := false
+	if err := db.Callback().Create().Before("gorm:create").Register(callback, func(tx *gorm.DB) {
+		row, ok := tx.Statement.Dest.(*model.NodeClientIp)
+		if injected || tx.Statement.Table != "node_client_ips" || !ok || row.Email != "conflict@x" {
+			return
+		}
+		injected = true
+		if err := tx.Exec("INSERT INTO node_client_ips (node_guid, email, ips) VALUES (?, ?, ?)", row.NodeGuid, row.Email, winner).Error; err != nil {
+			tx.AddError(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Create().Remove(callback) })
+	if err := upsertNodeClientIps("shared", map[string][]model.ClientIpEntry{
+		"conflict@x": {{IP: "192.0.2.2", Timestamp: now + 1}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !injected {
+		t.Fatal("create conflict was not injected")
+	}
+	trees, err := (&InboundService{}).GetClientIpsByGuid()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := trees["shared"]["conflict@x"]
+	if len(got) != 2 || got[0].IP != "192.0.2.1" || got[0].Timestamp != now || got[1].IP != "192.0.2.2" || got[1].Timestamp != now+1 {
+		t.Fatalf("conflicting observations lost: %+v", got)
 	}
 }

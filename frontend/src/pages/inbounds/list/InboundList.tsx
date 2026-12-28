@@ -28,14 +28,28 @@ import {
   HolderOutlined,
 } from '@ant-design/icons';
 
-import { HttpUtil } from '@/utils';
+import { HttpUtil, SizeFormatter } from '@/utils';
 import { activateOnKey } from '@/utils/a11y';
 
 import { buildRowActionsMenu } from './RowActions';
+import {
+  OlcRTCActionsCell,
+  OlcRTCProtocolTags,
+  OlcRTCEnableCell,
+  olcRTCWireSpeed,
+} from './OlcRTCCells';
+import { providerLabel, transportLabel } from '../form/protocols/olcrtc/olcrtc';
 import { useInboundColumns } from './useInboundColumns';
+import { InboundSpeedTag, isActiveSpeed } from './InboundSpeedTag';
 import { buildHostRemarksByInboundId, formatHostRemarksLabel } from './helpers';
 import InboundStatsModal from './InboundStatsModal';
-import type { DBInboundRecord, GeneralAction, InboundListProps, RowAction } from './types';
+import type {
+  DBInboundRecord,
+  GeneralAction,
+  InboundListProps,
+  InboundRecord,
+  RowAction,
+} from './types';
 import './InboundList.css';
 
 function HostRemarksSuffix({ remarks }: { remarks: string[] }) {
@@ -48,8 +62,12 @@ function HostRemarksSuffix({ remarks }: { remarks: string[] }) {
   );
 }
 
+const emptyOlcRTCInbounds: NonNullable<InboundListProps['olcRTCInbounds']> = [];
+
 function InboundList({
   dbInbounds,
+  olcRTCInbounds = emptyOlcRTCInbounds,
+  onOlcRTCAction,
   clientCount,
   lastOnlineMap: _lastOnlineMap,
   inboundSpeed,
@@ -118,10 +136,35 @@ function InboundList({
     });
   }, [dbInbounds, nodeFilter, searchKey, hostRemarksByInboundId]);
 
+  const visibleOlcRTCInbounds = useMemo(() => {
+    if (nodeFilter !== 'all' && nodeFilter !== 0) return [];
+    const q = searchKey.trim().toLowerCase();
+    if (!q) return olcRTCInbounds;
+    return olcRTCInbounds.filter((record) =>
+      [
+        record.protocol,
+        record.remark,
+        record.olcRTC.id,
+        ...record.olcRTC.locations.flatMap((room) => [
+          room.name,
+          room.carrier,
+          providerLabel(room.carrier),
+          room.transport.type,
+          transportLabel(room.transport.type),
+        ]),
+      ].some((value) => value.toLowerCase().includes(q)),
+    );
+  }, [nodeFilter, olcRTCInbounds, searchKey]);
+
+  const visibleRows = useMemo(
+    () => [...visibleInbounds, ...visibleOlcRTCInbounds],
+    [visibleInbounds, visibleOlcRTCInbounds],
+  );
+
   const reorderEnabled =
     nodeFilter === 'all' &&
     searchKey.trim() === '' &&
-    (pageSize <= 0 || visibleInbounds.length <= pageSize);
+    (pageSize <= 0 || visibleRows.length <= pageSize);
 
   const reorderInbound = useCallback(
     async (targetId: number) => {
@@ -159,9 +202,10 @@ function InboundList({
 
   const hasAnyRemark = useMemo(
     () =>
+      olcRTCInbounds.length > 0 ||
       dbInbounds.some((i) => typeof i.remark === 'string' && i.remark.trim() !== '') ||
       dbInbounds.some((i) => (hostRemarksByInboundId.get(i.id)?.length ?? 0) > 0),
-    [dbInbounds, hostRemarksByInboundId],
+    [dbInbounds, olcRTCInbounds, hostRemarksByInboundId],
   );
 
   const hasAnySubSortIndex = useMemo(
@@ -208,6 +252,7 @@ function InboundList({
     trafficDiff,
     onRowAction,
     onSwitchEnable,
+    onOlcRTCAction,
     reorderEnabled,
   });
 
@@ -216,27 +261,31 @@ function InboundList({
     [columns],
   );
 
-  const paginationFor = (rows: DBInboundRecord[]) => {
+  const paginationFor = (rows: InboundRecord[]) => {
     const size = pageSize > 0 ? pageSize : rows.length || 1;
     return { pageSize: size, showSizeChanger: false, hideOnSinglePage: true };
   };
 
   const generalActionsMenu: MenuProps = {
     items: [
-      { key: 'import', icon: <ImportOutlined />, label: t('pages.inbounds.importInbound') },
-      { key: 'export', icon: <ExportOutlined />, label: t('pages.inbounds.export') },
+      {
+        key: 'import',
+        icon: <ImportOutlined aria-hidden />,
+        label: t('pages.inbounds.importInbound'),
+      },
+      { key: 'export', icon: <ExportOutlined aria-hidden />, label: t('pages.inbounds.export') },
       ...(subEnable
         ? [
             {
               key: 'subs',
-              icon: <ExportOutlined />,
+              icon: <ExportOutlined aria-hidden />,
               label: `${t('pages.inbounds.export')} — ${t('pages.settings.subSettings')}`,
             },
           ]
         : []),
       {
         key: 'resetInbounds',
-        icon: <ReloadOutlined />,
+        icon: <ReloadOutlined aria-hidden />,
         label: t('pages.inbounds.resetAllTraffic'),
       },
     ],
@@ -251,7 +300,7 @@ function InboundList({
           <Button
             type="primary"
             onClick={onAddInbound}
-            icon={<PlusOutlined />}
+            icon={<PlusOutlined aria-hidden />}
             aria-label={t('pages.inbounds.addInbound')}
           >
             {!isMobile && t('pages.inbounds.addInbound')}
@@ -259,7 +308,7 @@ function InboundList({
           <Dropdown trigger={['click']} menu={generalActionsMenu}>
             <Button
               type="primary"
-              icon={<MenuOutlined />}
+              icon={<MenuOutlined aria-hidden />}
               aria-label={t('pages.inbounds.generalActions')}
             >
               {!isMobile && t('pages.inbounds.generalActions')}
@@ -281,7 +330,7 @@ function InboundList({
             onChange={(e) => setSearchKey(e.target.value)}
             placeholder={t('search')}
             allowClear
-            prefix={<SearchOutlined />}
+            prefix={<SearchOutlined aria-hidden />}
             style={{ maxWidth: isMobile ? 110 : 200 }}
             aria-label={t('search')}
           />
@@ -297,7 +346,7 @@ function InboundList({
               </Tag>
               <Button
                 danger
-                icon={<DeleteOutlined />}
+                icon={<DeleteOutlined aria-hidden />}
                 onClick={handleBulkDelete}
                 aria-label={t('delete')}
               >
@@ -311,25 +360,27 @@ function InboundList({
       <Space orientation="vertical" style={{ width: '100%' }}>
         {isMobile ? (
           <div className="inbound-cards">
-            {visibleInbounds.length === 0 ? (
+            {visibleRows.length === 0 ? (
               <div className="card-empty">
-                <ImportOutlined style={{ fontSize: 28, opacity: 0.5 }} />
+                <ImportOutlined aria-hidden style={{ fontSize: 28, opacity: 0.5 }} />
                 <div>{t('noData')}</div>
               </div>
             ) : (
               <>
-                <div className="card-bulk-bar">
-                  <Checkbox
-                    checked={allSelected}
-                    indeterminate={someSelected}
-                    onChange={(e) => selectAll(e.target.checked)}
-                  >
-                    {t('pages.inbounds.selectAll')}
-                  </Checkbox>
-                  {selectedRowKeys.length > 0 && (
-                    <span className="bulk-count">{selectedRowKeys.length}</span>
-                  )}
-                </div>
+                {visibleInbounds.length > 0 && (
+                  <div className="card-bulk-bar">
+                    <Checkbox
+                      checked={allSelected}
+                      indeterminate={someSelected}
+                      onChange={(e) => selectAll(e.target.checked)}
+                    >
+                      {t('pages.inbounds.selectAll')}
+                    </Checkbox>
+                    {selectedRowKeys.length > 0 && (
+                      <span className="bulk-count">{selectedRowKeys.length}</span>
+                    )}
+                  </div>
+                )}
                 {visibleInbounds.map((record) => (
                   <div
                     key={record.id}
@@ -381,6 +432,7 @@ function InboundList({
                           />
                         </Tooltip>
                         <Switch
+                          aria-label={t('pages.inbounds.enable')}
                           checked={record.enable}
                           size="small"
                           onChange={(next) => onSwitchEnable(record, next)}
@@ -404,11 +456,39 @@ function InboundList({
                             type="text"
                             size="small"
                             className="row-action-trigger"
-                            icon={<MoreOutlined />}
+                            icon={<MoreOutlined aria-hidden />}
                             aria-label={t('more')}
                           />
                         </Dropdown>
                       </div>
+                    </div>
+                  </div>
+                ))}
+                {visibleOlcRTCInbounds.map((record) => (
+                  <div className="inbound-card" key={record.id}>
+                    <div className="card-head">
+                      <span className="tag-name">
+                        <span className="inbound-remark">{record.remark}</span>
+                      </span>
+                      <div className="card-actions">
+                        <OlcRTCEnableCell record={record} onAction={onOlcRTCAction} />
+                        <OlcRTCActionsCell record={record} onAction={onOlcRTCAction} />
+                      </div>
+                    </div>
+                    <OlcRTCProtocolTags record={record} />
+                    {(() => {
+                      const speed = olcRTCWireSpeed(record);
+                      return isActiveSpeed(speed) ? <InboundSpeedTag speed={speed} /> : null;
+                    })()}
+                    <div className="card-meta">
+                      <Tag>{record.olcRTC.id}</Tag>
+                      <Tag>
+                        {SizeFormatter.sizeFormat(record.up + record.down)} /{' '}
+                        {record.total > 0 ? SizeFormatter.sizeFormat(record.total) : '∞'}
+                      </Tag>
+                      {record.expiryTime > 0 && (
+                        <Tag>{new Date(record.expiryTime).toLocaleDateString()}</Tag>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -418,15 +498,17 @@ function InboundList({
         ) : (
           <Table
             columns={columns}
-            dataSource={visibleInbounds}
+            dataSource={visibleRows}
             rowKey={(r) => r.id}
             rowSelection={{
               selectedRowKeys,
-              onChange: (keys: Key[]) => setSelectedRowKeys(keys as number[]),
+              onChange: (keys: Key[]) =>
+                setSelectedRowKeys(keys.filter((key): key is number => typeof key === 'number')),
+              getCheckboxProps: (record) => ({ disabled: 'olcRTC' in record }),
             }}
-            pagination={paginationFor(visibleInbounds)}
+            pagination={paginationFor(visibleRows)}
             onRow={(record) =>
-              reorderEnabled
+              reorderEnabled && !('olcRTC' in record)
                 ? {
                     draggable: true,
                     className: draggedInboundId === record.id ? 'is-dragged' : undefined,
@@ -452,7 +534,7 @@ function InboundList({
             locale={{
               emptyText: (
                 <div className="card-empty">
-                  <ImportOutlined style={{ fontSize: 32, marginBottom: 8 }} />
+                  <ImportOutlined aria-hidden style={{ fontSize: 32, marginBottom: 8 }} />
                   <div>{t('noData')}</div>
                 </div>
               ),

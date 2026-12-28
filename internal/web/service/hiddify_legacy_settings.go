@@ -9,10 +9,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/SawaMEN/3x-ui/v3/internal/database"
-	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/database"
+	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 )
 
 const hiddifyLegacySubscriptionAliasesSetting = "hiddifyLegacySubscriptionAliases"
@@ -68,31 +69,6 @@ func normalizeHiddifyLegacyDomain(value string) (string, error) {
 		}
 	}
 	return value, nil
-}
-
-// normalizeHiddifyLegacySubscriptionURI keeps migrated Hiddify links on the
-// public HTTPS vhost. Old imports may have persisted the dedicated subscription
-// listener port (for example :2096); that listener is an internal implementation
-// detail for migrated URLs, which must continue to use standard HTTPS/443.
-func normalizeHiddifyLegacySubscriptionURI(value string) string {
-	raw := strings.TrimSpace(value)
-	if raw == "" {
-		return ""
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return raw
-	}
-	host := parsed.Hostname()
-	if host == "" {
-		return raw
-	}
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	parsed.Scheme = "https"
-	parsed.Host = host
-	return parsed.String()
 }
 
 func normalizeHiddifyLegacySubscriptionAlias(alias HiddifyLegacySubscriptionAlias) (HiddifyLegacySubscriptionAlias, error) {
@@ -201,8 +177,8 @@ func (s *SettingService) GetHiddifyLegacySubscriptionAliases() ([]HiddifyLegacyS
 		return nil, fmt.Errorf("decode legacy Hiddify subscription aliases: %w", err)
 	}
 
-	out := make([]HiddifyLegacySubscriptionAlias, 0, len(stored)+1)
-	seenPaths := make(map[string]int, len(stored)+1)
+	out := make([]HiddifyLegacySubscriptionAlias, 0, len(stored))
+	seenPaths := make(map[string]int, len(stored))
 	for _, item := range stored {
 		alias, err := normalizeHiddifyLegacySubscriptionAlias(item)
 		if err != nil || alias.Path == "" {
@@ -381,10 +357,14 @@ func isImportedHiddifyClient(rec model.ClientRecord) bool {
 }
 
 func (s *SettingService) SaveHiddifySubscriptionURL(alias HiddifyLegacySubscriptionAlias, uri string, items []ClientCreatePayload) error {
+	normalized := model.NormalizeHiddifySubURI(uri)
+	if strings.TrimSpace(uri) != "" && normalized == "" {
+		return fmt.Errorf("invalid Hiddify subscription URL")
+	}
 	if err := s.AddHiddifyLegacySubscriptionAlias(alias); err != nil {
 		return err
 	}
-	uri = normalizeHiddifyLegacySubscriptionURI(uri)
+	uri = normalized
 	if uri == "" {
 		return nil
 	}
@@ -411,28 +391,59 @@ func (s *SettingService) SaveHiddifySubscriptionURL(alias HiddifyLegacySubscript
 
 func (s *SettingService) GetHiddifySubscriptionURIs() (map[string]string, error) {
 	var records []model.ClientRecord
-	if err := database.GetDB().Model(&model.ClientRecord{}).Select("sub_id", "hiddify_sub_uri").Where("hiddify_sub_uri <> ?", "").Find(&records).Error; err != nil {
+	if err := database.GetDB().Model(&model.ClientRecord{}).Select("sub_id", "hiddify_sub_uri").Where("hiddify_sub_uri <> ?", "").Order("id").Find(&records).Error; err != nil {
 		return nil, err
 	}
 	urls := make(map[string]string, len(records))
 	for _, rec := range records {
-		if rec.SubID != "" {
-			urls[rec.SubID] = normalizeHiddifyLegacySubscriptionURI(rec.HiddifySubURI)
+		if rec.SubID == "" {
+			continue
+		}
+		if rec.HiddifySubURI == "" {
+			delete(urls, rec.SubID)
+		} else {
+			urls[rec.SubID] = rec.HiddifySubURI
 		}
 	}
 	return urls, nil
 }
 
-func (s *SettingService) IsHiddifySubscriptionPath(subID, requestPath string) bool {
-	var rec model.ClientRecord
-	if err := database.GetDB().Select("hiddify_sub_uri").Where("sub_id = ? AND hiddify_sub_uri <> ?", subID, "").First(&rec).Error; err != nil {
-		return false
+// HiddifySubscriptionBase resolves the same legacy address used by the client
+// card without loading the full subscription URL map on the public page.
+func (s *SettingService) HiddifySubscriptionBase(subID string) (string, error) {
+	var record model.ClientRecord
+	err := database.GetDB().Select("hiddify_sub_uri").
+		Where("sub_id = ? AND hiddify_sub_uri <> ?", subID, "").
+		Order("id DESC").Take(&record).Error
+	if database.IsNotFound(err) {
+		return "", nil
 	}
-	uri, err := url.Parse(rec.HiddifySubURI)
 	if err != nil {
+		return "", err
+	}
+	return record.HiddifySubURI, nil
+}
+
+func (s *SettingService) IsHiddifySubscriptionPath(subID, requestPath string) bool {
+	if subID == "" {
 		return false
 	}
-	return strings.HasPrefix(requestPath, strings.TrimSuffix(uri.Path, "/")+"/")
+	var bases []string
+	if err := database.GetDB().Model(&model.ClientRecord{}).
+		Where("sub_id = ? AND hiddify_sub_uri <> ?", subID, "").
+		Distinct("hiddify_sub_uri").Pluck("hiddify_sub_uri", &bases).Error; err != nil {
+		return false
+	}
+	for _, base := range bases {
+		uri, err := url.Parse(model.NormalizeHiddifySubURI(base))
+		if err != nil || uri.Host == "" {
+			continue
+		}
+		if strings.HasPrefix(requestPath, uri.Path) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *SettingService) saveHiddifyLegacySubscriptionAliases(aliases []HiddifyLegacySubscriptionAlias) error {
@@ -444,8 +455,8 @@ func (s *SettingService) saveHiddifyLegacySubscriptionAliases(aliases []HiddifyL
 }
 
 func mergeHiddifyDomains(left, right []string) []string {
-	seen := make(map[string]struct{}, len(left)+len(right))
-	out := make([]string, 0, len(left)+len(right))
+	seen := make(map[string]struct{}, len(left))
+	out := make([]string, 0, len(left))
 	for _, list := range [][]string{left, right} {
 		for _, value := range list {
 			domain, err := normalizeHiddifyLegacyDomain(value)

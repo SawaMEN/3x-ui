@@ -33,7 +33,7 @@ func getGitHubReleaseVersions(repo string) ([]string, error) {
 
 	// Check HTTP status code - GitHub API returns object instead of array on error
 	if resp.StatusCode != http.StatusOK {
-		bodyBytes, _ := io.ReadAll(resp.Body)
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		var errorResponse struct {
 			Message string `json:"message"`
 		}
@@ -44,7 +44,7 @@ func getGitHubReleaseVersions(repo string) ([]string, error) {
 	}
 
 	var releases []Release
-	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+	if err := decodeReleaseMetadata(resp.Body, &releases); err != nil {
 		return nil, err
 	}
 
@@ -110,13 +110,20 @@ func (s *ServerService) GetVKTurnProxyLogs(count string, level string) []string 
 	if err != nil || countInt < 1 {
 		countInt = 20
 	}
+	if countInt > 2000 {
+		countInt = 2000
+	}
 
 	if logs := tailMatchingLogLines(filepath.Join(config.GetLogFolder(), logger.LogFileName), countInt, level, "VKTURN["); len(logs) > 0 {
 		return logs
 	}
 
 	allLogs := logger.GetLogs(2000, level)
-	filtered := make([]string, 0, min(countInt, len(allLogs)))
+	capSize := countInt
+	if capSize > len(allLogs) {
+		capSize = len(allLogs)
+	}
+	filtered := make([]string, 0, capSize)
 	for _, line := range allLogs {
 		if !strings.Contains(line, "VKTURN[") {
 			continue
@@ -137,6 +144,9 @@ func (s *ServerService) GetVKTurnProxyLogs(count string, level string) []string 
 func tailMatchingLogLines(path string, limit int, maxLevel string, needle string) []string {
 	if limit < 1 {
 		return nil
+	}
+	if limit > 2000 {
+		limit = 2000
 	}
 	file, err := os.Open(path)
 	if err != nil {

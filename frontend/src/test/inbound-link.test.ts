@@ -189,6 +189,30 @@ describe('genTrojanLink', () => {
 
 describe('genHysteriaLink', () => {
   const fixtures = fixturesForProtocol('hysteria');
+
+  it('uses native obfs without inheriting legacy Gecko bounds', () => {
+    const [, raw] = fixtures[0];
+    const inbound = InboundSchema.parse({
+      ...raw,
+      streamSettings: {
+        ...(raw.streamSettings as Record<string, unknown>),
+        network: 'hysteria',
+        hysteriaSettings: { version: 2, obfs: { type: 'salamander', password: 'native-secret' } },
+        finalmask: {
+          udp: [
+            { type: 'salamander', settings: { password: 'legacy-secret', packetSize: '512-1200' } },
+          ],
+        },
+      },
+    });
+    const url = new URL(
+      genHysteriaLink({ inbound, address: 'example.test', clientAuth: 'secret' }),
+    );
+    expect(url.searchParams.get('obfs')).toBe('salamander');
+    expect(url.searchParams.get('obfs-password')).toBe('native-secret');
+    expect(url.searchParams.has('minPacketSize')).toBe(false);
+    expect(url.searchParams.has('maxPacketSize')).toBe(false);
+  });
   expect(fixtures.length, 'need at least one hysteria full-inbound fixture').toBeGreaterThan(0);
 
   for (const [name, raw] of fixtures) {
@@ -1091,6 +1115,41 @@ describe('genVlessLink XHTTP extra compatibility', () => {
 });
 
 describe('genTuicLink', () => {
+  it('canonicalizes legacy flat controller values to the Go runtime default', () => {
+    const cases = [
+      { value: '', expected: 'bbr' },
+      { value: ' ', expected: 'bbr' },
+      { value: 'BBR', expected: 'bbr' },
+      { value: ' CuBiC ', expected: 'cubic' },
+      { value: 'reno', expected: 'new_reno' },
+      { value: 'invalid', expected: 'new_reno' },
+    ];
+    for (const { value, expected } of cases) {
+      const inbound = InboundSchema.parse({
+        id: 10,
+        protocol: 'tuic',
+        port: 8443,
+        settings: {
+          congestion_control: value,
+          clients: [
+            {
+              uuid: '11111111-2222-3333-4444-555555555555',
+              password: 'secretpassword',
+              email: 'user@tuic',
+            },
+          ],
+        },
+      });
+      const link = genTuicLink({
+        inbound,
+        address: 'example.com',
+        clientUuid: '11111111-2222-3333-4444-555555555555',
+        clientPassword: 'secretpassword',
+      });
+      expect(new URL(link).searchParams.get('congestion_control')).toBe(expected);
+    }
+  });
+
   it('builds a standard tuic share link with all parameters', () => {
     const inbound = InboundSchema.parse({
       id: 1,
@@ -1237,5 +1296,51 @@ describe('genTuicLink', () => {
     expect(link).toContain('allow_insecure=1');
     expect(link).toContain('#TUIC-Node-US');
     expect(link).not.toContain('#TUIC-Node-US-US');
+  });
+});
+
+describe('XHTTP client tuning in panel links', () => {
+  it('keeps download settings, XMUX and packet-up tuning through a VLESS link', () => {
+    const inbound = InboundSchema.parse({
+      protocol: 'vless',
+      port: 443,
+      settings: { decryption: 'none', clients: [] },
+      streamSettings: {
+        network: 'xhttp',
+        security: 'none',
+        xhttpSettings: {
+          path: '/audit',
+          mode: 'packet-up',
+          scMinPostsIntervalMs: '40-80',
+          uplinkChunkSize: 4096,
+          noGRPCHeader: true,
+          xmux: { maxConcurrency: '8-16' },
+          downloadSettings: {
+            address: 'download.example',
+            port: 443,
+            network: 'xhttp',
+            xhttpSettings: { path: '/audit' },
+          },
+        },
+      },
+    });
+    const link = genVlessLink({
+      inbound,
+      address: 'example.test',
+      port: 443,
+      forceTls: 'same',
+      remark: 'audit',
+      clientId: '11111111-1111-4111-8111-111111111111',
+      flow: '',
+      externalProxy: null,
+    });
+    const extra = JSON.parse(new URL(link).searchParams.get('extra')!);
+    expect(extra).toMatchObject({
+      scMinPostsIntervalMs: '40-80',
+      uplinkChunkSize: 4096,
+      noGRPCHeader: true,
+      xmux: { maxConcurrency: '8-16' },
+      downloadSettings: { address: 'download.example' },
+    });
   });
 });

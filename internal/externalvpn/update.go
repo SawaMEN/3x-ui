@@ -17,15 +17,22 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/config"
+	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/githubrelease"
 )
 
 const maxExternalVPNArchiveSize int64 = 256 << 20
+
+// Stable official tags only; a local patched suffix is not an upstream release.
+var externalStableTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 var (
 	externalVPNHTTPClient     = &http.Client{Timeout: 30 * time.Second}
@@ -34,16 +41,10 @@ var (
 	externalVersionPattern    = regexp.MustCompile(`(?i)\bv?(\d+(?:\.\d+)+(?:[-+][0-9a-z.-]+)?)\b`)
 )
 
-type releaseAsset struct {
-	Name   string `json:"name"`
-	URL    string `json:"browser_download_url"`
-	Digest string `json:"digest"`
-}
-
-type githubRelease struct {
-	TagName string         `json:"tag_name"`
-	Assets  []releaseAsset `json:"assets"`
-}
+type (
+	releaseAsset  = githubrelease.Asset
+	githubRelease = githubrelease.Release
+)
 
 type releaseSpec struct {
 	protocol    model.Protocol
@@ -53,20 +54,37 @@ type releaseSpec struct {
 }
 
 type BinaryStatus struct {
-	Installed       bool   `json:"installed"`
-	Version         string `json:"version"`
-	LatestVersion   string `json:"latestVersion"`
-	UpdateAvailable bool   `json:"updateAvailable"`
-	Error           string `json:"error,omitempty"`
+	Source            string `json:"source,omitempty"`
+	FallbackReason    string `json:"fallbackReason,omitempty"`
+	Supported         bool   `json:"supported"`
+	UnsupportedReason string `json:"unsupportedReason,omitempty"`
+	Installed         bool   `json:"installed"`
+	RealityInstalled  bool   `json:"realityInstalled,omitempty"`
+	Version           string `json:"version"`
+	LatestVersion     string `json:"latestVersion"`
+	UpdateAvailable   bool   `json:"updateAvailable"`
+	Error             string `json:"error,omitempty"`
 }
 
 type UpdateStatus struct {
+	OpenFlux    BinaryStatus `json:"openflux"`
+	Vetroff     BinaryStatus `json:"vetroff"`
+	Hysteria2   BinaryStatus `json:"hysteria2"`
 	Pingtunnel  BinaryStatus `json:"pingtunnel"`
 	TrustTunnel BinaryStatus `json:"trusttunnel"`
 }
 
 func releaseSpecFor(protocol model.Protocol) (releaseSpec, error) {
 	switch protocol {
+	case model.VetroffProxy:
+		return releaseSpec{protocol: protocol, api: "https://api.github.com/repos/SawaMEN/VetroffProxy/releases/latest", binaryName: "vetroff", versionArgs: []string{"version"}}, nil
+	case model.Hysteria:
+		return releaseSpec{
+			protocol:    protocol,
+			api:         "https://api.github.com/repos/HyNetworks/hysteria/releases/latest",
+			binaryName:  "hysteria",
+			versionArgs: []string{"version"},
+		}, nil
 	case model.Pingtunnel:
 		return releaseSpec{
 			protocol:    protocol,
@@ -86,33 +104,71 @@ func releaseSpecFor(protocol model.Protocol) (releaseSpec, error) {
 	}
 }
 
-func GetUpdateStatus(ctx context.Context) UpdateStatus {
+func GetUpdateStatus(ctx context.Context, localOnly ...bool) UpdateStatus {
 	var status UpdateStatus
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(5)
+	go func() { defer wg.Done(); status.OpenFlux = OpenFluxBinaryStatus(ctx, localOnly...) }()
+	go func() { defer wg.Done(); status.Vetroff = binaryStatus(ctx, model.VetroffProxy, localOnly...) }()
 	go func() {
 		defer wg.Done()
-		status.Pingtunnel = binaryStatus(ctx, model.Pingtunnel)
+		status.Pingtunnel = binaryStatus(ctx, model.Pingtunnel, localOnly...)
 	}()
 	go func() {
 		defer wg.Done()
-		status.TrustTunnel = binaryStatus(ctx, model.TrustTunnel)
+		status.TrustTunnel = binaryStatus(ctx, model.TrustTunnel, localOnly...)
+	}()
+	go func() {
+		defer wg.Done()
+		status.Hysteria2 = binaryStatus(ctx, model.Hysteria, localOnly...)
 	}()
 	wg.Wait()
 	return status
 }
 
-func binaryStatus(ctx context.Context, protocol model.Protocol) BinaryStatus {
+// ComponentUpdateStatus checks one component instead of querying every upstream.
+func ComponentUpdateStatus(ctx context.Context, protocol model.Protocol, localOnly bool) BinaryStatus {
+	if protocol == model.OpenFlux {
+		return OpenFluxBinaryStatus(ctx, localOnly)
+	}
+	return binaryStatus(ctx, protocol, localOnly)
+}
+
+func binaryStatus(ctx context.Context, protocol model.Protocol, localOnly ...bool) BinaryStatus {
 	spec, err := releaseSpecFor(protocol)
 	if err != nil {
 		return BinaryStatus{Error: err.Error()}
 	}
 	path := binary(protocol)
+	if protocol == model.Hysteria {
+		path = filepath.Join(config.GetBinFolderPath(), spec.binaryName)
+	}
 	info, statErr := os.Stat(path)
-	status := BinaryStatus{Installed: statErr == nil && !info.IsDir()}
+	status := BinaryStatus{Supported: runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64"), Installed: statErr == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0}
+	if !status.Supported {
+		status.Installed = false
+		status.UnsupportedReason = fmt.Sprintf("%s installation from the panel supports Linux amd64/arm64; current platform: %s/%s", protocol, runtime.GOOS, runtime.GOARCH)
+		return status
+	}
+	if protocol == model.VetroffProxy {
+		// Local status is metadata-only. Check NSS features again at startup.
+		info, err := os.Stat(vetroffRealityBinary())
+		status.RealityInstalled = err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+	}
+	if len(localOnly) > 0 && localOnly[0] {
+		if protocol == model.VetroffProxy && status.Installed {
+			// A local status request must not execute a binary or contact GitHub.
+			status.Version = vetroffBundleVersion(filepath.Dir(path))
+			status.UpdateAvailable = externalBaseVersionNewer(minVetroffVersion, status.Version)
+		}
+		return status
+	}
 	if status.Installed {
 		if version, versionErr := binaryVersion(ctx, path, spec.versionArgs); versionErr == nil {
 			status.Version = version
+			if protocol == model.Pingtunnel && !pingtunnelVersionSupported(version) {
+				status.Error = fmt.Sprintf("installed Pingtunnel %s is incompatible with the panel; update to 3.0 or newer", version)
+			}
 		}
 	}
 	release, err := fetchLatestRelease(ctx, spec)
@@ -120,7 +176,16 @@ func binaryStatus(ctx context.Context, protocol model.Protocol) BinaryStatus {
 		status.Error = err.Error()
 		return status
 	}
+	if _, err := pickReleaseAsset(spec, release, runtime.GOARCH); err != nil {
+		status.Supported = false
+		status.UnsupportedReason = err.Error()
+		return status
+	}
 	status.LatestVersion = normalizeReleaseVersion(release.TagName)
+	if protocol == model.TrustTunnel && externalBaseVersionNewer(status.Version, status.LatestVersion) {
+		status.LatestVersion = status.Version
+		return status
+	}
 	if status.Installed && status.LatestVersion != "" {
 		status.UpdateAvailable = status.Version == "" || normalizeReleaseVersion(status.Version) != status.LatestVersion
 	}
@@ -151,37 +216,46 @@ func parseExternalVersion(value string) string {
 
 func normalizeReleaseVersion(value string) string {
 	value = strings.TrimSpace(value)
+	value = strings.TrimPrefix(value, "app/")
+	value = strings.TrimPrefix(value, "trusttunnel-")
 	value = strings.TrimPrefix(value, "v")
 	value = strings.TrimPrefix(value, "V")
 	return value
 }
 
+// Only Pingtunnel v3+ supports password-based AEAD and full TCP/UDP
+// forwarding through the panel's routed SOCKS5 sidecar.
+func pingtunnelVersionSupported(version string) bool {
+	major, err := strconv.Atoi(strings.SplitN(normalizeReleaseVersion(version), ".", 2)[0])
+	return err == nil && major >= 3
+}
+
 func fetchLatestRelease(ctx context.Context, spec releaseSpec) (githubRelease, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.api, nil)
-	if err != nil {
-		return githubRelease{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "3x-ui")
-	resp, err := externalVPNHTTPClient.Do(req)
+	release, err := githubrelease.Fetch(ctx, externalVPNHTTPClient, spec.api)
 	if err != nil {
 		return githubRelease{}, fmt.Errorf("fetch %s release: %w", spec.protocol, err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return githubRelease{}, fmt.Errorf("%s release API returned %s", spec.protocol, resp.Status)
-	}
-	var release githubRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&release); err != nil {
-		return githubRelease{}, fmt.Errorf("decode %s release: %w", spec.protocol, err)
-	}
 	if normalizeReleaseVersion(release.TagName) == "" {
 		return githubRelease{}, fmt.Errorf("%s release API returned an empty tag", spec.protocol)
+	}
+	if spec.protocol == model.TrustTunnel {
+		if err := validateOfficialTrustTunnelRelease(spec, release); err != nil {
+			return githubRelease{}, err
+		}
 	}
 	return release, nil
 }
 
 func Update(ctx context.Context, protocol model.Protocol) error {
+	if protocol == model.VetroffProxy {
+		return installVetroff(ctx)
+	}
+	if protocol == model.OpenFlux {
+		return InstallOpenFlux(ctx)
+	}
+	if protocol == model.FPTN {
+		return InstallFPTNClient(ctx)
+	}
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("%s updater is supported only on Linux", protocol)
 	}
@@ -218,9 +292,12 @@ func Update(ctx context.Context, protocol model.Protocol) error {
 	if err := verifyReleaseDigest(archivePath, asset.Digest); err != nil {
 		return err
 	}
-	extracted, err := extractReleaseBinary(archivePath, tmpDir, spec.binaryName)
-	if err != nil {
-		return err
+	extracted := archivePath
+	if protocol != model.Hysteria {
+		extracted, err = extractReleaseBinary(archivePath, tmpDir, spec.binaryName)
+		if err != nil {
+			return err
+		}
 	}
 
 	binDir := config.GetBinFolderPath()
@@ -269,15 +346,47 @@ func Update(ctx context.Context, protocol model.Protocol) error {
 	if expectedVersion != "" && normalizeReleaseVersion(stagedVersion) != expectedVersion {
 		return fmt.Errorf("validate %s binary: expected version %s, got %s", protocol, expectedVersion, stagedVersion)
 	}
+	if protocol == model.TrustTunnel {
+		current, _ := binaryVersion(ctx, binary(protocol), spec.versionArgs)
+		if externalBaseVersionNewer(current, stagedVersion) {
+			return errors.New("refusing to downgrade TrustTunnel")
+		}
+		splitRequired, err := hasSavedTrustTunnelSplit()
+		if err != nil {
+			return err
+		}
+		// Every candidate must start the combined endpoint before it can
+		// replace an installed executable. Keep the legacy split capability
+		// gate until its saved listeners have a verified redirect path.
+		if err := probeTrustTunnelCombined(ctx, stagedPath); err != nil {
+			return fmt.Errorf("official TrustTunnel candidate rejected; existing binary preserved: %w", err)
+		}
+		if splitRequired {
+			if TrustTunnelRedirectEnabled() {
+				if err := validateSavedTrustTunnelRedirects(ctx); err != nil {
+					return fmt.Errorf("TrustTunnel update rejected; existing binary preserved: %w", err)
+				}
+			} else if err := probeTrustTunnelQUICOnly(ctx, stagedPath); err != nil {
+				return fmt.Errorf("saved split listeners require migration before switching to official TrustTunnel: %w", err)
+			}
+		}
+	}
+	if protocol == model.Pingtunnel && !pingtunnelVersionSupported(stagedVersion) {
+		return fmt.Errorf("validate Pingtunnel binary: version %s is incompatible; require 3.0 or newer", stagedVersion)
+	}
 
 	target := filepath.Join(binDir, spec.binaryName)
+	if protocol == model.TrustTunnel {
+		return GetManager().replaceTrustTunnelBinary(ctx, stagedPath, target)
+	}
 	if err := os.Rename(stagedPath, target); err != nil {
 		return fmt.Errorf("install %s: %w", protocol, err)
 	}
-	// Linux keeps a running executable mapped after an atomic rename. Stop only
-	// after the new binary is in place; the normal reconciliation job will then
-	// restart enabled inbounds with the newly installed executable.
-	GetManager().StopProtocol(protocol)
+	// Restart managed sidecars only after replacing their executable.
+	// Standalone Hysteria does not affect native sing-box connections.
+	if protocol != model.Hysteria {
+		GetManager().StopProtocol(protocol)
+	}
 	return nil
 }
 
@@ -285,6 +394,18 @@ func pickReleaseAsset(spec releaseSpec, release githubRelease, goarch string) (r
 	var expected string
 	version := normalizeReleaseVersion(release.TagName)
 	switch spec.protocol {
+	case model.VetroffProxy:
+		if goarch != "amd64" && goarch != "arm64" {
+			return releaseAsset{}, fmt.Errorf("VetroffProxy requires Linux amd64/arm64")
+		}
+		expected = fmt.Sprintf("vetroff_%s_linux_%s.tar.gz", version, goarch)
+	case model.Hysteria:
+		switch goarch {
+		case "amd64", "arm64":
+			expected = "hysteria-linux-" + goarch
+		default:
+			return releaseAsset{}, fmt.Errorf("Hysteria2 is not published for linux/%s", goarch)
+		}
 	case model.Pingtunnel:
 		switch goarch {
 		case "amd64", "arm64":
@@ -451,4 +572,113 @@ func copyExtractedBinary(path string, source io.Reader) error {
 		return fmt.Errorf("external VPN binary exceeds %d MiB", maxExternalVPNArchiveSize>>20)
 	}
 	return nil
+}
+
+// Verify both architecture assets before exposing an official update.
+func validateOfficialTrustTunnelRelease(spec releaseSpec, release githubRelease) error {
+	if !externalStableTag.MatchString(release.TagName) {
+		return errors.New("TrustTunnel release is not an official stable version tag")
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		asset, err := pickReleaseAsset(spec, release, arch)
+		if err != nil {
+			return err
+		}
+		digest, ok := strings.CutPrefix(asset.Digest, "sha256:")
+		_, digestErr := hex.DecodeString(digest)
+		expectedURL := "https://github.com/TrustTunnel/TrustTunnel/releases/download/" + release.TagName + "/" + asset.Name
+		count := 0
+		for _, other := range release.Assets {
+			if other.Name == asset.Name {
+				count++
+			}
+		}
+		if !ok || len(digest) != 64 || digestErr != nil || asset.URL != expectedURL || count != 1 {
+			return fmt.Errorf("official TrustTunnel %s archive has invalid provenance or SHA-256 metadata", arch)
+		}
+	}
+	return nil
+}
+
+func validateSavedTrustTunnelRedirects(ctx context.Context) error {
+	db := database.GetDB()
+	if db == nil {
+		return errors.New("cannot verify saved TrustTunnel listeners without database")
+	}
+	var rows []model.Inbound
+	if err := db.WithContext(ctx).Where("protocol = ? AND node_id IS NULL", model.TrustTunnel).Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		var settings Settings
+		if err := json.Unmarshal([]byte(row.Settings), &settings); err != nil {
+			return err
+		}
+		if settings.TrustTunnelQUICBind == "" {
+			continue
+		}
+		inst := Instance{ID: row.Id, Protocol: row.Protocol, Listen: row.Listen, Port: row.Port, Settings: settings, TrustTunnelQUICBind: settings.TrustTunnelQUICBind}
+		if _, err := planTrustTunnelRedirect(inst); err != nil {
+			return fmt.Errorf("saved TrustTunnel inbound %d: %w", row.Id, err)
+		}
+		// Check the future official runtime rather than the old executable's
+		// split capability. Never swap on an unverified firewall backend.
+		if err := checkTrustTunnelRedirectBind(inst.TrustTunnelQUICBind); err != nil {
+			return err
+		}
+		if err := checkTrustTunnelRedirectFirewall(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func externalBaseVersionNewer(a, b string) bool {
+	parse := func(version string) ([3]int, bool) {
+		var n [3]int
+		parts := strings.Split(strings.SplitN(normalizeReleaseVersion(version), "-", 2)[0], ".")
+		if len(parts) != 3 {
+			return n, false
+		}
+		for i, part := range parts {
+			v, err := strconv.Atoi(part)
+			if err != nil || v < 0 {
+				return n, false
+			}
+			n[i] = v
+		}
+		return n, true
+	}
+	left, ok := parse(a)
+	right, valid := parse(b)
+	if !ok || !valid {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return left[i] > right[i]
+		}
+	}
+	return false
+}
+
+func hasSavedTrustTunnelSplit() (bool, error) {
+	db := database.GetDB()
+	if db == nil {
+		return false, errors.New("cannot verify saved TrustTunnel listeners without database")
+	}
+	var rows []model.Inbound
+	if err := db.Where("protocol = ? AND node_id IS NULL", model.TrustTunnel).Find(&rows).Error; err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		var settings Settings
+		if err := json.Unmarshal([]byte(row.Settings), &settings); err != nil {
+			return false, fmt.Errorf("cannot validate saved TrustTunnel inbound %d", row.Id)
+		}
+		if settings.TrustTunnelQUICBind != "" {
+			return true, nil
+		}
+	}
+	return false, nil
 }

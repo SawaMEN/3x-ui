@@ -25,6 +25,7 @@ func TestMain(m *testing.M) {
 	// injectPanelEgress logs when it skips injection; the package logger must
 	// exist before any test exercises a skipped path.
 	xuilogger.InitLogger(logging.ERROR)
+	publicIPHTTPClient = offlinePublicIPTestClient()
 	os.Exit(m.Run())
 }
 
@@ -654,14 +655,14 @@ func TestInjectAmneziawgnetSocks_AlwaysOnRegardlessOfLegacyRouteThroughXrayField
 	// decapsulated in gVisor. A stale RouteThroughXray=false left over from
 	// a pre-cutover install must not suppress the relay inbound.
 	cfg := egressTestConfig()
-	server := amneziawg.ServerSettings{SubnetIP: "10.8.1.0", SubnetCIDR: 24, RouteThroughXray: false}
+	server := amneziawg.ServerSettings{SubnetIP: "10.8.1.0", SubnetCIDR: 24}
 	settings, _ := json.Marshal(amneziawg.InboundSettings{
 		Server: &server,
 		Clients: []model.Client{
 			{Email: "a@x", Enable: true, PublicKey: "pub-a", AllowedIPs: []string{"10.8.1.2/32"}},
 		},
 	})
-	inbound := &model.Inbound{Id: 1, Tag: "awg-1", Protocol: model.AmneziaWG, Enable: true, Settings: string(settings)}
+	inbound := &model.Inbound{Id: 1, Tag: "awg-1", Protocol: model.AmneziaWG, Enable: true, Settings: strings.Replace(string(settings), `"server":{`, `"server":{"routeThroughXray":false,`, 1)}
 	injectAmneziawgnetSocks(cfg, []*model.Inbound{inbound})
 	if len(cfg.InboundConfigs) != 2 {
 		t.Fatalf("the relay inbound must always be created regardless of RouteThroughXray, got %+v", cfg.InboundConfigs)
@@ -992,8 +993,9 @@ func TestInjectAmneziawgV6Egress_NoQualifyingPeerLeavesConfigUntouched(t *testin
 	}
 }
 
-func TestInjectAmneziawgV6Egress_RulesPrependedBeforeExistingRules(t *testing.T) {
-	cfg := egressTestConfig() // already has one rule, targeting "api"
+func TestInjectAmneziawgV6Egress_UsesConfiguredRoutesBeforeIPv6Fallback(t *testing.T) {
+	cfg := egressTestConfig()
+	cfg.RouterConfig = json_util.RawMessage(`{"rules":[{"type":"field","inboundTag":["awg-1"],"domain":["domain:example.com"],"outboundTag":"warp"}]}`)
 	inbound := amneziawgV6Inbound(1, "awg-1", "eth0", []model.Client{
 		{Email: "a@x", Enable: true, PublicKey: "pub-a", AllowedIPs: []string{"fd86:ea04:1115::2/128"}},
 	})
@@ -1006,10 +1008,20 @@ func TestInjectAmneziawgV6Egress_RulesPrependedBeforeExistingRules(t *testing.T)
 	if len(routing.Rules) != 2 {
 		t.Fatalf("expected the new rule plus the pre-existing one, got %+v", routing.Rules)
 	}
-	if routing.Rules[0].OutboundTag != amneziawgV6EgressTag(1, "a@x") {
-		t.Fatalf("the new infra rule must be prepended ahead of the pre-existing rule, got %+v", routing.Rules[0])
+	if routing.Rules[0].OutboundTag != "warp" {
+		t.Fatalf("the configured AWG route must win, got %+v", routing.Rules[0])
 	}
-	if routing.Rules[1].OutboundTag != "api" {
-		t.Fatalf("the pre-existing rule must survive, got %+v", routing.Rules[1])
+	if routing.Rules[1].OutboundTag != amneziawgV6EgressTag(1, "a@x") {
+		t.Fatalf("unmatched traffic must retain the IPv6 fallback, got %+v", routing.Rules[1])
+	}
+}
+
+func TestInjectMtprotoEgressQuickRouteOverridesLegacy(t *testing.T) {
+	cfg := egressTestConfig()
+	cfg.RouterConfig = json_util.RawMessage(`{"rules":[{"type":"field","ruleTag":"panel-quick:inbound:test","inboundTag":["telegram"],"outboundTag":"direct"}]}`)
+	before := string(cfg.RouterConfig)
+	injectMtprotoEgress(cfg, mtprotoInbound("telegram", `{"routeThroughXray":true,"routeXrayPort":50000,"outboundTag":"removed"}`))
+	if len(cfg.InboundConfigs) != 2 || string(cfg.RouterConfig) != before {
+		t.Fatal("explicit routing did not supersede legacy target")
 	}
 }

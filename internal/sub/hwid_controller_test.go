@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -147,6 +148,41 @@ func TestSubscriptionHwidGateSkipsHtmlInfoPage(t *testing.T) {
 	}
 }
 
+func TestSubscriptionHwidHTMLRedactsConnectionCredentials(t *testing.T) {
+	router, subID := initHwidSubRouter(t, 1)
+	limited := requestSub(t, router, http.MethodGet, "/sub/"+subID, "", "text/html")
+	if limited.Code != http.StatusOK {
+		t.Fatalf("HWID-limited info page status = %d", limited.Code)
+	}
+	if !strings.Contains(limited.Body.String(), `"links":[]`) ||
+		strings.Contains(limited.Body.String(), "vless://") ||
+		strings.Contains(limited.Body.String(), "11111111-2222-4333-8444-555555555555") {
+		t.Fatal("read-only HTML preview leaked protocol credentials under an HWID limit")
+	}
+	// Keep existing read-only preview behavior: visiting HTML never uses a
+	// device slot and does not require an X-HWID header.
+	if limited.Header().Get("X-Hwid-Active") != "" {
+		t.Fatal("HTML preview unexpectedly consumed an HWID device slot")
+	}
+	var count int64
+	if err := database.GetDB().Model(&model.ClientHwid{}).
+		Where("sub_id = ?", subID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("HTML preview registered %d device(s)", count)
+	}
+
+	if err := database.GetDB().Model(&model.ClientRecord{}).
+		Where("sub_id = ?", subID).Update("limit_hwid", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	unlimited := requestSub(t, router, http.MethodGet, "/sub/"+subID, "", "text/html")
+	if unlimited.Code != http.StatusOK || !strings.Contains(unlimited.Body.String(), `"links":[`) {
+		t.Fatalf("unrestricted HTML preview stopped exposing its normal links: status %d", unlimited.Code)
+	}
+}
+
 // Decoding into a map rather than the service struct keeps the exact field set
 // asserted, so an extra field leaking into the response fails the test.
 func assertHwidStatus(t *testing.T, rec *httptest.ResponseRecorder, active bool, limit, registered, remaining int, full bool) {
@@ -254,5 +290,50 @@ func TestSubscriptionHwidStatusHidesUnknownVersusDisabled(t *testing.T) {
 	}
 	if disabled.Body.Len() != 0 {
 		t.Fatalf("404 body = %q, want empty", disabled.Body.String())
+	}
+}
+
+func TestProfilePageRefreshUpdatesPortsAndHonorsDeviceLimit(t *testing.T) {
+	router, subID := initHwidSubRouter(t, 0)
+	db := database.GetDB()
+	var client model.ClientRecord
+	if err := db.Where("sub_id = ?", subID).First(&client).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&client).Update("password", "test-password").Error; err != nil {
+		t.Fatal(err)
+	}
+	inbound := model.Inbound{
+		Protocol: model.NaiveProxy, Tag: "naive-refresh", Enable: true, Port: 34443,
+		Settings: `{"network":"tcp","tls":{"serverName":"naive.example.org"}}`,
+	}
+	if err := db.Create(&inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ClientInbound{ClientId: client.Id, InboundId: inbound.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
+	refresh := func() string {
+		t.Helper()
+		response := requestSub(t, router, http.MethodGet, "/sub/"+subID+"?format=page-links", "", "")
+		if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Cache-Control"), "no-store") {
+			t.Fatalf("profile refresh status=%d headers=%v", response.Code, response.Header())
+		}
+		return response.Body.String()
+	}
+	if body := refresh(); !strings.Contains(body, ":34443") {
+		t.Fatalf("initial profile uses unexpected port: %s", body)
+	}
+	if err := db.Model(&inbound).Update("port", 35443).Error; err != nil {
+		t.Fatal(err)
+	}
+	if body := refresh(); !strings.Contains(body, ":35443") || strings.Contains(body, ":34443") {
+		t.Fatalf("updated profile uses stale port: %s", body)
+	}
+	if err := db.Model(&client).Update("limit_hwid", 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if body := refresh(); !strings.Contains(body, `"links":[]`) || strings.Contains(body, "test-password") {
+		t.Fatalf("profile refresh exposed device-limited links: %s", body)
 	}
 }

@@ -1,6 +1,14 @@
 /// <reference types="vite/client" />
 
 interface SubPageData {
+  appearance?: {
+    theme?: import('@/schemas/setting').SubscriptionTheme | 'whitemax';
+    enabled: boolean;
+    title: string;
+    description: string;
+    logoURL: string;
+    accent: string;
+  };
   sId?: string;
   enabled?: boolean;
   download?: string;
@@ -13,11 +21,24 @@ interface SubPageData {
   lastOnline?: string | number;
   subUrl?: string;
   subJsonUrl?: string;
+  subFormatMode?: string;
   subClashUrl?: string;
   subTitle?: string;
   subSupportUrl?: string;
   subUpdates?: number;
   links?: string[];
+  clientFiles?:
+    | {
+        name: string;
+        format: string;
+        config: string;
+        nodeMs?: number;
+        clientPing?: import('@/lib/clientPing').ClientPingRoute;
+      }[]
+    | null;
+  nodeMs?: number[] | null;
+  clientRoutes?: (import('@/lib/clientPing').ClientPingRoute | null)[] | null;
+  telegramRemarks?: Record<string, string>;
   emails?: string[];
   datepicker?: 'gregorian' | 'jalalian';
   announce?: string;

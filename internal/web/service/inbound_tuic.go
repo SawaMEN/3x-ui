@@ -3,12 +3,37 @@ package service
 import (
 	"context"
 
+	"github.com/SawaMEN/3x-ui/v3/internal/coremodel"
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
 	"github.com/SawaMEN/3x-ui/v3/internal/logger"
 	"github.com/SawaMEN/3x-ui/v3/internal/tuic"
-	"github.com/SawaMEN/3x-ui/v3/internal/xray"
 )
+
+// ReconcileTuicInstances serializes the ownership decision with the native
+// core's StopAll/start sequence. A job that saw Xray before a switch must
+// never rebind its old listeners while the new core is loading rule sets.
+func (s *InboundService) ReconcileTuicInstances() ([]tuic.Instance, error) {
+	singBoxApplyMu.Lock()
+	defer singBoxApplyMu.Unlock()
+	if CoreSwitchInProgress() {
+		// The switch owns the handoff and may still abort during validation.
+		return nil, nil
+	}
+	core, err := (&SettingService{}).GetCoreType()
+	if err != nil {
+		return nil, err
+	}
+	var desired []tuic.Instance
+	if core == CoreTypeXray {
+		desired, err = s.DesiredTuicInstances()
+		if err != nil {
+			return nil, err
+		}
+	}
+	tuic.GetManager().Reconcile(desired)
+	return desired, nil
+}
 
 func (s *InboundService) DesiredTuicInstances() ([]tuic.Instance, error) {
 	db := database.GetDB()
@@ -27,8 +52,8 @@ func (s *InboundService) DesiredTuicInstances() ([]tuic.Instance, error) {
 	for _, ib := range inbounds {
 		ids = append(ids, ib.Id)
 	}
-	var disabledRows []xray.ClientTraffic
-	err = db.Model(xray.ClientTraffic{}).
+	var disabledRows []coremodel.ClientTraffic
+	err = db.Model(coremodel.ClientTraffic{}).
 		Where("inbound_id IN ? AND enable = ?", ids, false).
 		Select("inbound_id", "email").
 		Find(&disabledRows).Error
@@ -45,7 +70,11 @@ func (s *InboundService) DesiredTuicInstances() ([]tuic.Instance, error) {
 
 	instances := make([]tuic.Instance, 0, len(inbounds))
 	for _, ib := range inbounds {
-		inst, ok := tuic.InstanceFromInbound(ib)
+		built, err := s.buildInboundForLocalRuntime(db, ib)
+		if err != nil {
+			return nil, err
+		}
+		inst, ok := tuic.InstanceFromInbound(built)
 		if !ok {
 			continue
 		}

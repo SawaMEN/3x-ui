@@ -1,0 +1,124 @@
+name: VetrOFF-Core migration compatibility
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/vetroff-core-compat.yml'
+      - 'internal/hiddify/**'
+      - 'internal/config/core_path*.go'
+      - 'internal/coremigration/**'
+      - 'tools/fetch-vetroff-core.py'
+      - 'tools/test_fetch_vetroff_core.py'
+      - 'tools/manage-vetroff-core.py'
+      - 'tools/test_manage_vetroff_core.py'
+      - 'scripts/runtime/**'
+      - 'scripts/migration/**'
+      - 'install.sh'
+      - 'update.sh'
+      - 'tools/test-core-migration-shell.py'
+      - 'deploy/vetroff/**'
+      - 'internal/singbox/**'
+      - 'internal/web/service/singbox*.go'
+      - 'frontend/src/pages/singbox/**'
+      - 'frontend/src/test/masque-settings.test.ts'
+      - 'frontend/src/test/singbox-outbound-modal.test.tsx'
+      - 'go.mod'
+      - 'go.sum'
+  push:
+    branches: ['migration/vetroff-core-0.1.0']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  released-baseline:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Test release staging security checks
+        run: |
+          python3 -m unittest discover -s tools -p test_fetch_vetroff_core.py
+          python3 -m unittest discover -s tools -p test_manage_vetroff_core.py
+          python3 tools/test-core-migration-shell.py
+          python3 -m unittest discover -s tools/ci -p test_release_version.py
+          for script in scripts/runtime/hiddify-core-update.sh scripts/runtime/x-ui.sh scripts/runtime/x-ui-core.sh scripts/migration/core-migration.sh install.sh update.sh; do
+            bash -n "$script"
+          done
+      - name: Fetch and authenticate pinned candidate
+        id: download
+        shell: bash
+        env:
+          CORE_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vetroff-candidate"
+          python3 tools/fetch-vetroff-core.py --arch "$CORE_ARCH" --output "$dir"
+          echo "VETROFF_TEST_VERSION=$(python3 -c 'import json; print(json.load(open("deploy/vetroff/release-lock.json"))["version"])')" >> "$GITHUB_ENV"
+          echo "VETROFF_TEST_BINARY=$dir/vetroff-core-linux-$CORE_ARCH" >> "$GITHUB_ENV"
+          echo "SINGBOX_TEST_BINARY=$dir/vetroff-core-linux-$CORE_ARCH" >> "$GITHUB_ENV"
+          echo "HIDDIFY_CONFIG_CHECK_BINARY=$dir/vetroff-core-linux-$CORE_ARCH" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+      - name: Check MTProto Lua reliability regression
+        run: go test ./internal/zapret2 -run '^TestMTProtoV3Reliability$' -count=1 -v -timeout=5m
+      - name: Check managed core path selection
+        run: go test ./internal/config -run '^TestOwnerCore' -count=1 -v -timeout=5m
+      - name: Check candidate identity and required panel capabilities
+        run: go test ./internal/hiddify -run '^Test(VetrOFFCandidatePanelContract|VetrOFFManagedRuntimeProfile)$' -count=1 -v -timeout=5m
+      - name: Check native configuration matrix independently
+        if: always() && steps.download.outcome == 'success'
+        run: go test ./internal/singbox -run '^Test(NativeOutboundBinaryMatrix|MASQUEBinaryConfig|WARPMASQUEBinaryConfig|VetrOFFWARPEndpointBinaryConfig|TranslateXrayWireGuardToEndpoint)$' -count=1 -v -timeout=5m
+      - name: Check translated protocol transport configurations independently
+        if: always() && steps.download.outcome == 'success'
+        run: go test ./internal/hiddify -run '^TestPinnedProtocolTransportMatrix$' -count=1 -v -timeout=5m
+      - name: Check runtime traffic accounting and lifecycle independently
+        if: always() && steps.download.outcome == 'success'
+        run: go test ./internal/hiddify -run '^TestVetrOFFCandidateRawRuntimeAndStatistics$' -count=1 -v -timeout=5m
+
+      - name: Exercise offline migration and rollback with native VetrOFF
+        run: |
+          mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep
+          go test ./internal/coremigration -run '^TestVetrOFF(SnapshotBoundToStagedRelease|OfflineMigrationWithReleasedCore)$' -count=1 -v -timeout=5m
+      - name: Upload tested staged core
+        uses: actions/upload-artifact@v7
+        with:
+          name: vetted-vetroff-core-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/vetroff-candidate/
+          if-no-files-found: error
+          retention-days: 7
+
+  warp-panel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Prepare embedded assets
+        run: mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep
+      - name: Test WARP migration and cache
+        run: go test ./internal/web/service -run '^(TestLegacyWARPTemplateMigration|TestWARPDeviceMASQUEIsNotMigrated|TestNativeWARPCache|Test.*WARPMASQUE.*|TestMASQUEClientDoesNotEnableWARPCache)$' -count=1 -v -timeout=5m
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: Check frontend types
+        working-directory: frontend
+        run: npm run typecheck
+      - name: Test new WARP editor and imports
+        working-directory: frontend
+        run: npm test -- src/test/masque-settings.test.ts src/test/singbox-outbound-modal.test.tsx

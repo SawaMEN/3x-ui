@@ -47,9 +47,17 @@ export default function PanelUpdateModal({
 
   const isDev = info.channel === 'dev';
 
-  async function pollUpdateStatus(expectedRunId: string): Promise<UpdateOutcome> {
+  async function pollUpdateStatus(
+    expectedRunId: string,
+    onProgress: (stage: string) => void,
+  ): Promise<UpdateOutcome> {
     await PromiseUtil.sleep(5000);
-    const deadline = Date.now() + 90_000;
+    // Installing a large release can take far longer than the initial launch.
+    // Do not show a false "unknown" result while download/rollback is ongoing.
+    // Five seven-minute attempts plus verification/migration may exceed 40 minutes.
+    // Keep the progress visible for the bounded retry window.
+    const deadline = Date.now() + 50 * 60_000;
+    let lastStage = '';
     while (Date.now() < deadline) {
       try {
         const msg = await HttpUtil.get<PanelUpdateStatus>(
@@ -61,6 +69,10 @@ export default function PanelUpdateModal({
         if (status?.runId === expectedRunId) {
           if (status.state === 'success') return 'success';
           if (status.state === 'failed') return 'failed';
+          if (status.state === 'pending' && status.message && status.message !== lastStage) {
+            lastStage = status.message;
+            onProgress(lastStage);
+          }
         }
       } catch {
         /* still restarting */
@@ -90,7 +102,9 @@ export default function PanelUpdateModal({
       onBusy({ busy: false });
       return;
     }
-    const outcome = await pollUpdateStatus(result.obj?.runId ?? '');
+    const outcome = await pollUpdateStatus(result.obj?.runId ?? '', (stage) => {
+      onBusy({ busy: true, tip: `${tip} — ${stage}` });
+    });
     onBusy({ busy: false });
     if (outcome === 'success') {
       await PromiseUtil.sleep(800);
@@ -151,7 +165,9 @@ export default function PanelUpdateModal({
       ),
       okText: t('confirm'),
       cancelText: t('cancel'),
-      onOk: runUpdate,
+      onOk: () => {
+        void runUpdate();
+      },
     });
   }
 
@@ -171,7 +187,12 @@ export default function PanelUpdateModal({
         <div className="version-list">
           <div className="version-list-item">
             <span>{t('pages.index.devChannel')}</span>
-            <Switch checked={!!devChannelEnable} loading={channelBusy} onChange={handleChannel} />
+            <Switch
+              aria-label={t('pages.index.devChannel')}
+              checked={!!devChannelEnable}
+              loading={channelBusy}
+              onChange={handleChannel}
+            />
           </div>
         </div>
 
@@ -217,7 +238,7 @@ export default function PanelUpdateModal({
             type="primary"
             disabled={!info.updateAvailable}
             onClick={updatePanel}
-            icon={<CloudDownloadOutlined />}
+            icon={<CloudDownloadOutlined aria-hidden />}
           >
             {t('pages.index.updatePanel')}
           </Button>

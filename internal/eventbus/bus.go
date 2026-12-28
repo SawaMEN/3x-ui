@@ -1,6 +1,7 @@
 package eventbus
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -64,7 +65,7 @@ func (b *Bus) Subscribe(id string, handler func(Event)) {
 	for i, s := range b.subs {
 		if s.id == id {
 			close(s.quit)
-			b.subs = append(b.subs[:i], b.subs[i+1:]...)
+			b.subs = slices.Delete(b.subs, i, i+1)
 			break
 		}
 	}
@@ -86,7 +87,7 @@ func (b *Bus) Unsubscribe(id string) {
 	for i, s := range b.subs {
 		if s.id == id {
 			close(s.quit)
-			b.subs = append(b.subs[:i], b.subs[i+1:]...)
+			b.subs = slices.Delete(b.subs, i, i+1)
 			return
 		}
 	}
@@ -95,6 +96,11 @@ func (b *Bus) Unsubscribe(id string) {
 // Publish sends an event to all subscribers. Non-blocking — if the buffer is
 // full the event is dropped and a warning is logged.
 func (b *Bus) Publish(e Event) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.stopped {
+		return
+	}
 	if e.Timestamp.IsZero() {
 		e.Timestamp = time.Now()
 	}
@@ -121,6 +127,10 @@ func (b *Bus) dispatch() {
 				return
 			}
 			b.mu.RLock()
+			if b.stopped {
+				b.mu.RUnlock()
+				return
+			}
 			for _, s := range b.subs {
 				select {
 				case s.queue <- e:
@@ -142,7 +152,16 @@ func (b *Bus) runWorker(s *subscriber) {
 	for {
 		select {
 		case e := <-s.queue:
-			safeCall(s.handler, e)
+			// A buffered event and a shutdown signal can both be ready.
+			// Check the signals again before starting another handler.
+			select {
+			case <-s.quit:
+				return
+			case <-b.done:
+				return
+			default:
+				safeCall(s.handler, e)
+			}
 		case <-s.quit:
 			return
 		case <-b.done:
@@ -161,15 +180,25 @@ func safeCall(fn func(Event), e Event) {
 	fn(e)
 }
 
-// Stop shuts down the bus: the dispatch loop and every subscriber worker exit
-// after finishing any handler already in progress, and any events still buffered
-// or queued may be dropped. Safe to call once. After Stop returns, Subscribe is
-// a no-op — this also keeps Subscribe's wg.Add from ever racing with Wait below,
-// since both are serialized through mu.
+// Stop waits for active handlers and drops pending events. Safe to call concurrently.
+// Marking stopped under mu prevents Subscribe's wg.Add from racing with Wait.
 func (b *Bus) Stop() {
 	b.mu.Lock()
-	b.stopped = true
+	if !b.stopped {
+		b.stopped = true
+		b.subs = nil
+		close(b.done)
+	}
 	b.mu.Unlock()
-	close(b.done)
 	b.wg.Wait()
+
+	// Publish cannot enqueue after stopped was set. Drop any references
+	// that were still buffered when the dispatch goroutine exited.
+	for {
+		select {
+		case <-b.ch:
+		default:
+			return
+		}
+	}
 }

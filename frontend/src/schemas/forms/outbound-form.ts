@@ -1,3 +1,5 @@
+import { VisionTestseedSchema } from '@/schemas/protocols/vision';
+import { Zapret2OutboundSettingsSchema } from '@/schemas/protocols/outbound/zapret2';
 import { z } from 'zod';
 
 import { PortSchema, SniffingSchema, type Sniffing } from '@/schemas/primitives';
@@ -44,8 +46,8 @@ export const VlessOutboundFormSettingsSchema = z.object({
   encryption: z.string().min(1).default('none'),
   reverseTag: z.string().default(''),
   reverseSniffing: SniffingSchema.default(DEFAULT_SNIFFING),
-  testpre: z.number().int().min(0).default(0),
-  testseed: z.array(z.number().int().positive()).default([]),
+  testpre: z.number().int().min(0).max(64).default(0),
+  testseed: VisionTestseedSchema.default([]),
 });
 export type VlessOutboundFormSettings = z.infer<typeof VlessOutboundFormSettingsSchema>;
 
@@ -206,6 +208,7 @@ export const OutboundFormSettingsSchema = z.discriminatedUnion('protocol', [
   z.object({ protocol: z.literal('blackhole'), settings: BlackholeOutboundFormSettingsSchema }),
   z.object({ protocol: z.literal('dns'), settings: DnsOutboundFormSettingsSchema }),
   z.object({ protocol: z.literal('loopback'), settings: LoopbackOutboundFormSettingsSchema }),
+  z.object({ protocol: z.literal('zapret2'), settings: Zapret2OutboundSettingsSchema }),
 ]);
 export type OutboundFormSettings = z.infer<typeof OutboundFormSettingsSchema>;
 
@@ -235,6 +238,9 @@ export const OutboundFormBaseSchema = z.object({
   sendThrough: z.string().default(''),
   targetStrategy: z.union([OutboundDomainStrategySchema, z.literal('')]).default(''),
   streamSettings: OutboundStreamFormSchema.optional(),
+  // The Basic form has no controls for Xray proxySettings, but must preserve
+  // the chained hop when an imported outbound is edited or shown as JSON.
+  proxySettings: z.record(z.string(), z.unknown()).optional(),
   mux: MuxFormSchema.default({
     enabled: false,
     concurrency: 8,

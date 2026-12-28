@@ -1,60 +1,87 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Segmented } from 'antd';
-import { AndroidOutlined, AppleOutlined } from '@ant-design/icons';
+import { DownloadOutlined, PlusOutlined } from '@ant-design/icons';
 
-import { APP_ICONS } from './appIcons';
-import type { AppPlatform, SubApp } from './subPageModel';
+import SubAppleRegionHelp from './SubAppleRegionHelp';
+import { APP_PLATFORMS, buildSubApps, type AppPlatform } from './subPageModel';
 
 interface SubAppsTabProps {
-  apps: Record<AppPlatform, SubApp[]>;
+  subUrl: string;
+  profileName: string;
   initialPlatform: AppPlatform;
-  onOpen: (url: string) => void;
+  onOpenAmneziaWG?: () => void;
 }
 
-const PLATFORM_OPTIONS = [
-  { value: 'android' as const, label: 'Android', icon: <AndroidOutlined /> },
-  { value: 'ios' as const, label: 'iOS', icon: <AppleOutlined /> },
-];
+const PLATFORM_OPTIONS = (Object.keys(APP_PLATFORMS) as AppPlatform[]).map((value) => ({
+  value,
+  label: APP_PLATFORMS[value],
+}));
 
-function AppIcon({ name }: { name: string }) {
-  const icon = APP_ICONS[name];
-  if (!icon) {
-    return (
-      <span className="sub-app-mark" aria-hidden="true">
-        {name.charAt(0)}
-      </span>
-    );
-  }
-  if (icon.tinted) {
-    const mask = `url("${icon.src}")`;
-    return (
-      <span className="sub-app-mark" aria-hidden="true">
-        <span className="sub-app-glyph" style={{ maskImage: mask, WebkitMaskImage: mask }} />
-      </span>
-    );
-  }
-  return <img className="sub-app-logo" src={icon.src} alt="" width={32} height={32} />;
-}
-
-export default function SubAppsTab({ apps, initialPlatform, onOpen }: SubAppsTabProps) {
+export default function SubAppsTab({
+  subUrl,
+  profileName,
+  initialPlatform,
+  onOpenAmneziaWG,
+}: SubAppsTabProps) {
   const { t } = useTranslation();
-  const [platform, setPlatform] = useState<AppPlatform>(initialPlatform);
+  const [platform, setPlatform] = useState(initialPlatform);
+  const apps = buildSubApps(platform, subUrl, profileName);
 
   return (
     <div className="sub-apps">
-      <Segmented<AppPlatform> value={platform} onChange={setPlatform} options={PLATFORM_OPTIONS} />
-      <div className="sub-app-grid">
-        {apps[platform].map((app) => (
-          <div key={app.name} className="sub-row">
-            <AppIcon name={app.name} />
-            <span className="sub-app-name">{app.name}</span>
-            <Button type="primary" size="small" onClick={() => onOpen(app.url)}>
-              {t('add')}
-            </Button>
-          </div>
+      <Segmented<AppPlatform>
+        block
+        value={platform}
+        onChange={setPlatform}
+        options={PLATFORM_OPTIONS}
+        aria-label={t('subscription.tabApps')}
+      />
+      {(platform === 'ios' || platform === 'macos') && <SubAppleRegionHelp platform={platform} />}
+      <ul className="sub-app-list">
+        {apps.map(({ name, url, downloads }) => (
+          <li key={name} className="sub-row sub-app-row">
+            <span className="sub-app-name">{name}</span>
+            <div className="sub-app-actions">
+              <div className="sub-app-downloads">
+                {downloads.map(({ label, href }, index) => (
+                  <Button
+                    key={href}
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    icon={index === 0 ? <DownloadOutlined aria-hidden /> : undefined}
+                    aria-label={`${label} · ${name}`}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+              {url ? (
+                <Button
+                  type="primary"
+                  href={url}
+                  icon={<PlusOutlined aria-hidden />}
+                  aria-label={`${t('add')} · ${name}`}
+                >
+                  {t('add')}
+                </Button>
+              ) : (
+                (name === 'AmneziaWG' || name === 'Amnezia VPN') &&
+                onOpenAmneziaWG && (
+                  <Button
+                    type="primary"
+                    onClick={onOpenAmneziaWG}
+                    aria-label={`${t('subscription.tabConfigs')} · ${name}`}
+                  >
+                    {t('subscription.tabConfigs')}
+                  </Button>
+                )
+              )}
+            </div>
+          </li>
         ))}
-      </div>
+      </ul>
     </div>
   );
 }

@@ -11,8 +11,11 @@ func (a *ServerController) initVKTurnProxyRouter(g *gin.RouterGroup) {
 	g.POST("/vk-turn-proxy/restart", a.restartVKTurnProxyService)
 	g.POST("/vk-turn-proxy/install/:version", a.installVKTurnProxy)
 	g.POST("/vk-turn-proxy/upload", a.uploadVKTurnProxyBinary)
+	a.initVKCallsRouter(g)
 	a.initExternalVPNRouter(g)
 	a.initHiddifyExportRouter(g)
+	a.initOutboundProbeRouter(g)
+	a.initSingBoxSessionRouter(g)
 }
 
 func (a *ServerController) getVKTurnProxyLogs(c *gin.Context) {

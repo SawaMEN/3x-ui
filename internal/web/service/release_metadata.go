@@ -7,8 +7,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/githubrelease"
 )
 
 const (
@@ -51,17 +54,40 @@ func readReleaseMetadata(binaryPath string) (string, error) {
 
 func writeReleaseMetadata(binaryPath string, tag string) error {
 	tag = strings.TrimSpace(tag)
+	path := releaseMetadataPath(binaryPath)
 	if tag == "" {
-		_ = os.Remove(releaseMetadataPath(binaryPath))
-		return nil
+		err := os.Remove(path)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
 	}
-	return os.WriteFile(releaseMetadataPath(binaryPath), []byte(tag+"\n"), 0o644)
+	file, err := os.CreateTemp(filepath.Dir(path), ".release-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.WriteString(tag + "\n")
+	if err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 func resolveInstalledReleaseTag(binaryPath string, getStored func() (string, error), setStored func(string) error) string {
 	if tag, err := readReleaseMetadata(binaryPath); err == nil && tag != "" {
 		if setStored != nil {
-			_ = setStored(tag)
+			stored := ""
+			if getStored != nil {
+				stored, _ = getStored()
+			}
+			if strings.TrimSpace(stored) != tag {
+				_ = setStored(tag)
+			}
 		}
 		return tag
 	}
@@ -76,29 +102,8 @@ func resolveInstalledReleaseTag(binaryPath string, getStored func() (string, err
 func getGitHubLatestReleaseVersion(repo string) (string, error) {
 	releaseURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo)
 	client := &http.Client{Timeout: 30 * time.Second}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, releaseURL, nil)
+	release, err := githubrelease.Fetch(context.Background(), client, releaseURL)
 	if err != nil {
-		return "", err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		var errorResponse struct {
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(bodyBytes, &errorResponse) == nil && errorResponse.Message != "" {
-			return "", fmt.Errorf("GitHub API error: %s", errorResponse.Message)
-		}
-		return "", fmt.Errorf("GitHub API returned status %d: %s", resp.StatusCode, resp.Status)
-	}
-
-	var release Release
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
 		return "", err
 	}
 
@@ -107,4 +112,17 @@ func getGitHubLatestReleaseVersion(repo string) (string, error) {
 		return "", fmt.Errorf("GitHub latest release tag for %s is empty", repo)
 	}
 	return tag, nil
+}
+
+const maxReleaseMetadataBytes = 4 << 20
+
+func decodeReleaseMetadata(body io.Reader, target any) error {
+	raw, err := io.ReadAll(io.LimitReader(body, maxReleaseMetadataBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxReleaseMetadataBytes {
+		return fmt.Errorf("release metadata exceeds %d bytes", maxReleaseMetadataBytes)
+	}
+	return json.Unmarshal(raw, target)
 }

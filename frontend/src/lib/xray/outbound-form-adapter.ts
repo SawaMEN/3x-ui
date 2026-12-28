@@ -1,6 +1,8 @@
-import { XHttpXmuxSchema } from '@/schemas/protocols/stream/xhttp';
+import { hydrateHysteriaObfs } from '@/lib/xray/hysteria-obfs';
+import { migrateLegacyXhttp, XHttpXmuxSchema } from '@/schemas/protocols/stream/xhttp';
 import { OutboundDomainStrategySchema } from '@/schemas/protocols/outbound';
 import { AmneziaWGOutboundSettingsSchema } from '@/schemas/protocols/outbound';
+import { Zapret2CalibrationSchema } from '@/schemas/protocols/outbound/zapret2';
 import { normalizeStreamSettingsForWire } from '@/lib/xray/stream-wire-normalize';
 import { Wireguard } from '@/utils';
 import type { Sniffing, SniffingDest } from '@/schemas/primitives';
@@ -120,8 +122,8 @@ function sniffingFromWire(raw: unknown): Sniffing {
 
 function vmessFromWire(raw: Raw): VmessOutboundFormSettings {
   const vnext = asArray(raw.vnext);
-  const v = asObject(vnext[0]);
-  const u = asObject(asArray(v.users)[0]);
+  const v = vnext.length > 0 ? asObject(vnext[0]) : raw;
+  const u = vnext.length > 0 ? asObject(asArray(v.users)[0]) : raw;
   return {
     address: asString(v.address),
     port: asPort(v.port, 443),
@@ -154,10 +156,7 @@ function vlessFromWire(raw: Raw): VlessOutboundFormSettings {
   const reverseTag = asString(reverse.tag);
   const reverseSniffing = reverseTag ? sniffingFromWire(reverse.sniffing) : SNIFFING_DEFAULT;
   const savedSeed = asArray(raw.testseed);
-  const testseed =
-    savedSeed.length === 4 && savedSeed.every((n) => Number.isInteger(n) && (n as number) > 0)
-      ? (savedSeed as number[])
-      : [900, 500, 900, 256];
+  const testseed = savedSeed as number[];
   return {
     address,
     port,
@@ -517,6 +516,7 @@ export interface RawOutboundRow {
   settings?: unknown;
   streamSettings?: unknown;
   mux?: unknown;
+  proxySettings?: unknown;
 }
 
 const XMUX_DEFAULTS = XHttpXmuxSchema.parse({});
@@ -529,7 +529,7 @@ function hydrateStreamForm(stream: Raw): OutboundStreamFormValues {
   delete next.method;
   const xh = next.xhttpSettings;
   if (xh && typeof xh === 'object' && !Array.isArray(xh)) {
-    const xhttp = { ...(xh as Raw) };
+    const xhttp = migrateLegacyXhttp(xh) as Raw;
     const xmux = xhttp.xmux;
     if (xmux && typeof xmux === 'object' && !Array.isArray(xmux)) {
       xhttp.enableXmux = true;
@@ -554,7 +554,13 @@ export function rawOutboundToFormValues(raw: RawOutboundRow): OutboundFormValues
     raw.streamSettings &&
     typeof raw.streamSettings === 'object' &&
     Object.keys(raw.streamSettings as Raw).length > 0;
-  const streamSettings = hasStream ? hydrateStreamForm(raw.streamSettings as Raw) : undefined;
+  const streamSettings = hasStream
+    ? hydrateStreamForm(
+        protocol === 'hysteria'
+          ? hydrateHysteriaObfs(raw.streamSettings as Raw)
+          : (raw.streamSettings as Raw),
+      )
+    : undefined;
 
   let typed: OutboundFormSettings;
   switch (protocol) {
@@ -600,6 +606,25 @@ export function rawOutboundToFormValues(raw: RawOutboundRow): OutboundFormValues
     case 'loopback':
       typed = { protocol: 'loopback', settings: loopbackFromWire(settings) };
       break;
+    case 'zapret2': {
+      const calibration = Zapret2CalibrationSchema.safeParse(settings.calibration);
+      typed = {
+        protocol: 'zapret2',
+        settings: {
+          port: asNumber(settings.port, 15900),
+          profile: (['auto', 'safe', 'balanced', 'aggressive'].includes(asString(settings.profile))
+            ? asString(settings.profile)
+            : 'auto') as 'auto' | 'safe' | 'balanced' | 'aggressive',
+          tcp: settings.tcp !== false,
+          udp: settings.udp === true,
+          testDomains: Array.isArray(settings.testDomains)
+            ? settings.testDomains.filter((x): x is string => typeof x === 'string')
+            : [],
+          calibration: calibration.success ? calibration.data : undefined,
+        },
+      };
+      break;
+    }
     default:
       typed = { protocol: 'vless', settings: vlessFromWire(settings) };
   }
@@ -613,6 +638,11 @@ export function rawOutboundToFormValues(raw: RawOutboundRow): OutboundFormValues
     targetStrategy: protocol === 'freedom' ? '' : targetStrategy,
     mux,
     streamSettings,
+    ...(raw.proxySettings &&
+    typeof raw.proxySettings === 'object' &&
+    !Array.isArray(raw.proxySettings)
+      ? { proxySettings: { ...asObject(raw.proxySettings) } }
+      : {}),
   };
 }
 
@@ -659,7 +689,7 @@ function vlessToWire(s: VlessOutboundFormSettings) {
   }
   if (s.flow === 'xtls-rprx-vision') {
     if (s.testpre > 0) result.testpre = s.testpre;
-    if (s.testseed.length === 4 && s.testseed.every((v) => Number.isInteger(v) && v > 0)) {
+    if (s.testseed.length > 0) {
       result.testseed = s.testseed;
     }
   }
@@ -901,6 +931,9 @@ export function formValuesToWirePayload(values: OutboundFormValues): WireOutboun
     case 'loopback':
       settings = loopbackToWire(values.settings);
       break;
+    case 'zapret2':
+      settings = { ...values.settings };
+      break;
   }
 
   const result: Raw = {
@@ -908,6 +941,7 @@ export function formValuesToWirePayload(values: OutboundFormValues): WireOutboun
     settings,
   };
   if (values.tag) result.tag = values.tag;
+  if (values.proxySettings) result.proxySettings = { ...values.proxySettings };
   if (values.targetStrategy && values.protocol !== 'freedom') {
     result.targetStrategy = values.targetStrategy;
   }

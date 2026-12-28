@@ -1,18 +1,21 @@
 package mieru
 
 import (
-  "encoding/json"
-  "fmt"
-  "os"
-  "path/filepath"
-  "slices"
-  "strconv"
-  "strings"
-  "sync"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
 
-  "github.com/SawaMEN/3x-ui/v3/internal/config"
-  "github.com/SawaMEN/3x-ui/v3/internal/database/model"
-  "github.com/SawaMEN/3x-ui/v3/internal/logger"
+	"github.com/SawaMEN/3x-ui/v3/internal/clientlimit"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/config"
+	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
+	"github.com/SawaMEN/3x-ui/v3/internal/logger"
+	"github.com/SawaMEN/3x-ui/v3/internal/sidecartraffic"
 )
 
 type PortBinding struct {
@@ -27,14 +30,16 @@ type User struct {
 }
 
 type Instance struct {
-	Id                    int
-	Tag                   string
-	Listen                string
-	PortBindings          []PortBinding
-	Users                 []User
-	MTU                   int
-	LoggingLevel          string
-	UserHintIsMandatory   bool
+	Revision            string `json:"-"`
+	ClientRevision      string `json:"-"`
+	Id                  int
+	Tag                 string
+	Listen              string
+	PortBindings        []PortBinding
+	Users               []User
+	MTU                 int
+	LoggingLevel        string
+	UserHintIsMandatory bool
 }
 
 func stringSlice(v any) []string {
@@ -134,20 +139,58 @@ func portBindingsFromSettings(raw map[string]any, primaryPort int) []PortBinding
 				}
 			}
 		}
+		values := make([]any, 0, len(legacyPorts))
 		for _, port := range legacyPorts {
-			for _, protocol := range protocols {
-				if binding, ok := parsePortBinding(port, protocol); ok {
-					key := binding.Protocol + ":" + strconv.Itoa(binding.Port)
-					if _, exists := seen[key]; exists {
-						continue
-					}
-					seen[key] = struct{}{}
-					bindings = append(bindings, binding)
-				}
-			}
+			values = append(values, port)
+		}
+		for _, protocol := range protocols {
+			addPortBindings(&bindings, seen, values, protocol)
 		}
 	}
-	return bindings
+	return mergeOverlappingBindings(bindings)
+}
+
+// Mita cannot bind the same transport and port twice. Normalize overlapping
+// ranges (including a single port inside a range) without dropping listeners.
+func mergeOverlappingBindings(bindings []PortBinding) []PortBinding {
+	type interval struct {
+		protocol    string
+		first, last int
+	}
+	ranges := make([]interval, 0, len(bindings))
+	for _, binding := range bindings {
+		first, last := binding.Port, binding.Port
+		if lo, hi, ok := strings.Cut(binding.PortRange, "-"); ok {
+			first, _ = strconv.Atoi(lo)
+			last, _ = strconv.Atoi(hi)
+		}
+		ranges = append(ranges, interval{binding.Protocol, first, last})
+	}
+	slices.SortFunc(ranges, func(a, b interval) int {
+		if a.protocol != b.protocol {
+			return strings.Compare(a.protocol, b.protocol)
+		}
+		return a.first - b.first
+	})
+	merged := make([]interval, 0, len(ranges))
+	for _, next := range ranges {
+		if n := len(merged); n > 0 && merged[n-1].protocol == next.protocol && next.first <= merged[n-1].last {
+			merged[n-1].last = max(merged[n-1].last, next.last)
+		} else {
+			merged = append(merged, next)
+		}
+	}
+	result := make([]PortBinding, 0, len(merged))
+	for _, span := range merged {
+		binding := PortBinding{Protocol: span.protocol}
+		if span.first == span.last {
+			binding.Port = span.first
+		} else {
+			binding.PortRange = fmt.Sprintf("%d-%d", span.first, span.last)
+		}
+		result = append(result, binding)
+	}
+	return result
 }
 
 // PortBindingsFromInbound reports the actual TCP/UDP listeners even if the
@@ -177,7 +220,14 @@ func ValidatePortBindings(ib *model.Inbound) error {
 	for _, entry := range []struct {
 		field, protocol string
 	}{{"tcpPorts", "TCP"}, {"udpPorts", "UDP"}} {
-		values, _ := raw[entry.field].([]any)
+		value, exists := raw[entry.field]
+		if !exists || value == nil {
+			continue
+		}
+		values, ok := value.([]any)
+		if !ok {
+			return fmt.Errorf("Mieru %s must be an array of ports", entry.field)
+		}
 		for _, value := range values {
 			if _, ok := parsePortBinding(portEntryString(value), entry.protocol); !ok {
 				return fmt.Errorf("invalid Mieru %s port %q: use 1025-65535", entry.protocol, portEntryString(value))
@@ -230,8 +280,8 @@ func InstanceFromInbound(ib *model.Inbound) (Instance, bool) {
 	}
 	mandatory, _ := raw["userHintIsMandatory"].(bool)
 
-
 	return Instance{
+		Revision: sidecartraffic.RevisionOf(ib), ClientRevision: ib.RuntimeClientRevision,
 		Id:                  ib.Id,
 		Tag:                 ib.Tag,
 		Listen:              strings.TrimSpace(ib.Listen),
@@ -244,6 +294,8 @@ func InstanceFromInbound(ib *model.Inbound) (Instance, bool) {
 }
 
 func (inst Instance) restartFingerprint() string {
+	revision := clientlimit.Default.Revision()
+
 	parts := []string{
 		inst.Listen,
 		strconv.Itoa(inst.MTU),
@@ -257,7 +309,7 @@ func (inst Instance) restartFingerprint() string {
 		}
 	}
 	slices.Sort(parts)
-	return strings.Join(parts, "|")
+	return revision + strings.Join(parts, "|")
 }
 
 func (inst Instance) fingerprint() string {
@@ -269,22 +321,49 @@ func (inst Instance) fingerprint() string {
 	return strings.Join(parts, "|")
 }
 
-type managed struct { proc *Process; tag string; fp string; restartFP string }
-type Manager struct { mu sync.Mutex; procs map[int]*managed; lastErr map[int]string; traffic map[int]map[string]trafficCursor }
-var ( once sync.Once; singleton *Manager )
+type (
+	managed struct {
+		proc         *Process
+		tag          string
+		fp           string
+		restartFP    string
+		users        []User
+		accounting   *sidecartraffic.Owner
+		trafficEpoch uint64
+	}
+	Manager struct {
+		mu        sync.Mutex
+		collectMu sync.Mutex
+		procs     map[int]*managed
+		lastErr   map[int]string
+		traffic   map[int]map[string]trafficCursor
+	}
+)
+
+var (
+	once      sync.Once
+	singleton *Manager
+)
+
 func GetManager() *Manager {
-  once.Do(func(){
-    singleton=&Manager{
-      procs: map[int]*managed{},
-      lastErr: map[int]string{},
-      traffic: map[int]map[string]trafficCursor{},
-    }
-  })
-  return singleton
+	once.Do(func() {
+		singleton = &Manager{
+			procs:   map[int]*managed{},
+			lastErr: map[int]string{},
+			traffic: map[int]map[string]trafficCursor{},
+		}
+	})
+	return singleton
 }
 func configDir() string { return filepath.Join(config.GetBinFolderPath(), "mieru") }
-func configPathForID(id int) string { return filepath.Join(configDir(), fmt.Sprintf("mita-%d.json", id)) }
-func socketPathForID(id int) string { return filepath.Join(configDir(), fmt.Sprintf("mita-%d.sock", id)) }
+func configPathForID(id int) string {
+	return filepath.Join(configDir(), fmt.Sprintf("mita-%d.json", id))
+}
+
+func socketPathForID(id int) string {
+	return filepath.Join(configDir(), fmt.Sprintf("mita-%d.sock", id))
+}
+
 func renderConfig(inst Instance) map[string]any {
 	bindings := make([]any, 0, len(inst.PortBindings))
 	for _, b := range inst.PortBindings {
@@ -302,9 +381,13 @@ func renderConfig(inst Instance) map[string]any {
 	}
 	out := map[string]any{
 		"portBindings": bindings,
-		"users": users,
+		"users":        users,
 		"loggingLevel": inst.LoggingLevel,
-		"mtu": inst.MTU,
+		"mtu":          inst.MTU,
+		"egress": map[string]any{
+			"proxies": []any{map[string]any{"name": "panel", "protocol": "SOCKS5_PROXY_PROTOCOL", "host": "127.0.0.1", "port": SOCKSPortForInbound(inst.Id), "socks5Authentication": map[string]any{"user": SocksUsername(), "password": SocksPassword()}}},
+			"rules":   []any{map[string]any{"ipRanges": []string{"*"}, "domainNames": []string{"*"}, "action": "PROXY", "proxyNames": []string{"panel"}}},
+		},
 		"dns": map[string]any{
 			"dualStack": "PREFER_IPv4",
 		},
@@ -323,61 +406,220 @@ func renderConfig(inst Instance) map[string]any {
 	}
 	return out
 }
-func writeConfig(inst Instance) (string,error) {
-  if err:=os.MkdirAll(configDir(),0750); err!=nil{return "",err}
-  data,err:=json.MarshalIndent(renderConfig(inst),"","  "); if err!=nil{return "",err}
-  path:=configPathForID(inst.Id); if err:=os.WriteFile(path,append(data,'\n'),0640);err!=nil{return "",err}; return path,nil
-}
-func (m *Manager) ensureLocked(inst Instance) error {
-  fp := inst.fingerprint()
-  restartFP := inst.restartFingerprint()
-  if cur := m.procs[inst.Id]; cur != nil && cur.proc != nil && cur.proc.IsRunning() {
-    if cur.fp == fp {
-      cur.tag = inst.Tag
-      return nil
-    }
-    // Upstream mita allows users and loggingLevel to be reloaded without
-    // disturbing active connections. Reuse that path when no restart-only
-    // server setting changed (ports/MTU/listen/advanced settings).
-    if cur.restartFP == restartFP {
-      if _, err := writeConfig(inst); err == nil {
-        if err := cur.proc.Reload(); err == nil {
-          cur.tag = inst.Tag
-          cur.fp = fp
-          delete(m.lastErr, inst.Id)
-          logger.Debugf("mieru: reloaded mita for inbound %d (%s)", inst.Id, inst.Tag)
-          return nil
-        } else {
-          logger.Debug("mieru: mita reload failed, falling back to restart:", err)
-        }
-      }
-    }
-  }
 
-  if cur := m.procs[inst.Id]; cur != nil {
-    _ = cur.proc.Stop()
-    delete(m.procs, inst.Id)
-    delete(m.traffic, inst.Id)
-  }
-  path, err := writeConfig(inst)
-  if err != nil {
-    return err
-  }
-  proc := newProcess(path, inst.Tag, socketPathForID(inst.Id))
-  if err := proc.Start(); err != nil {
-    return err
-  }
-  m.procs[inst.Id] = &managed{proc: proc, tag: inst.Tag, fp: fp, restartFP: restartFP}
-  delete(m.lastErr, inst.Id)
-  logger.Infof("mieru: started mita for inbound %d (%s)", inst.Id, inst.Tag)
-  return nil
+func writeConfig(inst Instance) (string, error) {
+	if err := os.MkdirAll(configDir(), 0o750); err != nil {
+		return "", err
+	}
+	data, err := json.MarshalIndent(renderConfig(inst), "", "  ")
+	if err != nil {
+		return "", err
+	}
+	path := configPathForID(inst.Id)
+	file, err := os.CreateTemp(filepath.Dir(path), ".mita-config-*.json")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if err := file.Chmod(0o640); err != nil {
+		return "", err
+	}
+	if _, err := file.Write(append(data, '\n')); err != nil {
+		return "", err
+	}
+	if err := file.Sync(); err != nil {
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(file.Name(), path); err != nil {
+		return "", err
+	}
+	return path, nil
 }
-func (m *Manager) Ensure(inst Instance) error {m.mu.Lock();defer m.mu.Unlock();return m.ensureLocked(inst)}
+
+func (m *Manager) ensureLocked(inst Instance) error {
+	fp := inst.fingerprint()
+	restartFP := inst.restartFingerprint()
+	cur := m.procs[inst.Id]
+	if cur != nil && cur.proc != nil && cur.proc.IsRunning() && cur.fp == fp {
+		owner, err := captureTrafficOwner(inst)
+		if err != nil {
+			return err
+		}
+		if err := m.rebindTrafficOwnerLocked(inst.Id, cur, owner); err != nil {
+			return err
+		}
+		cur.tag = inst.Tag
+		cur.users = slices.Clone(inst.Users)
+		return nil
+	}
+	accounting, err := captureTrafficOwner(inst)
+	if err != nil {
+		return err
+	}
+	if cur != nil {
+		m.handoffTrafficLocked(inst.Id, cur)
+	}
+	if cur != nil && cur.proc != nil && cur.proc.IsRunning() {
+		// Upstream mita allows users and loggingLevel to be reloaded without
+		// disturbing active connections. Reuse that path when no restart-only
+		// server setting changed (ports/MTU/listen/advanced settings).
+		if cur.restartFP == restartFP {
+			if _, err := writeConfig(inst); err == nil {
+				if err := cur.proc.Reload(); err == nil {
+					cur.tag = inst.Tag
+					cur.users = slices.Clone(inst.Users)
+					cur.fp = fp
+					cur.accounting = accounting
+					delete(m.lastErr, inst.Id)
+					logger.Debugf("mieru: reloaded mita for inbound %d (%s)", inst.Id, inst.Tag)
+					return nil
+				} else {
+					logger.Debug("mieru: mita reload failed, falling back to restart:", err)
+				}
+			}
+		}
+	}
+
+	if cur := m.procs[inst.Id]; cur != nil {
+		if err := cur.proc.Stop(); err != nil {
+			return fmt.Errorf("stop previous mita instance: %w", err)
+		}
+		delete(m.procs, inst.Id)
+		delete(m.traffic, inst.Id)
+	}
+	path, err := writeConfig(inst)
+	if err != nil {
+		return err
+	}
+	proc := newProcess(path, inst.Tag, socketPathForID(inst.Id))
+	if err := proc.Start(); err != nil {
+		return err
+	}
+	m.procs[inst.Id] = &managed{proc: proc, tag: inst.Tag, fp: fp, restartFP: restartFP, users: slices.Clone(inst.Users), accounting: accounting}
+	delete(m.lastErr, inst.Id)
+	logger.Infof("mieru: started mita for inbound %d (%s)", inst.Id, inst.Tag)
+	return nil
+}
+
+func (m *Manager) Ensure(inst Instance) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := sidecartraffic.ValidateDesired(inst.desiredState()); err != nil {
+		return err
+	}
+	return m.ensureLocked(inst)
+}
+
 func (m *Manager) Reconcile(desired []Instance) {
-  m.mu.Lock();defer m.mu.Unlock(); want:=map[int]Instance{}; for _,inst:=range desired{want[inst.Id]=inst}
-  for id,cur:=range m.procs { if _,ok:=want[id];!ok { _=cur.proc.Stop(); delete(m.procs,id); delete(m.traffic,id); _=os.Remove(configPathForID(id)); _=os.Remove(socketPathForID(id)) } }
-  for _,inst:=range desired { if err:=m.ensureLocked(inst);err!=nil && m.lastErr[inst.Id]!=err.Error(){m.lastErr[inst.Id]=err.Error();logger.Warningf("mieru: failed to start inbound %d (%s): %v",inst.Id,inst.Tag,err)} }
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, _ = m.reconcileLocked(desired)
 }
-func (m *Manager) Remove(id int) {m.mu.Lock();defer m.mu.Unlock();if cur:=m.procs[id];cur!=nil{_ = cur.proc.Stop();delete(m.procs,id)};delete(m.traffic,id);_ = os.Remove(configPathForID(id));_ = os.Remove(socketPathForID(id))}
-func (m *Manager) StopAll() {m.mu.Lock();defer m.mu.Unlock();for id,cur:=range m.procs{_=cur.proc.Stop();_=os.Remove(configPathForID(id));_=os.Remove(socketPathForID(id));delete(m.procs,id);delete(m.traffic,id)}}
-func (m *Manager) HasRunning() bool {m.mu.Lock();defer m.mu.Unlock();for _,cur:=range m.procs{if cur.proc!=nil&&cur.proc.IsRunning(){return true}};return false}
+
+func (m *Manager) reconcileLocked(desired []Instance) ([]Instance, error) {
+	requests := make([]sidecartraffic.Desired, len(desired))
+	for i, inst := range desired {
+		requests[i] = inst.desiredState()
+	}
+	allowed, err := sidecartraffic.Current(requests)
+	if err != nil {
+		logger.Warningf("mieru: reconcile skipped: %v", err)
+		return nil, err
+	}
+	current := make([]Instance, 0, len(desired))
+	for i, inst := range desired {
+		if allowed[i] {
+			current = append(current, inst)
+		}
+	}
+	desired = current
+	want := map[int]Instance{}
+	for _, inst := range desired {
+		want[inst.Id] = inst
+	}
+	for id, cur := range m.procs {
+		if _, ok := want[id]; !ok {
+			m.handoffTrafficLocked(id, cur)
+			if err := cur.proc.Stop(); err != nil {
+				logger.Warningf("mieru: failed to stop inbound %d: %v", id, err)
+				continue
+			}
+			delete(m.procs, id)
+			delete(m.traffic, id)
+			_ = os.Remove(configPathForID(id))
+			_ = os.Remove(socketPathForID(id))
+		}
+	}
+	for _, inst := range desired {
+		if err := m.ensureLocked(inst); err != nil && m.lastErr[inst.Id] != err.Error() {
+			m.lastErr[inst.Id] = err.Error()
+			logger.Warningf("mieru: failed to start inbound %d (%s): %v", inst.Id, inst.Tag, err)
+		}
+	}
+	return desired, nil
+}
+
+func (m *Manager) Remove(id int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.removeLocked(id)
+}
+
+func (m *Manager) removeLocked(id int) {
+	if cur := m.procs[id]; cur != nil {
+		m.handoffTrafficLocked(id, cur)
+		if err := cur.proc.Stop(); err != nil {
+			logger.Warningf("mieru: failed to remove inbound %d: %v", id, err)
+			return
+		}
+		delete(m.procs, id)
+	}
+	delete(m.traffic, id)
+	_ = os.Remove(configPathForID(id))
+	_ = os.Remove(socketPathForID(id))
+}
+
+func (m *Manager) StopAll() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, cur := range m.procs {
+		m.handoffTrafficLocked(id, cur)
+		if err := cur.proc.Stop(); err != nil {
+			logger.Warningf("mieru: failed to stop inbound %d: %v", id, err)
+			continue
+		}
+		_ = os.Remove(configPathForID(id))
+		_ = os.Remove(socketPathForID(id))
+		delete(m.procs, id)
+		delete(m.traffic, id)
+	}
+}
+
+func (m *Manager) HasRunning() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, cur := range m.procs {
+		if cur.proc != nil && cur.proc.IsRunning() {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) Pause(id int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cur := m.procs[id]; cur != nil && cur.proc != nil {
+		m.handoffTrafficLocked(id, cur)
+		if err := cur.proc.Stop(); err != nil {
+			return err
+		}
+		delete(m.procs, id)
+		delete(m.traffic, id)
+	}
+	return nil
+}

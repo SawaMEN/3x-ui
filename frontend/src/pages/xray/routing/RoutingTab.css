@@ -138,7 +138,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  background: var(--bg-card, #fff);
+  background: var(--xui-surface-container);
   border: 1px solid var(--ant-color-border);
   border-radius: 8px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
@@ -270,4 +270,26 @@
 .rule-disabled {
   opacity: 0.5;
   filter: grayscale(1);
+}
+
+.routing-advanced-toggle-label {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  white-space: nowrap;
+}
+
+.routing-table .ant-table-tbody > tr:hover > td {
+  background: var(--ant-color-fill-quaternary);
+}
+
+@media (max-width: 630px) {
+  .routing-advanced-toggle-label {
+    white-space: normal;
+  }
+}
+
+.routing-advanced-hint {
+  display: block;
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
 }

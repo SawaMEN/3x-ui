@@ -28,6 +28,9 @@ type telemtConfigSnapshot struct {
 }
 
 type WebProxyEnableSnapshot struct {
+	renewalPath  string
+	renewalData  []byte
+	renewalMode  os.FileMode
 	state        TelemtWebProxyState
 	stateExisted bool
 	config       telemtConfigSnapshot
@@ -56,12 +59,25 @@ func captureTelemtConfigSnapshot() (telemtConfigSnapshot, error) {
 }
 
 func restoreTelemtConfigSnapshot(snapshot telemtConfigSnapshot) error {
+	unchanged := false
 	if snapshot.exists {
 		if current, err := os.ReadFile(telemtConfigPath); err == nil && bytes.Equal(current, snapshot.data) {
-			return nil
+			unchanged = true
 		}
 	} else if _, err := os.Stat(telemtConfigPath); errors.Is(err, os.ErrNotExist) {
-		return nil
+		unchanged = true
+	}
+	// A byte-identical configuration does not imply the service is in its
+	// original running/stopped state after a failed setup.
+	if unchanged {
+		active := systemctl("is-active", "--quiet", telemtServiceName) == nil
+		if active == snapshot.active {
+			return nil
+		}
+		if snapshot.active {
+			return systemctl("start", telemtServiceName)
+		}
+		return systemctl("stop", telemtServiceName)
 	}
 
 	if snapshot.exists {
@@ -98,10 +114,12 @@ func withTelemtRollbackError(operationErr, rollbackErr error) error {
 	if rollbackErr == nil {
 		return operationErr
 	}
-	return fmt.Errorf("%w; configuration rollback failed: %v", operationErr, rollbackErr)
+	return fmt.Errorf("%w; configuration rollback failed: %w", operationErr, rollbackErr)
 }
 
 func (s TelemtService) SaveConfigAtomic(c TelemtConfig) error {
+	telemtWebOperationMu.Lock()
+	defer telemtWebOperationMu.Unlock()
 	snapshot, err := captureTelemtConfigSnapshot()
 	if err != nil {
 		return fmt.Errorf("telemt: capture configuration before save: %w", err)
@@ -113,6 +131,8 @@ func (s TelemtService) SaveConfigAtomic(c TelemtConfig) error {
 }
 
 func (s TelemtService) CreateProxyAtomic(req TelemtCreateRequest) (TelemtProxy, error) {
+	telemtWebOperationMu.Lock()
+	defer telemtWebOperationMu.Unlock()
 	snapshot, err := captureTelemtConfigSnapshot()
 	if err != nil {
 		return TelemtProxy{}, fmt.Errorf("telemt: capture configuration before proxy creation: %w", err)
@@ -124,7 +144,7 @@ func (s TelemtService) CreateProxyAtomic(req TelemtCreateRequest) (TelemtProxy, 
 	return proxy, nil
 }
 
-func (TelemtService) CaptureWebProxyEnableSnapshot() (WebProxyEnableSnapshot, error) {
+func (TelemtService) CaptureWebProxyEnableSnapshot(domains ...string) (WebProxyEnableSnapshot, error) {
 	state, err := readTelemtWebState()
 	if err != nil {
 		return WebProxyEnableSnapshot{}, err
@@ -137,11 +157,26 @@ func (TelemtService) CaptureWebProxyEnableSnapshot() (WebProxyEnableSnapshot, er
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return WebProxyEnableSnapshot{}, statErr
 	}
-	return WebProxyEnableSnapshot{
-		state:        state,
-		stateExisted: statErr == nil,
-		config:       config,
-	}, nil
+	snapshot := WebProxyEnableSnapshot{state: state, stateExisted: statErr == nil, config: config}
+	domain := state.Domain
+	if len(domains) > 0 {
+		domain = domains[0]
+	}
+	if telemtWebDomainPattern.MatchString(domain) {
+		path := "/etc/letsencrypt/renewal/" + domain + ".conf"
+		info, err := os.Stat(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return WebProxyEnableSnapshot{}, err
+		}
+		if err == nil {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return WebProxyEnableSnapshot{}, err
+			}
+			snapshot.renewalPath, snapshot.renewalData, snapshot.renewalMode = path, data, info.Mode().Perm()
+		}
+	}
+	return snapshot, nil
 }
 
 func (TelemtService) WebProxyNginxInstalled() bool {
@@ -153,6 +188,10 @@ func (TelemtService) WebProxyTelemtActive() bool {
 }
 
 func ensureWebProxyBootUnit() error {
+	state, err := readTelemtWebState()
+	if err != nil {
+		return err
+	}
 	unit := `[Unit]
 Description=3X-UI Telemt WEB Proxy dependencies
 Requires=nginx.service telemt.service
@@ -167,6 +206,16 @@ RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
 `
+	if telemtWebFrontend(state) != "nginx" {
+		unit = strings.ReplaceAll(unit, "nginx.service", telemtWebFrontUnit)
+	}
+	if telemtIngressUsesRouter(state) {
+		unit = strings.ReplaceAll(unit, "telemt.service\n", "telemt.service "+telemtIngressRouterUnit+"\n")
+	}
+	if current, err := os.ReadFile(telemtWebBootUnitPath); err == nil && string(current) == unit &&
+		systemctl("is-enabled", "--quiet", telemtWebBootUnitName) == nil {
+		return nil
+	}
 	if err := os.WriteFile(telemtWebBootUnitPath, []byte(unit), 0o644); err != nil {
 		return fmt.Errorf("telemt: write WEB Proxy boot unit: %w", err)
 	}
@@ -193,7 +242,14 @@ func cleanupWebProxyBootUnit() error {
 	return nil
 }
 
-func (TelemtService) EnsureWebProxyBackend() error {
+func (s TelemtService) EnsureWebProxyBackend() error {
+	return s.ensureWebProxyBackend(context.Background())
+}
+
+func (TelemtService) ensureWebProxyBackend(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	state, err := readTelemtWebState()
 	if err != nil {
 		return err
@@ -204,45 +260,86 @@ func (TelemtService) EnsureWebProxyBackend() error {
 	if err := ensureWebProxyBootUnit(); err != nil {
 		return err
 	}
-	_ = systemctl("reset-failed", telemtServiceName)
-	if err := systemctl("start", telemtServiceName); err != nil {
-		_ = cleanupWebProxyBootUnit()
+	_ = systemctlContext(ctx, "reset-failed", telemtServiceName)
+	if err := systemctlContext(ctx, "start", telemtServiceName); err != nil {
+		// The configured boot dependency must survive transient startup
+		// failures. The enable transaction owns rollback of a new setup.
 		return fmt.Errorf("telemt: failed to start WEB Proxy backend: %w%s", err, telemtBackendServiceState())
 	}
 
+	return telemtWebWaitBackendReady(ctx, state, 30*time.Second)
+}
+
+// Check the HTTP backend and its proxy runtime independently of TLS termination.
+func telemtWebWaitBackendReady(ctx context.Context, state TelemtWebProxyState, timeout time.Duration) error {
 	addr := net.JoinHostPort(telemtWebListenIP, strconv.Itoa(state.ListenPort))
 	client := &http.Client{
-		Timeout:   2 * time.Second,
-		Transport: &http.Transport{Proxy: nil},
+		Timeout:       2 * time.Second,
+		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	deadline := time.Now().Add(30 * time.Second)
+	defer client.CloseIdleConnections()
+	deadline, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	var lastErr error
 	for {
-		if systemctl("is-active", "--quiet", telemtServiceName) == nil {
-			request, err := http.NewRequest(http.MethodHead, "http://"+addr+"/", nil)
-			if err == nil {
-				request.Host = state.Domain
-				var response *http.Response
-				response, err = client.Do(request)
-				if err == nil {
-					_ = response.Body.Close()
-					if response.StatusCode == http.StatusOK {
-						return nil
-					}
-					err = fmt.Errorf("WEB listener returned HTTP %d", response.StatusCode)
-				}
+		if err := deadline.Err(); err != nil {
+			lastErr = errors.Join(lastErr, err)
+			break
+		}
+		if systemctlContext(deadline, "is-active", "--quiet", telemtServiceName) == nil {
+			lastErr = telemtWebProbeBackendHosts(deadline, state, addr, client)
+			if lastErr == nil {
+				lastErr = telemtWebProbeRuntime(deadline, addr, client)
 			}
-			lastErr = err
+			if lastErr == nil {
+				return nil
+			}
 		} else {
 			lastErr = errors.New("service is not active")
 		}
-		if time.Now().After(deadline) {
-			break
+		select {
+		case <-deadline.Done():
+		case <-time.After(200 * time.Millisecond):
 		}
-		time.Sleep(200 * time.Millisecond)
 	}
-	_ = cleanupWebProxyBootUnit()
 	return fmt.Errorf("telemt: WEB Proxy backend %s is not ready: %w%s; see journalctl -u telemt.service -n 50 --no-pager", addr, lastErr, telemtBackendServiceState())
+}
+
+func telemtWebProbeRuntime(ctx context.Context, addr string, client *http.Client) error {
+	request, err := telemtAPIRequest(http.MethodGet, "/v1/runtime/web/status")
+	if err != nil {
+		return err
+	}
+	status, err := readTelemtWebRuntimeDiagnostics(client, request.WithContext(ctx))
+	if errors.Is(err, errTelemtWebRuntimeUnsupported) {
+		// Older Telemt releases only support the HTTP vhost probe.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return verifyTelemtWebRuntime(status, addr)
+}
+
+func telemtWebProbeBackendHosts(ctx context.Context, state TelemtWebProxyState, addr string, client *http.Client) error {
+	for _, host := range telemtWebHosts(state) {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/", nil)
+		if err != nil {
+			return err
+		}
+		request.Host = host
+		response, err := client.Do(request)
+		if err != nil {
+			return fmt.Errorf("backend %s: %w", host, err)
+		}
+		probeErr := telemtWebVerifySiteResponse(state, response)
+		_ = response.Body.Close()
+		if probeErr != nil {
+			return fmt.Errorf("backend %s: %w", host, probeErr)
+		}
+	}
+	return nil
 }
 
 func telemtBackendServiceState() string {
@@ -262,7 +359,12 @@ func (TelemtService) RestoreFailedWebProxyEnable(snapshot WebProxyEnableSnapshot
 
 func (s TelemtService) RestoreWebProxyEnableSnapshot(snapshot WebProxyEnableSnapshot) error {
 	var rollbackErr error
-	if err := s.DisableWebProxy(); err != nil {
+	if current, _ := os.ReadFile(snapshot.renewalPath); snapshot.renewalPath != "" && !bytes.Equal(current, snapshot.renewalData) {
+		if err := os.WriteFile(snapshot.renewalPath, snapshot.renewalData, snapshot.renewalMode); err != nil {
+			rollbackErr = err
+		}
+	}
+	if err := disableTelemtWebProxy(); err != nil {
 		rollbackErr = fmt.Errorf("disable failed WEB Proxy: %w", err)
 	}
 
@@ -278,18 +380,31 @@ func (s TelemtService) RestoreWebProxyEnableSnapshot(snapshot WebProxyEnableSnap
 		rollbackErr = fmt.Errorf("restore Telemt configuration: %w", err)
 	}
 
+	if !snapshot.state.Enabled || telemtWebFrontend(snapshot.state) != "nginx" {
+		removeTelemtWebAcmeConfig()
+	}
 	if snapshot.state.Enabled {
-		if err := writeTelemtWebNginxConfig(snapshot.state); err != nil && rollbackErr == nil {
-			rollbackErr = fmt.Errorf("restore WEB Proxy nginx config: %w", err)
+		if err := installTelemtWebRenewalHook(snapshot.state); err != nil && rollbackErr == nil {
+			rollbackErr = err
 		}
-		if err := telemtWebEnsureNginxRunning(); err != nil && rollbackErr == nil {
-			rollbackErr = fmt.Errorf("restore nginx: %w", err)
+		if err := writeTelemtWebFrontendConfig(snapshot.state); err != nil && rollbackErr == nil {
+			rollbackErr = fmt.Errorf("restore WEB Proxy frontend config: %w", err)
 		}
-		if err := telemtWebReloadNginx(); err != nil && rollbackErr == nil {
-			rollbackErr = fmt.Errorf("reload restored nginx: %w", err)
+		if err := telemtWebEnsureFrontendRunning(snapshot.state); err != nil && rollbackErr == nil {
+			rollbackErr = fmt.Errorf("restore WEB Proxy frontend: %w", err)
+		}
+		if err := telemtWebReloadFrontend(snapshot.state); err != nil && rollbackErr == nil {
+			rollbackErr = fmt.Errorf("reload restored WEB Proxy frontend: %w", err)
 		}
 		if err := ensureWebProxyBootUnit(); err != nil && rollbackErr == nil {
 			rollbackErr = err
+		}
+		if rollbackErr == nil && snapshot.state.SharedIngress != nil && snapshot.state.SharedIngress.Enabled {
+			// Restore the public subscription endpoint registry as well as the
+			// configuration; disableTelemtWebProxy clears the registry.
+			if err := refreshTelemtIngress(snapshot.state); err != nil {
+				rollbackErr = fmt.Errorf("restore shared ingress routes: %w", err)
+			}
 		}
 	} else if err := cleanupWebProxyBootUnit(); err != nil && rollbackErr == nil {
 		rollbackErr = err

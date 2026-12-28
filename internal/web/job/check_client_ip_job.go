@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"runtime"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
@@ -22,10 +21,7 @@ import (
 )
 
 // IPWithTimestamp tracks an IP address with its last seen timestamp
-type IPWithTimestamp struct {
-	IP        string `json:"ip"`
-	Timestamp int64  `json:"timestamp"`
-}
+type IPWithTimestamp = model.ClientIpEntry
 
 // CheckClientIpJob monitors client IP addresses and manages IP blocking based
 // on configured limits. Client IPs come from the active core API; no access log
@@ -33,15 +29,12 @@ type IPWithTimestamp struct {
 // existing online-stats API.
 type CheckClientIpJob struct {
 	disAllowedIps []string
-	bannedSeen    map[string]int64
-	xrayService   service.XrayService
+	bannedSeen    map[string]map[string]int64
 	allowlist     ipLimitAllowlist
 	lastIpPrune   int64
 }
 
 var job *CheckClientIpJob
-
-const defaultXrayAPIPort = 62789
 
 const ipStaleAfterSeconds = int64(30 * 60)
 
@@ -63,19 +56,18 @@ func (j *CheckClientIpJob) Run() {
 	}
 	j.pruneBannedSeen(observed)
 
-	coreType, _ := (&service.SettingService{}).GetCoreType()
-	singBox := coreType == service.CoreTypeSingBox
-	if !singBox && !isFail2BanEnabled() {
+	native := service.IsNativeCore(service.SelectedNativeCore().CoreType())
+	if !native && !isFail2BanEnabled() {
 		return
 	}
 
 	hasLimit := j.hasLimitIp()
 	f2bInstalled := false
-	if hasLimit && !singBox {
+	if hasLimit && !native {
 		f2bInstalled = j.checkFail2BanInstalled()
 	}
 	enforce := hasLimit
-	if !singBox {
+	if !native {
 		enforce = j.resolveEnforce(hasLimit, f2bInstalled)
 	}
 	if enforce {
@@ -85,7 +77,7 @@ func (j *CheckClientIpJob) Run() {
 }
 
 func (j *CheckClientIpJob) resolveEnforce(hasLimit, f2bInstalled bool) bool {
-	if hasLimit && runtime.GOOS != "windows" && !f2bInstalled {
+	if hasLimit && (runtime.GOOS == "windows" || !f2bInstalled) {
 		return false
 	}
 	return hasLimit
@@ -99,14 +91,9 @@ func (j *CheckClientIpJob) pruneBannedSeen(observed map[string]map[string]int64)
 	if len(j.bannedSeen) == 0 {
 		return
 	}
-	for key := range j.bannedSeen {
-		email, _, ok := strings.Cut(key, "|")
-		if !ok {
-			delete(j.bannedSeen, key)
-			continue
-		}
+	for email := range j.bannedSeen {
 		if _, live := observed[email]; !live {
-			delete(j.bannedSeen, key)
+			delete(j.bannedSeen, email)
 		}
 	}
 }
@@ -116,11 +103,10 @@ func (j *CheckClientIpJob) pruneBannedSeen(observed map[string]map[string]int64)
 // API is unavailable — xray not running, an older core, or a transient gRPC
 // failure — and the caller skips the run (there is no access-log fallback).
 func (j *CheckClientIpJob) collectFromOnlineAPI() (map[string]map[string]int64, bool) {
-	coreType, _ := (&service.SettingService{}).GetCoreType()
-	if coreType == service.CoreTypeSingBox {
+	{
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		online, err := (&service.SingBoxService{}).OnlineClientIPs(ctx)
+		online, err := service.SelectedNativeCore().OnlineClientIPs(ctx)
 		if err != nil {
 			logger.Debug("[LimitIP] sing-box native connection API unavailable this run:", err)
 			return nil, false
@@ -140,38 +126,12 @@ func (j *CheckClientIpJob) collectFromOnlineAPI() (map[string]map[string]int64, 
 		}
 		return observed, true
 	}
-
-	onlineUsers, ok, err := j.xrayService.GetOnlineUsers()
-	if err != nil {
-		logger.Debug("[LimitIP] Xray online-stats API unavailable this run:", err)
-		return nil, false
-	}
-	if !ok {
-		return nil, false
-	}
-	now := time.Now().Unix()
-	observed := make(map[string]map[string]int64, len(onlineUsers))
-	for _, user := range onlineUsers {
-		for _, entry := range user.IPs {
-			ts := entry.LastSeen
-			if ts <= 0 {
-				ts = now
-			}
-			if _, exists := observed[user.Email]; !exists {
-				observed[user.Email] = make(map[string]int64)
-			}
-			if existing, seen := observed[user.Email][entry.IP]; !seen || ts > existing {
-				observed[user.Email][entry.IP] = ts
-			}
-		}
-	}
-	return observed, true
 }
 
 func (j *CheckClientIpJob) hasLimitIp() bool {
 	db := database.GetDB()
 	var probe int64
-	err := db.Model(&model.ClientRecord{}).Where("limit_ip > 0").Limit(1).Count(&probe).Error
+	err := db.Model(&model.ClientRecord{}).Select("1").Where("limit_ip > 0").Limit(1).Scan(&probe).Error
 	return err == nil && probe > 0
 }
 
@@ -330,6 +290,7 @@ func (j *CheckClientIpJob) processObserved(observed map[string]map[string]int64,
 	type pendingDisconnect struct {
 		inbound *model.Inbound
 		email   string
+		ips     []string
 	}
 	var disconnects []pendingDisconnect
 
@@ -390,21 +351,20 @@ func (j *CheckClientIpJob) processObserved(observed map[string]map[string]int64,
 
 		clientIpsRecord, ok := ipRowByEmail[email]
 		if !ok {
-			jsonIps, err := json.Marshal(ipsWithTime)
-			if err != nil {
+			// Enforce on the first observation, not just on later scans.
+			clientIpsRecord = &model.InboundClientIps{ClientEmail: email, Ips: "[]"}
+			if err := tx.Create(clientIpsRecord).Error; err != nil {
 				j.checkError(err)
 				continue
 			}
-			if err := tx.Save(&model.InboundClientIps{ClientEmail: email, Ips: string(jsonIps)}).Error; err != nil {
-				j.checkError(err)
-			}
-			continue
 		}
 
 		cleaned, banned := j.updateInboundClientIps(tx, clientIpsRecord, inbound, email, limitByEmail[email], ipsWithTime, enforce, observedAreLive)
 		shouldCleanLog = cleaned || shouldCleanLog
 		if banned {
-			disconnects = append(disconnects, pendingDisconnect{inbound: inbound, email: email})
+			disconnects = append(disconnects, pendingDisconnect{
+				inbound: inbound, email: email, ips: append([]string(nil), j.disAllowedIps...),
+			})
 		}
 	}
 
@@ -423,7 +383,7 @@ func (j *CheckClientIpJob) processObserved(observed map[string]map[string]int64,
 			clients, _ = service.ParseInboundSettingsClients(d.inbound.Settings)
 			clientsCache[d.inbound.Id] = clients
 		}
-		j.disconnectClientTemporarily(d.inbound, d.email, clients)
+		j.disconnectClientTemporarily(d.inbound, d.email, clients, d.ips)
 	}
 
 	j.recordLocalAttribution(attribution)
@@ -507,7 +467,9 @@ func (j *CheckClientIpJob) checkFail2BanInstalled() bool {
 
 	cmd := "fail2ban-client"
 	args := []string{"-h"}
-	err := exec.CommandContext(context.Background(), cmd, args...).Run()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := exec.CommandContext(ctx, cmd, args...).Run()
 	return err == nil
 }
 
@@ -544,7 +506,11 @@ func (j *CheckClientIpJob) updateInboundClientIps(tx *gorm.DB, inboundClientIps 
 	if !enforce || limitIp <= 0 || !inbound.Enable {
 		// Nothing to enforce (collection-only run, no limit on the clients row,
 		// or inbound disabled): record the observed IPs for the panel and return.
+		model.SortClientIpEntries(newIpsWithTime)
 		jsonIps, _ := json.Marshal(newIpsWithTime)
+		if inboundClientIps.Ips == string(jsonIps) {
+			return false, false
+		}
 		inboundClientIps.Ips = string(jsonIps)
 		if err := tx.Save(inboundClientIps).Error; err != nil {
 			logger.Error("failed to save inboundClientIps:", err)
@@ -581,21 +547,20 @@ func (j *CheckClientIpJob) updateInboundClientIps(tx *gorm.DB, inboundClientIps 
 		shouldCleanLog = true
 		banned = true
 
-		logIpFile, err := os.OpenFile(xray.GetIPLimitLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			logger.Errorf("failed to open IP limit log file: %s", err)
-			return false, false
-		}
-		defer logIpFile.Close()
-		ipLogger := log.New(logIpFile, "", log.LstdFlags)
-
-		// log format is load-bearing: x-ui.sh create_iplimit_jails builds
-		// filter.d/3x-ipl.conf with
-		//   failregex = \[LIMIT_IP\]\s*Email\s*=\s*<F-USER>.+</F-USER>\s*\|\|\s*Disconnecting OLD IP\s*=\s*<ADDR>\s*\|\|\s*Timestamp\s*=\s*\d+
-		// don't change the wording.
+		// The optional Fail2ban log must not gate native API disconnection.
 		for _, ipTime := range actionable {
 			j.disAllowedIps = append(j.disAllowedIps, ipTime.IP)
-			ipLogger.Printf("[LIMIT_IP] Email = %s || Disconnecting OLD IP = %s || Timestamp = %d", clientEmail, ipTime.IP, ipTime.Timestamp)
+		}
+		logIpFile, err := os.OpenFile(xray.GetIPLimitLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			logger.Warningf("[LIMIT_IP] optional Fail2ban log unavailable: %v", err)
+		} else {
+			defer logIpFile.Close()
+			ipLogger := log.New(logIpFile, "", log.LstdFlags)
+			// Format is required by filter.d/3x-ipl.conf.
+			for _, ipTime := range actionable {
+				ipLogger.Printf("[LIMIT_IP] Email = %s || Disconnecting OLD IP = %s || Timestamp = %d", clientEmail, ipTime.IP, ipTime.Timestamp)
+			}
 		}
 	}
 
@@ -605,7 +570,11 @@ func (j *CheckClientIpJob) updateInboundClientIps(tx *gorm.DB, inboundClientIps 
 	dbIps := make([]IPWithTimestamp, 0, len(keptLive)+len(historicalIps))
 	dbIps = append(dbIps, keptLive...)
 	dbIps = append(dbIps, historicalIps...)
+	model.SortClientIpEntries(dbIps)
 	jsonIps, _ := json.Marshal(dbIps)
+	if inboundClientIps.Ips == string(jsonIps) {
+		return shouldCleanLog, banned
+	}
 	inboundClientIps.Ips = string(jsonIps)
 
 	if err := tx.Save(inboundClientIps).Error; err != nil {
@@ -624,176 +593,47 @@ func (j *CheckClientIpJob) updateInboundClientIps(tx *gorm.DB, inboundClientIps 
 // the previous ban: the core refreshes lastSeen solely on a new dispatch, so a
 // frozen value is a dead connection it hasn't reaped yet, not a reconnect.
 func (j *CheckClientIpJob) filterAdvancedSinceLastBan(email string, banned []IPWithTimestamp) []IPWithTimestamp {
+	if len(banned) == 0 {
+		delete(j.bannedSeen, email)
+		return nil
+	}
 	if j.bannedSeen == nil {
-		j.bannedSeen = make(map[string]int64)
+		j.bannedSeen = make(map[string]map[string]int64)
+	}
+	seen := j.bannedSeen[email]
+	if seen == nil {
+		seen = make(map[string]int64, len(banned))
+		j.bannedSeen[email] = seen
 	}
 	current := make(map[string]struct{}, len(banned))
-	actionable := make([]IPWithTimestamp, 0, len(banned))
+	var actionable []IPWithTimestamp
 	for _, ipTime := range banned {
-		key := email + "|" + ipTime.IP
-		current[key] = struct{}{}
-		if last, ok := j.bannedSeen[key]; ok && ipTime.Timestamp <= last {
+		current[ipTime.IP] = struct{}{}
+		if last, ok := seen[ipTime.IP]; ok && ipTime.Timestamp <= last {
 			continue
 		}
-		j.bannedSeen[key] = ipTime.Timestamp
+		seen[ipTime.IP] = ipTime.Timestamp
 		actionable = append(actionable, ipTime)
 	}
-	prefix := email + "|"
-	for key := range j.bannedSeen {
-		if strings.HasPrefix(key, prefix) {
-			if _, still := current[key]; !still {
-				delete(j.bannedSeen, key)
-			}
+	for ip := range seen {
+		if _, still := current[ip]; !still {
+			delete(seen, ip)
 		}
 	}
 	return actionable
 }
 
-// disconnectClientTemporarily drops a client's credential for a moment, so new
-// handshakes are refused; the fail2ban ban is what ends live traffic.
-func (j *CheckClientIpJob) disconnectClientTemporarily(inbound *model.Inbound, clientEmail string, clients []model.Client) {
-	coreType, _ := (&service.SettingService{}).GetCoreType()
-	if coreType == service.CoreTypeSingBox {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if err := (&service.SingBoxService{}).DisconnectClientIPs(ctx, clientEmail, j.disAllowedIps); err != nil {
-			logger.Warningf("[LIMIT_IP] Failed to disconnect sing-box client %s: %v", clientEmail, err)
-		}
-		return
+// disconnectClientTemporarily closes disallowed native sessions without changing credentials.
+func (j *CheckClientIpJob) disconnectClientTemporarily(inbound *model.Inbound, clientEmail string, clients []model.Client, ipSnapshot ...[]string) {
+	ips := j.disAllowedIps
+	if len(ipSnapshot) > 0 {
+		ips = ipSnapshot[0]
 	}
-
-	var xrayAPI xray.XrayAPI
-	apiPort := j.resolveXrayAPIPort()
-
-	err := xrayAPI.Init(apiPort)
-	if err != nil {
-		logger.Warningf("[LIMIT_IP] Failed to init Xray API for disconnection: %v", err)
-		return
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := service.SelectedNativeCore().DisconnectClientIPs(ctx, clientEmail, ips); err != nil {
+		logger.Warningf("[LIMIT_IP] Failed to disconnect sing-box client %s: %v", clientEmail, err)
 	}
-	defer xrayAPI.Close()
-
-	// Find the client config
-	var clientConfig map[string]any
-	var reverseClient bool
-	for _, client := range clients {
-		if client.Email == clientEmail {
-			// Convert client to map for API
-			clientBytes, _ := json.Marshal(client)
-			_ = json.Unmarshal(clientBytes, &clientConfig)
-			reverseClient = client.Reverse != nil
-			break
-		}
-	}
-
-	if clientConfig == nil {
-		return
-	}
-
-	// Protocols XrayAPI can remove and re-add from a marshaled model.Client.
-	// wireguard stays out: keepAlive marshals as a number, AddUser wants a string.
-	protocol := string(inbound.Protocol)
-	switch protocol {
-	case "vmess", "vless", "trojan", "shadowsocks", "hysteria":
-		// supported protocols, continue
-	default:
-		logger.Warningf("[LIMIT_IP] Temporary disconnect is not supported for protocol %s on inbound %s", protocol, inbound.Tag)
-		return
-	}
-
-	// RemoveUser drops a reverse client's outbound handler and the re-add below
-	// cannot restore it, so its tunnel would stay down until Xray restarts.
-	if reverseClient {
-		logger.Warningf("[LIMIT_IP] Not disconnecting %s: its reverse proxy config does not survive a temporary removal", clientEmail)
-		return
-	}
-
-	// For Shadowsocks, ensure the required "cipher" field is present by
-	// reading it from the inbound settings (e.g., settings["method"]).
-	if string(inbound.Protocol) == "shadowsocks" {
-		var inboundSettings map[string]any
-		if err := json.Unmarshal([]byte(inbound.Settings), &inboundSettings); err != nil {
-			logger.Warningf("[LIMIT_IP] Failed to parse inbound settings for shadowsocks cipher: %v", err)
-		} else {
-			if method, ok := inboundSettings["method"].(string); ok && method != "" {
-				clientConfig["cipher"] = method
-			}
-		}
-	}
-
-	// The core's RemoveUser clears its validator: a session already up keeps
-	// running, except a reverse vless client, which is skipped above.
-	err = xrayAPI.RemoveUser(inbound.Tag, clientEmail)
-	if err != nil {
-		logger.Warningf("[LIMIT_IP] Failed to remove user %s: %v", clientEmail, err)
-		return
-	}
-
-	// Nothing is pending here: AlterInbound applies the removal inline, so this
-	// only widens the window in which new handshakes fail.
-	time.Sleep(100 * time.Millisecond)
-
-	// Re-add user to allow new connections
-	err = xrayAPI.AddUser(protocol, inbound.Tag, clientConfig)
-	if err != nil {
-		logger.Warningf("[LIMIT_IP] Failed to re-add user %s: %v", clientEmail, err)
-	}
-}
-
-// resolveXrayAPIPort returns the API inbound port from running config, then template config, then default.
-func (j *CheckClientIpJob) resolveXrayAPIPort() int {
-	var configErr error
-	var templateErr error
-
-	if port, err := getAPIPortFromConfigPath(xray.GetConfigPath()); err == nil {
-		return port
-	} else {
-		configErr = err
-	}
-
-	db := database.GetDB()
-	var template model.Setting
-	if err := db.Where("key = ?", "xrayTemplateConfig").First(&template).Error; err == nil {
-		if port, parseErr := getAPIPortFromConfigData([]byte(template.Value)); parseErr == nil {
-			return port
-		} else {
-			templateErr = parseErr
-		}
-	} else {
-		templateErr = err
-	}
-
-	logger.Warningf(
-		"[LIMIT_IP] Could not determine Xray API port from config or template; falling back to default port %d (config error: %v, template error: %v)",
-		defaultXrayAPIPort,
-		configErr,
-		templateErr,
-	)
-
-	return defaultXrayAPIPort
-}
-
-func getAPIPortFromConfigPath(configPath string) (int, error) {
-	configData, err := os.ReadFile(configPath)
-	if err != nil {
-		return 0, err
-	}
-
-	return getAPIPortFromConfigData(configData)
-}
-
-func getAPIPortFromConfigData(configData []byte) (int, error) {
-	xrayConfig := &xray.Config{}
-	if err := json.Unmarshal(configData, xrayConfig); err != nil {
-		return 0, err
-	}
-
-	for _, inboundConfig := range xrayConfig.InboundConfigs {
-		if inboundConfig.Tag == "api" && inboundConfig.Port > 0 {
-			return inboundConfig.Port, nil
-		}
-	}
-
-	return 0, errors.New("api inbound port not found")
 }
 
 // getInboundByEmail resolves the inbound that owns a client email. It prefers

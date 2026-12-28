@@ -1,4 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { GeoTokenInput } from '@/components/geodata';
+import { parseTokens } from '@/lib/xray/geoTokens';
+import AdvancedTemplate from './AdvancedTemplate';
+import CoreDefaults from './CoreDefaults';
+import CoreTabs from './CoreTabs';
+import NativeRules from './NativeRules';
+import RoutePreview from './RoutePreview';
+import NativeConnections, { type Removal } from './NativeConnections';
+import { checkedConnections, connectionTags } from './native-groups';
+import { editableConfig, type JsonDraft } from './template-editor';
+import { useCoreNavigation } from './useCoreNavigation';
+import { singBoxHealthIssues } from './config-health';
+import { prepareRouteRule, routePorts } from './route-rule';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -7,7 +20,6 @@ import {
   Button,
   Card,
   ConfigProvider,
-  Divider,
   FloatButton,
   Input,
   InputNumber,
@@ -20,25 +32,43 @@ import {
   Space,
   Spin,
   Switch,
-  Table,
-  Tabs,
   Tag,
-  Empty,
   message,
 } from 'antd';
 import {
   CodeOutlined,
+  ControlOutlined,
+  ClockCircleOutlined,
+  FileTextOutlined,
+  AimOutlined,
+  UnorderedListOutlined,
+  ThunderboltOutlined,
+  BookOutlined,
+  SafetyCertificateOutlined,
+  ApiOutlined,
+  GlobalOutlined,
+  SettingOutlined,
   DeleteOutlined,
-  ExportOutlined,
   PlusOutlined,
   ReloadOutlined,
   SaveOutlined,
 } from '@ant-design/icons';
 
+import AdBlockTab from '@/pages/adblock/AdBlockTab';
+import GatewayModeControl from '@/pages/settings/GatewayModeControl';
+import { SettingListItem } from '@/components/ui';
 import AppSidebar from '@/layouts/AppSidebar';
 import { HttpUtil } from '@/utils';
 import { useTheme } from '@/hooks/useTheme';
 import './SingBoxPage.css';
+import DnsWorkspace from './DnsWorkspace';
+import WarpSites from './WarpSites';
+import NativeRoutingBasic from './NativeRoutingBasic';
+import { basicRuleTitle } from './native-routing-basic';
+import QuickRoutingPanel from '@/pages/xray/routing/QuickRoutingPanel';
+import { migrateLegacyWARPConfig } from './masque-settings';
+import RoutingCatalogTab from '@/pages/xray/routing/RoutingCatalogTab';
+import { catalogAssignedRules, nativeCatalogRule, putNativeCatalogRule } from './catalog-rules';
 
 type SectionKey =
   | 'schema'
@@ -59,6 +89,9 @@ type ConfigMap = JsonObject;
 type ApiMsg<T = unknown> = { success?: boolean; msg?: string; obj?: T };
 
 type Snapshot = {
+  warnings?: string[];
+  inboundTags?: string[];
+  subscriptionTags?: string[];
   config: ConfigMap;
   running: boolean;
   version: string;
@@ -233,7 +266,13 @@ function JsonModal({
 
   const apply = () => {
     try {
-      const parsed = JSON.parse(text);
+      const parsed: unknown = JSON.parse(text);
+      if (
+        Array.isArray(value)
+          ? !Array.isArray(parsed)
+          : !parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+      )
+        throw new Error(Array.isArray(value) ? 'Ожидается JSON-массив.' : 'Ожидается JSON-объект.');
       onApply(parsed);
       setOpen(false);
     } catch (err) {
@@ -255,7 +294,7 @@ function JsonModal({
         onCancel={() => setOpen(false)}
         onOk={apply}
       >
-        {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
+        {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} />}
         <Input.TextArea
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -287,7 +326,7 @@ function SectionHeader({
       </div>
       <Space wrap>
         {onReset && (
-          <Button icon={<ReloadOutlined />} onClick={onReset}>
+          <Button icon={<ReloadOutlined aria-hidden />} onClick={onReset}>
             Сбросить раздел
           </Button>
         )}
@@ -359,599 +398,6 @@ function CommonListItem({
   );
 }
 
-function singBoxHealthIssues(config: ConfigMap) {
-  const issues: string[] = [];
-  const outbounds = asObjectArray(config.outbounds);
-  const tags = outbounds.map((item) => asString(item.tag)).filter(Boolean);
-  const seen = new Set<string>();
-
-  tags.forEach((tag) => {
-    if (seen.has(tag)) issues.push('Дублирующийся outbound tag: ' + tag);
-    seen.add(tag);
-  });
-
-  const tagSet = new Set(tags);
-  outbounds.forEach((item) => {
-    const type = asString(item.type);
-    const name = asString(item.tag) || 'без tag';
-    if (
-      ['vless', 'vmess', 'trojan', 'shadowsocks', 'http', 'socks', 'hysteria2', 'tuic'].includes(
-        type,
-      )
-    ) {
-      if (!asString(item.server)) issues.push(type + ' "' + name + '": не указан сервер');
-      if (!asNumber(item.server_port)) issues.push(type + ' "' + name + '": не указан порт');
-    }
-    if (['vless', 'vmess'].includes(type) && !asString(item.uuid)) {
-      issues.push(type + ' "' + name + '": не указан UUID');
-    }
-    if (['selector', 'urltest'].includes(type)) {
-      asStringArray(item.outbounds).forEach((target) => {
-        if (!tagSet.has(target))
-          issues.push(type + ' "' + name + '": отсутствует outbound "' + target + '"');
-      });
-    }
-  });
-
-  const route = asObject(config.route);
-  if (asString(route.final) && !tagSet.has(asString(route.final))) {
-    issues.push('route.final ссылается на отсутствующий outbound "' + asString(route.final) + '"');
-  }
-
-  const rules = Array.isArray(route.rules) ? route.rules : [];
-  rules.forEach((raw, index) => {
-    const rule = asObject(raw);
-    if (asString(rule.outbound) && !tagSet.has(asString(rule.outbound))) {
-      issues.push(
-        'Route rule #' +
-          (index + 1) +
-          ' ссылается на отсутствующий outbound "' +
-          asString(rule.outbound) +
-          '"',
-      );
-    }
-  });
-
-  return Array.from(new Set(issues));
-}
-
-function singBoxParseShareLink(raw: string): JsonObject | null {
-  try {
-    const url = new URL(raw.trim());
-    const params = url.searchParams;
-    const tag = decodeURIComponent(url.hash.replace(/^#/, '')) || url.hostname;
-    const common: JsonObject = { tag, server: url.hostname, server_port: Number(url.port || 443) };
-
-    if (url.protocol === 'vless:') {
-      const next: JsonObject = { ...common, type: 'vless', uuid: decodeURIComponent(url.username) };
-      if (params.get('flow')) next.flow = params.get('flow');
-      if (params.get('security') === 'tls' || params.get('sni') || params.get('pbk')) {
-        const tls: JsonObject = { enabled: true };
-        if (params.get('sni')) tls.server_name = params.get('sni');
-        if (params.get('alpn')) tls.alpn = params.get('alpn')!.split(',');
-        if (params.get('insecure') === '1') tls.insecure = true;
-        if (params.get('pbk') || params.get('sid')) {
-          tls.reality = {
-            enabled: true,
-            public_key: params.get('pbk') || '',
-            short_id: params.get('sid') || '',
-          };
-        }
-        next.tls = tls;
-      }
-      const network = params.get('type');
-      if (network === 'ws' || network === 'http' || network === 'grpc') {
-        const transport: JsonObject = { type: network };
-        if (params.get('path')) transport.path = params.get('path');
-        if (params.get('host')) transport.headers = { Host: params.get('host') };
-        if (params.get('serviceName')) transport.service_name = params.get('serviceName');
-        next.transport = transport;
-      }
-      return next;
-    }
-
-    if (url.protocol === 'trojan:') {
-      const next: JsonObject = {
-        ...common,
-        type: 'trojan',
-        password: decodeURIComponent(url.username || url.password),
-      };
-      if (params.get('sni') || params.get('security') === 'tls') {
-        next.tls = { enabled: true, server_name: params.get('sni') || url.hostname };
-      }
-      return next;
-    }
-
-    if (url.protocol === 'http:' || url.protocol === 'https:') {
-      const next: JsonObject = { ...common, type: 'http' };
-      if (url.username) next.username = decodeURIComponent(url.username);
-      if (url.password) next.password = decodeURIComponent(url.password);
-      if (url.protocol === 'https:') next.tls = { enabled: true, server_name: url.hostname };
-      return next;
-    }
-
-    if (url.protocol === 'socks5:' || url.protocol === 'socks:') {
-      const next: JsonObject = { ...common, type: 'socks' };
-      if (url.username) next.username = decodeURIComponent(url.username);
-      if (url.password) next.password = decodeURIComponent(url.password);
-      return next;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function SingBoxOutboundEditor({
-  value,
-  existingTags,
-  onChange,
-}: {
-  value: JsonObject;
-  existingTags: string[];
-  onChange: (value: JsonObject) => void;
-}) {
-  const type = asString(value.type) || 'direct';
-  const tls = asObject(value.tls);
-  const transport = asObject(value.transport);
-  const reality = asObject(tls.reality);
-
-  const patch = (key: string, nextValue: unknown) => {
-    const next = { ...value };
-    if (nextValue === '' || nextValue === undefined || nextValue === null) delete next[key];
-    else next[key] = nextValue;
-    onChange(next);
-  };
-
-  const nested = (section: string, key: string, nextValue: unknown) => {
-    const current = asObject(value[section]);
-    const nextChild = { ...current };
-    if (nextValue === '' || nextValue === undefined || nextValue === null) delete nextChild[key];
-    else nextChild[key] = nextValue;
-    const next = { ...value };
-    if (Object.keys(nextChild).length) next[section] = nextChild;
-    else delete next[section];
-    onChange(next);
-  };
-
-  const tag = asString(value.tag);
-  const duplicated = !!tag && existingTags.filter((item) => item === tag).length > (value ? 1 : 0);
-
-  return (
-    <>
-      {duplicated && (
-        <Alert
-          type="warning"
-          showIcon
-          message="Tag уже используется. Укажите уникальное имя."
-          style={{ marginBottom: 12 }}
-        />
-      )}
-      <Tabs
-        items={[
-          {
-            key: 'basic',
-            label: 'Основное',
-            children: (
-              <Card size="small">
-                <Row gutter={[12, 14]}>
-                  <Field label="Протокол">
-                    <Select
-                      value={type}
-                      style={{ width: '100%' }}
-                      options={[
-                        'direct',
-                        'block',
-                        'dns',
-                        'http',
-                        'socks',
-                        'shadowsocks',
-                        'vmess',
-                        'vless',
-                        'trojan',
-                        'hysteria2',
-                        'tuic',
-                        'selector',
-                        'urltest',
-                        'tun',
-                        'redirect',
-                        'tproxy',
-                        'shadowtls',
-                        'ssh',
-                      ].map((v) => ({ value: v, label: v }))}
-                      onChange={(next) =>
-                        onChange({
-                          type: next,
-                          tag: asString(value.tag) || next,
-                          ...(next === 'selector' || next === 'urltest'
-                            ? { outbounds: asStringArray(value.outbounds) }
-                            : {}),
-                        })
-                      }
-                    />
-                  </Field>
-                  <Field label="Tag" hint="Уникальное имя для routing, selector и urltest.">
-                    <TextField
-                      value={asString(value.tag)}
-                      onChange={(v) => patch('tag', v)}
-                      placeholder="proxy-1"
-                    />
-                  </Field>
-
-                  {['selector', 'urltest'].includes(type) ? (
-                    <>
-                      <Field label="Outbounds группы" span={24}>
-                        <Select
-                          mode="multiple"
-                          style={{ width: '100%' }}
-                          value={asStringArray(value.outbounds)}
-                          options={existingTags
-                            .filter((tag) => tag !== asString(value.tag))
-                            .map((tag) => ({ value: tag, label: tag }))}
-                          onChange={(v) => patch('outbounds', v)}
-                          placeholder="Выберите исходящие"
-                        />
-                      </Field>
-                      {type === 'urltest' && (
-                        <>
-                          <Field label="URL проверки">
-                            <TextField
-                              value={asString(value.url)}
-                              onChange={(v) => patch('url', v)}
-                              placeholder="https://www.gstatic.com/generate_204"
-                            />
-                          </Field>
-                          <Field label="Интервал">
-                            <TextField
-                              value={asString(value.interval)}
-                              onChange={(v) => patch('interval', v)}
-                              placeholder="3m"
-                            />
-                          </Field>
-                          <Field label="Допуск">
-                            <NumberField
-                              value={asNumber(value.tolerance)}
-                              onChange={(v) => patch('tolerance', v)}
-                            />
-                          </Field>
-                        </>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      {[
-                        'http',
-                        'socks',
-                        'shadowsocks',
-                        'vmess',
-                        'vless',
-                        'trojan',
-                        'hysteria2',
-                        'tuic',
-                        'shadowtls',
-                        'ssh',
-                      ].includes(type) && (
-                        <>
-                          <Field label="Сервер">
-                            <TextField
-                              value={asString(value.server)}
-                              onChange={(v) => patch('server', v)}
-                              placeholder="example.com"
-                            />
-                          </Field>
-                          <Field label="Порт">
-                            <NumberField
-                              value={asNumber(value.server_port)}
-                              onChange={(v) => patch('server_port', v)}
-                              min={1}
-                              max={65535}
-                            />
-                          </Field>
-                        </>
-                      )}
-                      {['vless', 'vmess'].includes(type) && (
-                        <Field label="UUID">
-                          <TextField
-                            value={asString(value.uuid)}
-                            onChange={(v) => patch('uuid', v)}
-                          />
-                        </Field>
-                      )}
-                      {type === 'vless' && (
-                        <Field label="Flow">
-                          <TextField
-                            value={asString(value.flow)}
-                            onChange={(v) => patch('flow', v)}
-                            placeholder="xtls-rprx-vision"
-                          />
-                        </Field>
-                      )}
-                      {['trojan', 'hysteria2', 'tuic'].includes(type) && (
-                        <Field label="Пароль">
-                          <Input.Password
-                            value={asString(value.password)}
-                            onChange={(e) => patch('password', e.target.value)}
-                          />
-                        </Field>
-                      )}
-                      {['http', 'socks'].includes(type) && (
-                        <>
-                          <Field label="Логин">
-                            <TextField
-                              value={asString(value.username)}
-                              onChange={(v) => patch('username', v)}
-                            />
-                          </Field>
-                          <Field label="Пароль">
-                            <Input.Password
-                              value={asString(value.password)}
-                              onChange={(e) => patch('password', e.target.value)}
-                            />
-                          </Field>
-                        </>
-                      )}
-                      {type === 'shadowsocks' && (
-                        <>
-                          <Field label="Метод">
-                            <TextField
-                              value={asString(value.method)}
-                              onChange={(v) => patch('method', v)}
-                              placeholder="2022-blake3-aes-128-gcm"
-                            />
-                          </Field>
-                          <Field label="Пароль">
-                            <Input.Password
-                              value={asString(value.password)}
-                              onChange={(e) => patch('password', e.target.value)}
-                            />
-                          </Field>
-                        </>
-                      )}
-                      {type === 'ssh' && (
-                        <Field label="Пользователь">
-                          <TextField
-                            value={asString(value.user)}
-                            onChange={(v) => patch('user', v)}
-                            placeholder="root"
-                          />
-                        </Field>
-                      )}
-                      <Field label="Detour" hint="Провести соединение через другой outbound.">
-                        <TextField
-                          value={asString(value.detour)}
-                          onChange={(v) => patch('detour', v)}
-                        />
-                      </Field>
-                    </>
-                  )}
-                </Row>
-              </Card>
-            ),
-          },
-          {
-            key: 'tls',
-            label: 'TLS / Reality',
-            children: (
-              <Card size="small">
-                <Row gutter={[12, 14]}>
-                  <Field label="TLS">
-                    <Switch
-                      checked={!!value.tls}
-                      onChange={(checked) => {
-                        if (checked) onChange({ ...value, tls: { enabled: true } });
-                        else
-                          onChange(
-                            (() => {
-                              const next = { ...value };
-                              delete next.tls;
-                              return next;
-                            })(),
-                          );
-                      }}
-                    />
-                  </Field>
-                  <Field label="SNI">
-                    <TextField
-                      value={asString(tls.server_name)}
-                      onChange={(v) => nested('tls', 'server_name', v)}
-                      placeholder="example.com"
-                    />
-                  </Field>
-                  <Field label="Insecure">
-                    <Switch
-                      checked={!!tls.insecure}
-                      disabled={!value.tls}
-                      onChange={(v) => nested('tls', 'insecure', v)}
-                    />
-                  </Field>
-                  <Field label="ALPN">
-                    <Select
-                      mode="tags"
-                      style={{ width: '100%' }}
-                      disabled={!value.tls}
-                      value={asStringArray(tls.alpn)}
-                      onChange={(v) => nested('tls', 'alpn', v)}
-                    />
-                  </Field>
-                  <Field label="Reality">
-                    <Switch
-                      checked={!!reality.enabled}
-                      disabled={!value.tls}
-                      onChange={(v) => nested('tls', 'reality', { ...reality, enabled: v })}
-                    />
-                  </Field>
-                  <Field label="Public key">
-                    <TextField
-                      value={asString(reality.public_key)}
-                      onChange={(v) => nested('tls', 'reality', { ...reality, public_key: v })}
-                    />
-                  </Field>
-                  <Field label="Short ID">
-                    <TextField
-                      value={asString(reality.short_id)}
-                      onChange={(v) => nested('tls', 'reality', { ...reality, short_id: v })}
-                    />
-                  </Field>
-                  <Field label="Certificate path">
-                    <TextField
-                      value={asString(tls.certificate_path)}
-                      onChange={(v) => nested('tls', 'certificate_path', v)}
-                    />
-                  </Field>
-                </Row>
-              </Card>
-            ),
-          },
-          {
-            key: 'transport',
-            label: 'Транспорт',
-            children: (
-              <Card size="small">
-                <Row gutter={[12, 14]}>
-                  <Field label="Transport">
-                    <Select
-                      allowClear
-                      style={{ width: '100%' }}
-                      value={asString(transport.type) || undefined}
-                      options={['http', 'ws', 'grpc', 'httpupgrade', 'quic'].map((v) => ({
-                        value: v,
-                        label: v,
-                      }))}
-                      onChange={(v) => {
-                        if (!v)
-                          onChange(
-                            (() => {
-                              const next = { ...value };
-                              delete next.transport;
-                              return next;
-                            })(),
-                          );
-                        else onChange({ ...value, transport: { ...transport, type: v } });
-                      }}
-                    />
-                  </Field>
-                  {['http', 'ws', 'httpupgrade'].includes(asString(transport.type)) && (
-                    <Field label="Path">
-                      <TextField
-                        value={asString(transport.path)}
-                        onChange={(v) => nested('transport', 'path', v)}
-                        placeholder="/"
-                      />
-                    </Field>
-                  )}
-                  {['http', 'ws'].includes(asString(transport.type)) && (
-                    <Field label="Host">
-                      <TextField
-                        value={asString(asObject(transport.headers).Host)}
-                        onChange={(v) =>
-                          nested('transport', 'headers', {
-                            ...asObject(transport.headers),
-                            Host: v,
-                          })
-                        }
-                      />
-                    </Field>
-                  )}
-                  {['grpc', 'quic'].includes(asString(transport.type)) && (
-                    <Field label="Service name">
-                      <TextField
-                        value={asString(transport.service_name)}
-                        onChange={(v) => nested('transport', 'service_name', v)}
-                      />
-                    </Field>
-                  )}
-                  <Field label="Headers JSON" span={24}>
-                    <Input.TextArea
-                      autoSize={{ minRows: 3, maxRows: 8 }}
-                      value={JSON.stringify(asObject(transport.headers), null, 2)}
-                      onChange={(e) => {
-                        try {
-                          nested('transport', 'headers', JSON.parse(e.target.value || '{}'));
-                        } catch {
-                          /* wait for valid json */
-                        }
-                      }}
-                    />
-                  </Field>
-                </Row>
-              </Card>
-            ),
-          },
-          {
-            key: 'advanced',
-            label: 'JSON',
-            children: (
-              <Card size="small">
-                <Alert
-                  type="info"
-                  showIcon
-                  message="Расширенный режим"
-                  description="Любой параметр sing-box можно задать вручную, не теряя остальную форму."
-                  style={{ marginBottom: 12 }}
-                />
-                <Input.TextArea
-                  autoSize={{ minRows: 16, maxRows: 30 }}
-                  spellCheck={false}
-                  value={prettyJson(value)}
-                  onChange={(e) => {
-                    try {
-                      const parsed = JSON.parse(e.target.value);
-                      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
-                        onChange(parsed);
-                    } catch {
-                      /* wait for valid json */
-                    }
-                  }}
-                  style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
-                />
-              </Card>
-            ),
-          },
-        ]}
-      />
-    </>
-  );
-}
-
-function SingBoxOutboundModal({
-  open,
-  value,
-  existingTags,
-  onCancel,
-  onSave,
-}: {
-  open: boolean;
-  value: JsonObject | null;
-  existingTags: string[];
-  onCancel: () => void;
-  onSave: (value: JsonObject) => void;
-}) {
-  const [draft, setDraft] = useState<JsonObject>({});
-  useEffect(() => {
-    if (!open) return;
-    const nextDraft = value
-      ? JSON.parse(JSON.stringify(value))
-      : { type: 'direct', tag: 'direct-' + (existingTags.length + 1) };
-    const timer = window.setTimeout(() => setDraft(nextDraft), 0);
-    return () => window.clearTimeout(timer);
-  }, [open, value, existingTags.length]);
-
-  return (
-    <Modal
-      open={open}
-      width={980}
-      title={value ? 'Изменение outbound' : 'Новый outbound'}
-      okText="Сохранить"
-      cancelText="Отмена"
-      onCancel={onCancel}
-      onOk={() => onSave(draft)}
-      destroyOnClose
-    >
-      <SingBoxOutboundEditor value={draft} existingTags={existingTags} onChange={setDraft} />
-    </Modal>
-  );
-}
-
 function SingBoxRouteRuleModal({
   open,
   value,
@@ -970,10 +416,30 @@ function SingBoxRouteRuleModal({
   onSave: (value: JsonObject) => void;
 }) {
   const [draft, setDraft] = useState<JsonObject>({});
+  const [error, setError] = useState('');
+  const catalogManaged =
+    typeof draft.routingListId === 'number' || typeof draft.routingListCategory === 'string';
   useEffect(() => {
     if (!open) return;
     const nextDraft = value ? JSON.parse(JSON.stringify(value)) : {};
-    const timer = window.setTimeout(() => setDraft(nextDraft), 0);
+    for (const key of [
+      'domain',
+      'domain_suffix',
+      'domain_keyword',
+      'domain_regex',
+      'ip_cidr',
+      'source_ip_cidr',
+      'protocol',
+      'network',
+      'inbound',
+      'rule_set',
+    ]) {
+      if (typeof nextDraft[key] === 'string') nextDraft[key] = [nextDraft[key]];
+    }
+    const timer = window.setTimeout(() => {
+      setDraft(nextDraft);
+      setError('');
+    }, 0);
     return () => window.clearTimeout(timer);
   }, [open, value]);
 
@@ -999,241 +465,325 @@ function SingBoxRouteRuleModal({
       okText="Сохранить"
       cancelText="Отмена"
       onCancel={onCancel}
-      onOk={() => onSave(draft)}
+      onOk={() => {
+        try {
+          onSave(prepareRouteRule(draft));
+        } catch (error) {
+          setError(error instanceof Error ? error.message : String(error));
+        }
+      }}
     >
       <Alert
         type="info"
         showIcon
-        message="Фильтр → назначение"
+        title="Фильтр → назначение"
         description="Правила редактируются так же, как в Xray: условия собираются полями, JSON оставлен для редких параметров."
         style={{ marginBottom: 12 }}
       />
-      <Tabs
-        items={[
-          {
-            key: 'match',
-            label: 'Условия',
-            children: (
-              <Card size="small">
-                <Row gutter={[12, 14]}>
-                  <Field label="Домены">
-                    <Select
-                      mode="tags"
-                      style={{ width: '100%' }}
-                      value={asStringArray(draft.domain)}
-                      onChange={(v) => patch('domain', v)}
-                      placeholder="example.com"
-                    />
-                  </Field>
-                  <Field label="Domain suffix">
-                    <Select
-                      mode="tags"
-                      style={{ width: '100%' }}
-                      value={asStringArray(draft.domain_suffix)}
-                      onChange={(v) => patch('domain_suffix', v)}
-                    />
-                  </Field>
-                  <Field label="Domain keyword">
-                    <Select
-                      mode="tags"
-                      style={{ width: '100%' }}
-                      value={asStringArray(draft.domain_keyword)}
-                      onChange={(v) => patch('domain_keyword', v)}
-                    />
-                  </Field>
-                  <Field label="IP / CIDR">
-                    <Select
-                      mode="tags"
-                      style={{ width: '100%' }}
-                      value={asStringArray(draft.ip_cidr)}
-                      onChange={(v) => patch('ip_cidr', v)}
-                    />
-                  </Field>
-                  <Field label="Source IP / CIDR">
-                    <Select
-                      mode="tags"
-                      style={{ width: '100%' }}
-                      value={asStringArray(draft.source_ip_cidr)}
-                      onChange={(v) => patch('source_ip_cidr', v)}
-                    />
-                  </Field>
-                  <Field label="Ports">
-                    <Input
-                      value={
-                        Array.isArray(draft.port) ? draft.port.join(', ') : asString(draft.port)
-                      }
-                      onChange={(e) => patch('port', e.target.value)}
-                      placeholder="80, 443, 1000:2000"
-                    />
-                  </Field>
-                  <Field label="Source ports">
-                    <Input
-                      value={
-                        Array.isArray(draft.source_port)
-                          ? draft.source_port.join(', ')
-                          : asString(draft.source_port)
-                      }
-                      onChange={(e) => patch('source_port', e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Protocol">
-                    <Select
-                      mode="multiple"
-                      style={{ width: '100%' }}
-                      value={asStringArray(draft.protocol)}
-                      options={['http', 'tls', 'quic', 'dns', 'bittorrent'].map((v) => ({
-                        value: v,
-                        label: v,
-                      }))}
-                      onChange={(v) => patch('protocol', v)}
-                    />
-                  </Field>
-                  <Field label="Network">
-                    <Select
-                      mode="multiple"
-                      style={{ width: '100%' }}
-                      value={asStringArray(draft.network)}
-                      options={['tcp', 'udp'].map((v) => ({ value: v, label: v }))}
-                      onChange={(v) => patch('network', v)}
-                    />
-                  </Field>
-                  <Field label="Inbound">
-                    <Select
-                      mode="multiple"
-                      style={{ width: '100%' }}
-                      value={asStringArray(draft.inbound)}
-                      options={inboundTags.map((v) => ({ value: v, label: v }))}
-                      onChange={(v) => patch('inbound', v)}
-                    />
-                  </Field>
-                  <Field label="Rule-set">
-                    <Select
-                      mode="multiple"
-                      style={{ width: '100%' }}
-                      value={asStringArray(draft.rule_set)}
-                      options={ruleSetTags.map((v) => ({ value: v, label: v }))}
-                      onChange={(v) => patch('rule_set', v)}
-                    />
-                  </Field>
-                </Row>
-              </Card>
-            ),
-          },
-          {
-            key: 'target',
-            label: 'Назначение',
-            children: (
-              <Card size="small">
-                <Row gutter={[12, 14]}>
-                  <Field label="Outbound">
-                    <Select
-                      allowClear
-                      style={{ width: '100%' }}
-                      value={asString(draft.outbound) || undefined}
-                      options={outboundTags.map((v) => ({ value: v, label: v }))}
-                      onChange={(v) => patch('outbound', v)}
-                    />
-                  </Field>
-                  <Field label="Action">
-                    <Select
-                      allowClear
-                      style={{ width: '100%' }}
-                      value={asString(draft.action) || undefined}
-                      options={[
-                        'route',
-                        'sniff',
-                        'resolve',
-                        'hijack-dns',
-                        'reject',
-                        'selector',
-                      ].map((v) => ({ value: v, label: v }))}
-                      onChange={(v) => patch('action', v)}
-                    />
-                  </Field>
-                  <Field label="Комментарий" span={24}>
-                    <Input
-                      value={asString(draft.comment)}
-                      onChange={(e) => patch('comment', e.target.value)}
-                      placeholder="Telegram через proxy"
-                    />
-                  </Field>
-                </Row>
-              </Card>
-            ),
-          },
-          {
-            key: 'advanced',
-            label: 'JSON',
-            children: (
-              <Card size="small">
-                <Input.TextArea
-                  autoSize={{ minRows: 16, maxRows: 28 }}
-                  spellCheck={false}
-                  value={prettyJson(draft)}
-                  onChange={(e) => {
-                    try {
-                      const parsed = JSON.parse(e.target.value);
-                      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
-                        setDraft(parsed);
-                    } catch {
-                      /* wait for valid json */
-                    }
-                  }}
-                  style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
-                />
-              </Card>
-            ),
-          },
-        ]}
-      />
+      {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} />}
+      {catalogManaged && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          title="Домены и IP управляются каталогом списков"
+          description="Содержимое списка изменяется во вкладке «Каталог списков». Назначение и другие условия можно изменить здесь."
+        />
+      )}
+      <Card size="small">
+        <Row gutter={[12, 14]}>
+          <Field label="Исходящее подключение">
+            <Select
+              allowClear
+              style={{ width: '100%' }}
+              disabled={!!draft.action && draft.action !== 'route'}
+              value={asString(draft.outbound) || undefined}
+              options={outboundTags.map((v) => ({ value: v, label: v }))}
+              onChange={(v) => patch('outbound', v)}
+            />
+          </Field>
+          <Field label="Действие">
+            <Select
+              allowClear
+              style={{ width: '100%' }}
+              value={asString(draft.action) || 'route'}
+              options={[
+                { value: 'route', label: 'Через подключение' },
+                { value: 'reject', label: 'Блокировать' },
+                ...['sniff', 'resolve', 'hijack-dns', 'route-options'].map((value) => ({
+                  value,
+                  label: value,
+                })),
+              ]}
+              onChange={(v) =>
+                setDraft((current) => {
+                  const next: JsonObject = { ...current, action: v || 'route' };
+                  if (next.action !== 'route') delete next.outbound;
+                  return next;
+                })
+              }
+            />
+          </Field>
+          <Field label="Комментарий" span={24}>
+            <Input
+              value={basicRuleTitle(asString(draft.comment))}
+              disabled={asString(draft.comment).startsWith('panel-basic:')}
+              onChange={(e) => patch('comment', e.target.value)}
+              placeholder="Telegram через proxy"
+            />
+          </Field>
+        </Row>
+      </Card>
+      <div className="singbox-rule-condition-editor">
+        <div className="singbox-section-description">Условия правила</div>
+        <Card size="small">
+          <Row gutter={[12, 14]}>
+            <Field label="Точные домены">
+              <Select
+                mode="tags"
+                tokenSeparators={[',', '\n']}
+                disabled={catalogManaged}
+                style={{ width: '100%' }}
+                value={asStringArray(draft.domain)}
+                onChange={(v) => patch('domain', v)}
+                placeholder="example.com"
+              />
+            </Field>
+            <Field label="Домены и поддомены">
+              <Select
+                mode="tags"
+                tokenSeparators={[',', '\n']}
+                disabled={catalogManaged}
+                style={{ width: '100%' }}
+                value={asStringArray(draft.domain_suffix)}
+                onChange={(v) => patch('domain_suffix', v)}
+              />
+            </Field>
+            {!catalogManaged && (
+              <>
+                <Field label="GeoSite / geofile — домены">
+                  <GeoTokenInput
+                    kind="domain"
+                    value={asStringArray(draft.routingGeoDomains).join(', ')}
+                    onChange={(v) => patch('routingGeoDomains', parseTokens(v))}
+                    placeholder="geosite:youtube, ext:geosite_RU.dat:ru-available-only-inside"
+                  />
+                </Field>
+                <Field label="GeoIP / geofile — IP назначения">
+                  <GeoTokenInput
+                    kind="ip"
+                    value={asStringArray(draft.routingGeoIPs).join(', ')}
+                    onChange={(v) => patch('routingGeoIPs', parseTokens(v))}
+                    placeholder="geoip:ru, ext:geoip_RU.dat:ru"
+                  />
+                </Field>
+                <Field label="GeoIP / geofile — IP источника">
+                  <GeoTokenInput
+                    kind="ip"
+                    value={asStringArray(draft.routingGeoSourceIPs).join(', ')}
+                    onChange={(v) => patch('routingGeoSourceIPs', parseTokens(v))}
+                    placeholder="geoip:private"
+                  />
+                </Field>
+              </>
+            )}
+            <Field label="Ключевые слова доменов">
+              <Select
+                mode="tags"
+                tokenSeparators={[',', '\n']}
+                disabled={catalogManaged}
+                style={{ width: '100%' }}
+                value={asStringArray(draft.domain_keyword)}
+                onChange={(v) => patch('domain_keyword', v)}
+              />
+            </Field>
+            <Field label="Регулярные выражения доменов">
+              <Select
+                mode="tags"
+                tokenSeparators={[',', '\n']}
+                disabled={catalogManaged}
+                style={{ width: '100%' }}
+                value={asStringArray(draft.domain_regex)}
+                onChange={(v) => patch('domain_regex', v)}
+              />
+            </Field>
+            <Field label="IP / CIDR">
+              <Select
+                mode="tags"
+                tokenSeparators={[',', '\n']}
+                disabled={catalogManaged}
+                style={{ width: '100%' }}
+                value={asStringArray(draft.ip_cidr)}
+                onChange={(v) => patch('ip_cidr', v)}
+              />
+            </Field>
+            <Field label="IP источника / CIDR">
+              <Select
+                mode="tags"
+                tokenSeparators={[',', '\n']}
+                style={{ width: '100%' }}
+                value={asStringArray(draft.source_ip_cidr)}
+                onChange={(v) => patch('source_ip_cidr', v)}
+              />
+            </Field>
+            <Field label="Порты назначения">
+              <Input
+                value={routePorts(draft)}
+                onChange={(e) =>
+                  setDraft((current) => {
+                    const next: JsonObject = { ...current, port: e.target.value };
+                    delete next.port_range;
+                    return next;
+                  })
+                }
+                placeholder="80, 443, 1000:2000"
+              />
+            </Field>
+            <Field label="Порты источника">
+              <Input
+                value={routePorts(draft, true)}
+                onChange={(e) =>
+                  setDraft((current) => {
+                    const next: JsonObject = { ...current, source_port: e.target.value };
+                    delete next.source_port_range;
+                    return next;
+                  })
+                }
+              />
+            </Field>
+            <Field label="Протокол">
+              <Select
+                mode="multiple"
+                style={{ width: '100%' }}
+                value={asStringArray(draft.protocol)}
+                options={['http', 'tls', 'quic', 'dns', 'bittorrent'].map((v) => ({
+                  value: v,
+                  label: v,
+                }))}
+                onChange={(v) => patch('protocol', v)}
+              />
+            </Field>
+            <Field label="Сеть">
+              <Select
+                mode="multiple"
+                style={{ width: '100%' }}
+                value={asStringArray(draft.network)}
+                options={['tcp', 'udp'].map((v) => ({ value: v, label: v }))}
+                onChange={(v) => patch('network', v)}
+              />
+            </Field>
+            <Field label="Входящие подключения">
+              <Select
+                mode="multiple"
+                style={{ width: '100%' }}
+                value={asStringArray(draft.inbound)}
+                options={inboundTags.map((v) => ({ value: v, label: v }))}
+                onChange={(v) => patch('inbound', v)}
+              />
+            </Field>
+            <Field label="Наборы правил">
+              <Select
+                mode="multiple"
+                style={{ width: '100%' }}
+                value={asStringArray(draft.rule_set)}
+                options={ruleSetTags.map((v) => ({ value: v, label: v }))}
+                onChange={(v) => patch('rule_set', v)}
+              />
+            </Field>
+          </Row>
+        </Card>
+        <div className="singbox-inline-actions">
+          <JsonModal
+            title="Правило — JSON"
+            value={draft}
+            onApply={(next) => setDraft(asObject(next))}
+            buttonText="Редактировать JSON"
+          />
+        </div>
+      </div>
     </Modal>
   );
 }
 
-export default function SingBoxPage() {
+export default function SingBoxPage({ upstream = false }: { upstream?: boolean }) {
   const { t } = useTranslation();
   const [messageApi, contextHolder] = message.useMessage();
+  const [modalApi, modalContextHolder] = Modal.useModal();
   const { antdThemeConfig, isDark, isUltra } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [config, setConfig] = useState<ConfigMap>({});
-  const sectionSlug = location.hash.replace(/^#/, '');
-  const sectionKeys = useMemo(
-    () =>
-      new Set([
-        'basic',
-        'dns',
-        'routing',
-        'outbound',
-        'endpoints',
-        'certificates',
-        'network',
-        'advanced',
-      ]),
-    [],
-  );
-  const activeSection = sectionKeys.has(sectionSlug) ? sectionSlug : 'basic';
+  const sectionSlug =
+    location.pathname === '/outbound'
+      ? 'outbound'
+      : location.pathname === '/routing'
+        ? 'routing'
+        : location.hash.replace(/^#/, '');
+  // Legacy deep links remain valid, with no second layer of section tabs.
+  const aliases: Record<string, string> = {
+    groups: 'balancer',
+    endpoints: 'outbound',
+    certificates: 'advanced',
+    network: 'advanced',
+  };
+  const sectionKeys = new Set([
+    'basic',
+    'balancer',
+    'dns',
+    'routing',
+    'outbound',
+    'adblock',
+    'gateway',
+    'advanced',
+  ]);
+  const routingTab = new URLSearchParams(location.search).get('routingTab');
+  const resolvedSection =
+    routingTab === 'adblock' ? 'adblock' : aliases[sectionSlug] || sectionSlug;
+  const activeSection = sectionKeys.has(resolvedSection) ? resolvedSection : 'basic';
+  const showAdvanced = activeSection === 'advanced';
+  const utilitySection = activeSection === 'gateway' || activeSection === 'adblock';
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [fetchError, setFetchError] = useState('');
   const SECTION_LABELS: Record<string, ReactNode> = {
-    basic: 'Основные',
+    basic: t('pages.singBox.sections.basic'),
+    balancer: t('pages.xray.Balancers'),
     dns: 'DNS',
-    routing: 'Маршрутизация',
-    outbound: 'Исходящие',
-    endpoints: 'Endpoints',
-    certificates: 'Сертификаты',
-    network: 'Сеть',
-    advanced: 'Расширенные',
+    routing: t('pages.singBox.sections.route'),
+    outbound: t('pages.singBox.sections.outbounds'),
+    adblock: 'AdBlock',
+    gateway: 'Режим шлюза',
+    advanced: t('pages.singBox.sections.advanced'),
   };
 
-  const [outboundModalOpen, setOutboundModalOpen] = useState(false);
-  const [editingOutbound, setEditingOutbound] = useState<number | null>(null);
+  const [jsonDraft, setJsonDraft] = useState<JsonDraft | null>(null);
+  const [removal, setRemoval] = useState<Removal | undefined>();
+  const initialAdvancedTab =
+    sectionSlug === 'certificates' ? 'cert' : sectionSlug === 'network' ? 'network' : 'json';
+  const [advancedTab, setAdvancedTab] = useState(initialAdvancedTab);
+  const [saveError, setSaveError] = useState('');
   const [routeRuleModalOpen, setRouteRuleModalOpen] = useState(false);
   const [editingRouteRule, setEditingRouteRule] = useState<number | null>(null);
-  const [shareLinkOpen, setShareLinkOpen] = useState(false);
-  const [shareLink, setShareLink] = useState('');
+  const activeRoutingTab =
+    routingTab && ['basic', 'rules', 'quick', 'catalog', 'tester'].includes(routingTab)
+      ? routingTab
+      : 'basic';
+  const selectRoutingTab = (nextTab: string) => {
+    const next = new URLSearchParams(location.search);
+    next.set('routingTab', nextTab);
+    navigate(
+      { pathname: location.pathname, search: next.toString(), hash: location.hash },
+      { replace: true, preventScrollReset: true },
+    );
+  };
+  const [lastSection, setLastSection] = useState(activeSection);
+  if (lastSection !== activeSection) {
+    setLastSection(activeSection);
+    setRouteRuleModalOpen(false);
+    setJsonDraft(null);
+    setAdvancedTab(initialAdvancedTab);
+  }
 
   const sectionValue = useCallback((key: SectionKey, source: ConfigMap) => {
     const sourceKey = key === 'schema' ? '$schema' : key;
@@ -1248,52 +798,98 @@ export default function SingBoxPage() {
       if (!msg?.success || !msg.obj?.config) {
         throw new Error(msg?.msg || 'Не удалось загрузить настройки sing-box');
       }
-      setSnapshot(msg.obj);
-      setConfig(msg.obj.config);
+      const editable = editableConfig(msg.obj.config);
+      setSnapshot({
+        ...msg.obj,
+        config: editable,
+        subscriptionTags: msg.obj.subscriptionTags ?? [],
+        inboundTags: msg.obj.inboundTags ?? connectionTags(asObjectArray(msg.obj.config.inbounds)),
+      });
+      setConfig(editable);
+      setJsonDraft(null);
+      setRemoval(undefined);
+      setSaveError('');
     } catch (error) {
       setFetchError(error instanceof Error ? error.message : String(error));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setConfig, setSnapshot]);
 
   useEffect(() => {
     const initial = window.setTimeout(() => void refresh(), 0);
     return () => window.clearTimeout(initial);
   }, [refresh]);
 
-  const updateSection = useCallback((key: SectionKey, value: unknown) => {
-    setConfig((current) => ({
-      ...current,
-      [key === 'schema' ? '$schema' : key]: value,
-    }));
-  }, []);
-
-  const patchSection = useCallback((key: SectionKey, patch: JsonObject) => {
-    setConfig((current) => {
-      const currentValue = asObject(current[key]);
-      return {
+  const updateSection = useCallback(
+    (key: SectionKey, value: unknown) => {
+      setConfig((current) => ({
         ...current,
-        [key]: { ...currentValue, ...patch },
-      };
-    });
-  }, []);
+        [key === 'schema' ? '$schema' : key]: value,
+      }));
+    },
+    [setConfig],
+  );
+
+  const patchSection = useCallback(
+    (key: SectionKey, patch: JsonObject) => {
+      setConfig((current) => {
+        const currentValue = asObject(current[key]);
+        return {
+          ...current,
+          [key]: { ...currentValue, ...patch },
+        };
+      });
+    },
+    [setConfig],
+  );
 
   const save = async () => {
+    if (saving || loading || jsonDraft?.error) return;
     try {
-      const next: ConfigMap = { ...config };
-      delete next.inbounds;
-      delete next.services;
+      setSaveError('');
+      const next = checkedConnections(editableConfig(migrateLegacyWARPConfig(config)));
+      if (removal) {
+        const tags = connectionTags(
+          [...asObjectArray(next.outbounds), ...asObjectArray(next.endpoints)],
+          snapshot?.subscriptionTags,
+        );
+        if (tags.includes(removal.removeTag))
+          throw new Error(
+            'В черновике снова используется удаляемое название. Отмените удаление или измените название.',
+          );
+        if (removal.replacement && !tags.includes(removal.replacement))
+          throw new Error(
+            'Выбранная замена переименована или удалена. Восстановите её перед сохранением.',
+          );
+      }
+      if (asObjectArray(next.endpoints).some((item) => item.type === 'warp')) {
+        const experimental = asObject(next.experimental);
+        const cache = { ...asObject(experimental.cache_file) };
+        cache.enabled = true;
+        cache.store_warp_config ??= cache.store_masque_config ?? true;
+        if (!asObjectArray(next.outbounds).some((item) => item.type === 'masque'))
+          delete cache.store_masque_config;
+        next.experimental = { ...experimental, cache_file: cache };
+      }
 
       setSaving(true);
       const msg = (await HttpUtil.post('/panel/api/setting/singbox/config', {
         config: JSON.stringify(next),
+        ...removal,
       })) as ApiMsg;
       if (!msg?.success) throw new Error(msg?.msg || 'Не удалось сохранить настройки sing-box');
+      // The backend has already validated and published the applied settings.
+      // A follow-up GET immediately reruns expensive config generation.
+      setSnapshot((current) => (current ? { ...current, config: next } : current));
+      // Edits made during an in-flight save must remain unsaved instead of
+      // being overwritten by the response from an earlier revision.
+      setConfig((current) => (current === config ? next : current));
+      setRemoval(undefined);
+      setJsonDraft((current) => (current === jsonDraft ? null : current));
       messageApi.success(t('pages.singBox.saved'));
-      await refresh();
     } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : String(error));
+      setSaveError(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
     }
@@ -1318,261 +914,43 @@ export default function SingBoxPage() {
     const value = asObject(sectionValue('log', config));
     return (
       <>
-        <SectionHeader
-          title="Логирование"
-          description="Основные параметры журналирования sing-box."
-          onReset={() => updateSection('log', sectionFallbacks.log)}
-        />
-        <Card>
-          <Row gutter={[12, 16]}>
-            <Field label="Логирование отключено">
-              <ToggleField
-                checked={asBoolean(value.disabled)}
-                onChange={(next) => patchSection('log', { disabled: next })}
-              />
-            </Field>
-            <Field label="Уровень">
-              <Select
-                style={{ width: '100%' }}
-                value={asString(value.level) || 'info'}
-                options={['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'panic'].map((v) => ({
-                  label: v,
-                  value: v,
-                }))}
-                onChange={(next) => patchSection('log', { level: next })}
-              />
-            </Field>
-            <Field label="Файл вывода" span={24}>
-              <TextField
-                value={asString(value.output)}
-                placeholder="box.log"
-                onChange={(next) => patchSection('log', { output: next })}
-              />
-            </Field>
-            <Field label="Добавлять timestamp">
-              <ToggleField
-                checked={asBoolean(value.timestamp, true)}
-                onChange={(next) => patchSection('log', { timestamp: next })}
-              />
-            </Field>
-          </Row>
-        </Card>
-        <div className="singbox-json-action">
-          <JsonModal
-            title="Лог — расширенный JSON"
-            value={value}
-            onApply={(next) => updateSection('log', asObject(next))}
+        <SettingListItem title="Вести журнал">
+          <Switch
+            checked={!asBoolean(value.disabled)}
+            onChange={(enabled) => patchSection('log', { disabled: !enabled })}
           />
-        </div>
+        </SettingListItem>
+        <SettingListItem
+          title="Уровень журнала"
+          description="Отладку включайте на время поиска ошибки."
+        >
+          <Select
+            aria-label="Подробность журнала"
+            style={{ width: '100%' }}
+            value={asString(value.level) || 'info'}
+            options={['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'panic'].map((level) => ({
+              label: level,
+              value: level,
+            }))}
+            onChange={(level) => patchSection('log', { level })}
+          />
+        </SettingListItem>
+        <SettingListItem
+          title="Файл журнала"
+          description="Оставьте пустым для вывода в системный журнал."
+        >
+          <TextField
+            value={asString(value.output)}
+            onChange={(output) => patchSection('log', { output })}
+          />
+        </SettingListItem>
+        <SettingListItem title="Добавлять время к записям">
+          <Switch
+            checked={asBoolean(value.timestamp)}
+            onChange={(timestamp) => patchSection('log', { timestamp })}
+          />
+        </SettingListItem>
       </>
-    );
-  };
-
-  const renderDns = () => {
-    const value = asObject(sectionValue('dns', config));
-    const servers = asObjectArray(value.servers);
-    const rules = Array.isArray(value.rules) ? value.rules : [];
-    const updateServer = (index: number, patch: JsonObject) => {
-      const next = [...servers];
-      next[index] = { ...next[index], ...patch };
-      updateSection('dns', { ...value, servers: next });
-    };
-
-    return (
-      <Space direction="vertical" size={12} style={{ width: '100%' }}>
-        <Card>
-          <SectionHeader
-            title="DNS"
-            description="Базовые параметры вынесены в понятные поля, отдельные DNS-серверы редактируются как записи."
-          />
-          <Row gutter={[12, 16]}>
-            <Field label="Финальный DNS">
-              <Select
-                allowClear
-                style={{ width: '100%' }}
-                value={asString(value.final) || undefined}
-                options={servers.map((s) => ({
-                  value: asString(s.tag),
-                  label: asString(s.tag) || asString(s.server) || 'DNS',
-                }))}
-                onChange={(v) => patchSection('dns', { final: v })}
-              />
-            </Field>
-            <Field label="Стратегия">
-              <Select
-                allowClear
-                style={{ width: '100%' }}
-                value={asString(value.strategy) || undefined}
-                options={['prefer_ipv4', 'prefer_ipv6', 'ipv4_only', 'ipv6_only'].map((v) => ({
-                  value: v,
-                  label: v,
-                }))}
-                onChange={(v) => patchSection('dns', { strategy: v })}
-              />
-            </Field>
-            <Field label="Кэш">
-              <Switch
-                checked={!asBoolean(value.disable_cache)}
-                onChange={(v) => patchSection('dns', { disable_cache: !v })}
-              />
-            </Field>
-            <Field label="Оптимистический кэш">
-              <Switch
-                checked={asBoolean(value.optimistic)}
-                onChange={(v) => patchSection('dns', { optimistic: v })}
-              />
-            </Field>
-            <Field label="Client subnet">
-              <TextField
-                value={asString(value.client_subnet)}
-                onChange={(v) => patchSection('dns', { client_subnet: v })}
-              />
-            </Field>
-            <Field label="Cache capacity">
-              <NumberField
-                value={asNumber(value.cache_capacity)}
-                onChange={(v) => patchSection('dns', { cache_capacity: v })}
-              />
-            </Field>
-          </Row>
-        </Card>
-
-        <Card>
-          <div className="singbox-list-toolbar">
-            <div>
-              <div className="singbox-card-title">DNS-серверы</div>
-              <div className="singbox-card-subtitle">
-                Частые поля доступны прямо в таблице. Для TLS, HTTPS, fakeip и специальных
-                параметров есть JSON записи.
-              </div>
-            </div>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() =>
-                updateSection('dns', {
-                  ...value,
-                  servers: [...servers, { type: 'local', tag: 'dns-' + (servers.length + 1) }],
-                })
-              }
-            >
-              Добавить DNS
-            </Button>
-          </div>
-          <Table
-            size="small"
-            pagination={false}
-            rowKey={(_, index) => String(index)}
-            dataSource={servers}
-            locale={{ emptyText: <Empty description="DNS-серверы ещё не добавлены" /> }}
-            columns={[
-              {
-                title: 'Tag',
-                render: (_: unknown, row: JsonObject) => (
-                  <Tag color="blue">{asString(row.tag) || 'без tag'}</Tag>
-                ),
-              },
-              {
-                title: 'Тип',
-                render: (_: unknown, row: JsonObject, index: number) => (
-                  <Select
-                    size="small"
-                    value={asString(row.type) || 'local'}
-                    style={{ minWidth: 150 }}
-                    options={[
-                      'local',
-                      'hosts',
-                      'tcp',
-                      'udp',
-                      'tls',
-                      'quic',
-                      'https',
-                      'h3',
-                      'dhcp',
-                      'mdns',
-                      'fakeip',
-                      'tailscale',
-                      'openconnect',
-                      'openvpn',
-                      'resolved',
-                    ].map((v) => ({ value: v, label: v }))}
-                    onChange={(v) => updateServer(index, { type: v })}
-                  />
-                ),
-              },
-              {
-                title: 'Server',
-                render: (_: unknown, row: JsonObject, index: number) => (
-                  <TextField
-                    value={asString(row.server)}
-                    onChange={(v) => updateServer(index, { server: v })}
-                    placeholder="1.1.1.1 / https://..."
-                  />
-                ),
-              },
-              {
-                title: 'Port',
-                width: 90,
-                render: (_: unknown, row: JsonObject, index: number) => (
-                  <NumberField
-                    value={asNumber(row.server_port)}
-                    onChange={(v) => updateServer(index, { server_port: v })}
-                    min={1}
-                    max={65535}
-                  />
-                ),
-              },
-              {
-                title: 'Detour',
-                render: (_: unknown, row: JsonObject, index: number) => (
-                  <TextField
-                    value={asString(row.detour)}
-                    onChange={(v) => updateServer(index, { detour: v })}
-                  />
-                ),
-              },
-              {
-                title: '',
-                width: 170,
-                render: (_: unknown, row: JsonObject, index: number) => (
-                  <Space>
-                    <JsonModal
-                      title={(asString(row.tag) || 'DNS') + ' — JSON'}
-                      value={row}
-                      onApply={(next) => updateServer(index, asObject(next))}
-                    />
-                    <Button
-                      size="small"
-                      danger
-                      icon={<DeleteOutlined />}
-                      onClick={() =>
-                        updateSection('dns', {
-                          ...value,
-                          servers: servers.filter((_, i) => i !== index),
-                        })
-                      }
-                    />
-                  </Space>
-                ),
-              },
-            ]}
-          />
-          <div className="singbox-inline-actions">
-            <JsonModal
-              title="DNS rules"
-              value={rules}
-              onApply={(next) => patchSection('dns', { rules: Array.isArray(next) ? next : [] })}
-              buttonText="DNS rules"
-            />
-            <JsonModal
-              title="DNS целиком"
-              value={value}
-              onApply={(next) => updateSection('dns', asObject(next))}
-              buttonText="Весь DNS"
-            />
-          </div>
-        </Card>
-      </Space>
     );
   };
 
@@ -1580,49 +958,70 @@ export default function SingBoxPage() {
     const value = asObject(sectionValue('ntp', config));
     return (
       <>
-        <SectionHeader title="NTP" description="Синхронизация времени для протоколов sing-box." />
-        <Card>
-          <Row gutter={[12, 16]}>
-            <Field label="Включено">
-              <ToggleField
-                checked={asBoolean(value.enabled)}
-                onChange={(next) => patchSection('ntp', { enabled: next })}
-              />
-            </Field>
-            <Field label="NTP-сервер">
-              <TextField
-                value={asString(value.server)}
-                onChange={(next) => patchSection('ntp', { server: next })}
-              />
-            </Field>
-            <Field label="Порт">
-              <NumberField
-                value={asNumber(value.server_port, 123)}
-                onChange={(next) => patchSection('ntp', { server_port: next })}
-                max={65535}
-              />
-            </Field>
-            <Field label="Интервал">
-              <TextField
-                value={asString(value.interval)}
-                onChange={(next) => patchSection('ntp', { interval: next })}
-                placeholder="30m"
-              />
-            </Field>
-            <Field label="Domain resolver">
-              <TextField
-                value={asString(value.domain_resolver)}
-                onChange={(next) => patchSection('ntp', { domain_resolver: next })}
-              />
-            </Field>
-            <Field label="Detour">
-              <TextField
-                value={asString(value.detour)}
-                onChange={(next) => patchSection('ntp', { detour: next })}
-              />
-            </Field>
-          </Row>
-        </Card>
+        <Row gutter={[12, 16]}>
+          <Field label="Включено">
+            <ToggleField
+              checked={asBoolean(value.enabled)}
+              onChange={(next) => patchSection('ntp', { enabled: next })}
+            />
+          </Field>
+          <Field label="NTP-сервер">
+            <TextField
+              value={asString(value.server)}
+              onChange={(next) => patchSection('ntp', { server: next })}
+            />
+          </Field>
+          <Field label="Порт">
+            <NumberField
+              value={asNumber(value.server_port, 123)}
+              onChange={(next) => patchSection('ntp', { server_port: next })}
+              max={65535}
+            />
+          </Field>
+          <Field label="Интервал">
+            <TextField
+              value={asString(value.interval)}
+              onChange={(next) => patchSection('ntp', { interval: next })}
+              placeholder="30m"
+            />
+          </Field>
+          <Field label="DNS для NTP">
+            <Select
+              style={{ width: '100%' }}
+              showSearch
+              allowClear
+              placeholder="По умолчанию"
+              value={
+                asString(value.domain_resolver) ||
+                asString(asObject(value.domain_resolver).server) ||
+                undefined
+              }
+              options={connectionTags(asObjectArray(asObject(config.dns).servers)).map((value) => ({
+                value,
+                label: value,
+              }))}
+              onChange={(server) =>
+                patchSection('ntp', {
+                  domain_resolver:
+                    server && typeof value.domain_resolver === 'object'
+                      ? { ...asObject(value.domain_resolver), server }
+                      : server,
+                })
+              }
+            />
+          </Field>
+          <Field label="Исходящее подключение">
+            <Select
+              style={{ width: '100%' }}
+              showSearch
+              allowClear
+              placeholder="Напрямую"
+              value={asString(value.detour) || undefined}
+              options={outboundTags.map((value) => ({ value, label: value }))}
+              onChange={(detour) => patchSection('ntp', { detour })}
+            />
+          </Field>
+        </Row>
         <div className="singbox-json-action">
           <JsonModal
             title="NTP — расширенный JSON"
@@ -1697,7 +1096,7 @@ export default function SingBoxPage() {
               ])
             }
           />
-          <Space direction="vertical" style={{ width: '100%' }} size={12}>
+          <Space orientation="vertical" style={{ width: '100%' }} size={12}>
             {items.map((item, index) => (
               <Card size="small" className="singbox-item-card" key={`cert-provider-${index}`}>
                 <div className="singbox-item-card-header">
@@ -1823,7 +1222,7 @@ export default function SingBoxPage() {
               ])
             }
           />
-          <Space direction="vertical" style={{ width: '100%' }} size={12}>
+          <Space orientation="vertical" style={{ width: '100%' }} size={12}>
             {items.map((item, index) => {
               const tls = asObject(item.tls);
               return (
@@ -1927,7 +1326,7 @@ export default function SingBoxPage() {
               ])
             }
           />
-          <Space direction="vertical" style={{ width: '100%' }} size={12}>
+          <Space orientation="vertical" style={{ width: '100%' }} size={12}>
             {items.map((item, index) => (
               <CommonListItem
                 key={`namespace-${index}`}
@@ -1974,433 +1373,10 @@ export default function SingBoxPage() {
     );
   };
 
-  const renderEndpoints = () => {
-    const items = asObjectArray(sectionValue('endpoints', config));
-    return (
-      <>
-        <SectionHeader
-          title="Endpoints"
-          description="WireGuard, Tailscale, OpenConnect и OpenVPN endpoints."
-        />
-        <Card className="singbox-list-card">
-          <ListToolbar
-            label="Endpoints"
-            onAdd={() =>
-              updateSection('endpoints', [
-                ...items,
-                { type: 'wireguard', tag: `endpoint-${items.length + 1}` },
-              ])
-            }
-          />
-          <Space direction="vertical" style={{ width: '100%' }} size={12}>
-            {items.map((item, index) => {
-              const nextItems = [...items];
-              const patch = (value: JsonObject) => {
-                nextItems[index] = { ...nextItems[index], ...value };
-                updateSection('endpoints', nextItems);
-              };
-              return (
-                <Card size="small" className="singbox-item-card" key={`endpoint-${index}`}>
-                  <div className="singbox-item-card-header">
-                    <strong>{asString(item.tag) || `Endpoint #${index + 1}`}</strong>
-                    <Button
-                      danger
-                      type="text"
-                      icon={<DeleteOutlined />}
-                      onClick={() =>
-                        updateSection(
-                          'endpoints',
-                          items.filter((_, i) => i !== index),
-                        )
-                      }
-                    />
-                  </div>
-                  <Row gutter={[12, 12]}>
-                    <Field label="Тип">
-                      <Select
-                        style={{ width: '100%' }}
-                        value={asString(item.type) || 'wireguard'}
-                        options={[
-                          'wireguard',
-                          'tailscale',
-                          'openconnect',
-                          'openvpn-client',
-                          'openvpn-server',
-                        ].map((v) => ({ label: v, value: v }))}
-                        onChange={(next) => patch({ type: next })}
-                      />
-                    </Field>
-                    <Field label="Tag">
-                      <TextField
-                        value={asString(item.tag)}
-                        onChange={(next) => patch({ tag: next })}
-                      />
-                    </Field>
-                    <Field label="Server">
-                      <TextField
-                        value={asString(item.server)}
-                        onChange={(next) => patch({ server: next })}
-                      />
-                    </Field>
-                    <Field label="Port">
-                      <NumberField
-                        value={asNumber(item.server_port)}
-                        max={65535}
-                        onChange={(next) => patch({ server_port: next })}
-                      />
-                    </Field>
-                    <Field label="Domain resolver">
-                      <TextField
-                        value={asString(item.domain_resolver)}
-                        onChange={(next) => patch({ domain_resolver: next })}
-                      />
-                    </Field>
-                    <Field label="Detour">
-                      <TextField
-                        value={asString(item.detour)}
-                        onChange={(next) => patch({ detour: next })}
-                      />
-                    </Field>
-                  </Row>
-                  <div className="singbox-item-actions">
-                    <JsonModal
-                      title={`${asString(item.tag) || 'Endpoint'} — JSON`}
-                      value={item}
-                      onApply={(next) => patch(asObject(next))}
-                    />
-                  </div>
-                </Card>
-              );
-            })}
-          </Space>
-        </Card>
-      </>
-    );
-  };
-
-  const renderOutbounds = () => {
-    const items = asObjectArray(sectionValue('outbounds', config));
-
-    return (
-      <Card>
-        <div className="singbox-section-header">
-          <div>
-            <div className="singbox-section-title">Исходящие</div>
-            <div className="singbox-section-description">
-              Теперь это список как в Xray: отдельный мастер для протокола, серверных параметров,
-              TLS/Reality и транспорта.
-            </div>
-          </div>
-          <Space wrap>
-            <Button onClick={() => setShareLinkOpen(true)}>Импорт ссылки</Button>
-            <Button
-              icon={<PlusOutlined />}
-              type="primary"
-              onClick={() => {
-                setEditingOutbound(null);
-                setOutboundModalOpen(true);
-              }}
-            >
-              Добавить outbound
-            </Button>
-          </Space>
-        </div>
-        <Table
-          size="small"
-          pagination={false}
-          rowKey={(_, index) => String(index)}
-          dataSource={items}
-          locale={{
-            emptyText: (
-              <Empty description="Нет исходящих. Начните с direct, VLESS, VMess или Trojan." />
-            ),
-          }}
-          columns={[
-            {
-              title: 'Tag',
-              width: 200,
-              render: (_: unknown, row: JsonObject) => (
-                <Tag color="blue">{asString(row.tag) || 'без tag'}</Tag>
-              ),
-            },
-            {
-              title: 'Протокол',
-              width: 130,
-              render: (_: unknown, row: JsonObject) => asString(row.type) || '—',
-            },
-            {
-              title: 'Endpoint',
-              render: (_: unknown, row: JsonObject) => {
-                const type = asString(row.type);
-                if (['selector', 'urltest'].includes(type))
-                  return asStringArray(row.outbounds).length + ' outbound в группе';
-                if (row.server)
-                  return asString(row.server) + (row.server_port ? ':' + row.server_port : '');
-                return 'Локальный';
-              },
-            },
-            {
-              title: 'TLS',
-              width: 70,
-              align: 'center',
-              render: (_: unknown, row: JsonObject) =>
-                row.tls ? <Tag color="green">TLS</Tag> : '—',
-            },
-            {
-              title: 'Проверка',
-              width: 100,
-              render: (_: unknown, row: JsonObject) => {
-                const name = asString(row.tag);
-                const broken = singBoxHealthIssues(config).some((issue) =>
-                  issue.includes('"' + name + '"'),
-                );
-                return broken ? <Tag color="error">Проверить</Tag> : <Tag color="success">ОК</Tag>;
-              },
-            },
-            {
-              title: '',
-              width: 180,
-              render: (_: unknown, _row: JsonObject, index: number) => (
-                <Space>
-                  <Button
-                    size="small"
-                    onClick={() => {
-                      setEditingOutbound(index);
-                      setOutboundModalOpen(true);
-                    }}
-                  >
-                    Изменить
-                  </Button>
-                  <JsonModal
-                    title={(asString(items[index].tag) || 'Outbound') + ' — JSON'}
-                    value={items[index]}
-                    onApply={(next) => {
-                      const copy = [...items];
-                      copy[index] = asObject(next);
-                      updateSection('outbounds', copy);
-                    }}
-                  />
-                  <Button
-                    size="small"
-                    danger
-                    icon={<DeleteOutlined />}
-                    onClick={() =>
-                      updateSection(
-                        'outbounds',
-                        items.filter((_, i) => i !== index),
-                      )
-                    }
-                  />
-                </Space>
-              ),
-            },
-          ]}
-        />
-        <div className="singbox-inline-actions">
-          <Button
-            icon={<ExportOutlined />}
-            onClick={() => {
-              const blob = new Blob([JSON.stringify(items, null, 2)], { type: 'application/json' });
-              const url = URL.createObjectURL(blob);
-              const anchor = document.createElement('a');
-              anchor.href = url;
-              anchor.download = 'singbox-outbounds.json';
-              anchor.click();
-              URL.revokeObjectURL(url);
-            }}
-          >
-            Экспорт JSON
-          </Button>
-          <JsonModal
-            title="Все outbounds"
-            value={items}
-            onApply={(next) => updateSection('outbounds', Array.isArray(next) ? next : [])}
-            buttonText="Массовый JSON"
-          />
-        </div>{' '}
-      </Card>
-    );
-  };
-
-  const renderRoute = () => {
-    const value = asObject(sectionValue('route', config));
-    const rules = Array.isArray(value.rules) ? value.rules.map(asObject) : [];
-    const outTags = asObjectArray(config.outbounds)
-      .map((item) => asString(item.tag))
-      .filter(Boolean);
-
-    return (
-      <>
-        <Card>
-          <div className="singbox-section-header">
-            <div>
-              <div className="singbox-section-title">Маршрутизация</div>
-              <div className="singbox-section-description">
-                Фильтр → назначение. Домены, IP, порты, protocol/network и inbound собираются
-                формой, без запоминания JSON-ключей.
-              </div>
-            </div>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => {
-                setEditingRouteRule(null);
-                setRouteRuleModalOpen(true);
-              }}
-            >
-              Добавить правило
-            </Button>
-          </div>
-          <Row gutter={[12, 16]}>
-            <Field label="Final outbound">
-              <Select
-                allowClear
-                value={asString(value.final) || undefined}
-                options={outTags.map((v) => ({ value: v, label: v }))}
-                style={{ width: '100%' }}
-                onChange={(v) => patchSection('route', { final: v })}
-              />
-            </Field>
-            <Field label="Default domain resolver">
-              <TextField
-                value={asString(value.default_domain_resolver)}
-                onChange={(v) => patchSection('route', { default_domain_resolver: v })}
-              />
-            </Field>
-            <Field label="Default HTTP client">
-              <TextField
-                value={asString(value.default_http_client)}
-                onChange={(v) => patchSection('route', { default_http_client: v })}
-              />
-            </Field>
-            <Field label="Auto detect interface">
-              <ToggleField
-                checked={asBoolean(value.auto_detect_interface)}
-                onChange={(v) => patchSection('route', { auto_detect_interface: v })}
-              />
-            </Field>
-            <Field label="Find process">
-              <ToggleField
-                checked={asBoolean(value.find_process)}
-                onChange={(v) => patchSection('route', { find_process: v })}
-              />
-            </Field>
-            <Field label="Find neighbor">
-              <ToggleField
-                checked={asBoolean(value.find_neighbor)}
-                onChange={(v) => patchSection('route', { find_neighbor: v })}
-              />
-            </Field>
-          </Row>
-
-          <Divider />
-          <Table
-            size="small"
-            pagination={false}
-            rowKey={(_, index) => String(index)}
-            dataSource={rules}
-            locale={{
-              emptyText: (
-                <Empty description="Правил нет. Весь трафик используется через Final outbound." />
-              ),
-            }}
-            columns={[
-              {
-                title: '#',
-                width: 50,
-                render: (_: unknown, _row: JsonObject, index: number) => index + 1,
-              },
-              {
-                title: 'Условия',
-                render: (_: unknown, row: JsonObject) => {
-                  const pieces = [
-                    asStringArray(row.domain).join(', '),
-                    asStringArray(row.domain_suffix).join(', '),
-                    asStringArray(row.ip_cidr).join(', '),
-                    asStringArray(row.protocol).join(', '),
-                    asStringArray(row.network).join(', '),
-                    asStringArray(row.inbound).join(', '),
-                  ].filter(Boolean);
-                  return pieces.length ? pieces.join(' · ') : 'Любой трафик';
-                },
-              },
-              {
-                title: 'Outbound',
-                width: 160,
-                render: (_: unknown, row: JsonObject) =>
-                  asString(row.outbound) ? <Tag color="blue">{asString(row.outbound)}</Tag> : '—',
-              },
-              {
-                title: 'Комментарий',
-                render: (_: unknown, row: JsonObject) => asString(row.comment) || '—',
-              },
-              {
-                title: '',
-                width: 150,
-                render: (_: unknown, _row: JsonObject, index: number) => (
-                  <Space>
-                    <Button
-                      size="small"
-                      onClick={() => {
-                        setEditingRouteRule(index);
-                        setRouteRuleModalOpen(true);
-                      }}
-                    >
-                      Изменить
-                    </Button>
-                    <Button
-                      size="small"
-                      danger
-                      icon={<DeleteOutlined />}
-                      onClick={() =>
-                        patchSection('route', { rules: rules.filter((_, i) => i !== index) })
-                      }
-                    />
-                  </Space>
-                ),
-              },
-            ]}
-          />
-        </Card>
-
-        <Card>
-          <div className="singbox-card-title">Rule-set и расширенные правила</div>
-          <div className="singbox-section-description">
-            Сложные наборы остаются редактируемыми вручную, но основная маршрутизация больше не
-            требует ручной сборки JSON.
-          </div>
-          <div className="singbox-inline-actions">
-            <JsonModal
-              title="Route rules"
-              value={rules}
-              onApply={(next) => patchSection('route', { rules: Array.isArray(next) ? next : [] })}
-              buttonText="Все rules"
-            />
-            <JsonModal
-              title="Rule-set"
-              value={Array.isArray(value.rule_set) ? value.rule_set : []}
-              onApply={(next) =>
-                patchSection('route', { rule_set: Array.isArray(next) ? next : [] })
-              }
-              buttonText="Rule-set"
-            />
-            <JsonModal
-              title="Route"
-              value={value}
-              onApply={(next) => updateSection('route', asObject(next))}
-              buttonText="Расширенный JSON"
-            />
-          </div>
-        </Card>
-      </>
-    );
-  };
-
   const renderExperimental = () => {
     const value = asObject(sectionValue('experimental', config));
     const cacheFile = asObject(value.cache_file);
     const clash = asObject(value.clash_api);
-    const v2ray = asObject(value.v2ray_api);
     const patchNested = (key: string, patch: JsonObject) =>
       patchSection('experimental', { [key]: { ...asObject(value[key]), ...patch } });
     return (
@@ -2497,21 +1473,10 @@ export default function SingBoxPage() {
             <Card title="V2Ray API">
               <Row gutter={[12, 12]}>
                 <Field label="Listen" span={24}>
-                  <TextField
-                    value={asString(v2ray.listen)}
-                    onChange={(next) => patchNested('v2ray_api', { listen: next })}
-                  />
+                  <Input value="127.0.0.1:10086" readOnly />
+                  <p>Панель управляет API статистики и списками пользователей автоматически.</p>
                 </Field>
               </Row>
-              <div className="singbox-item-actions">
-                <JsonModal
-                  title="V2Ray API — JSON"
-                  value={v2ray}
-                  onApply={(next) =>
-                    patchSection('experimental', { ...value, v2ray_api: asObject(next) })
-                  }
-                />
-              </div>
             </Card>
           </Col>
         </Row>
@@ -2534,88 +1499,298 @@ export default function SingBoxPage() {
     </Card>
   );
 
-  const renderBasic = () => (
-    <Space direction="vertical" size={12} style={{ width: '100%' }}>
-      {renderLog()}
-      {renderNtp()}
-      {renderSchema()}
-    </Space>
-  );
-
   const renderCertificates = () => (
-    <Space direction="vertical" size={12} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       {renderCertificate()}
       {renderCertificateProviders()}
     </Space>
   );
 
   const renderNetwork = () => (
-    <Space direction="vertical" size={12} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       {renderHttpClients()}
       {renderNamespaces()}
     </Space>
   );
 
-  const renderAdvanced = () => (
-    <Space direction="vertical" size={12} style={{ width: '100%' }}>
-      <Card>
-        <SectionHeader
-          title="Расширенная конфигурация"
-          description="Редкие параметры и полный JSON доступны только здесь, чтобы основной интерфейс не был перегружен."
-        />
-        <Space wrap>
-          <JsonModal
-            title="Вся конфигурация sing-box"
-            value={config}
-            onApply={(next) => setConfig(asObject(next))}
-          />
-          <Button icon={<ReloadOutlined />} onClick={() => void refresh()} disabled={saving}>
-            Обновить из файла
-          </Button>
-        </Space>
-      </Card>
-      {renderExperimental()}
-    </Space>
+  const route = asObject(config.route);
+  const rules = asObjectArray(route.rules);
+  const outboundTags = connectionTags(
+    [...asObjectArray(config.outbounds), ...asObjectArray(config.endpoints)],
+    snapshot?.subscriptionTags,
   );
+  const inboundTags = snapshot?.inboundTags || [];
+  const updateRules = (next: JsonObject[]) => patchSection('route', { rules: next });
 
-  const healthIssues = singBoxHealthIssues(config);
-  const dirty = !!snapshot && JSON.stringify(snapshot.config) !== JSON.stringify(config);
-
+  const healthIssues = [
+    ...new Set([
+      ...(snapshot?.warnings || []),
+      ...singBoxHealthIssues(config, snapshot?.subscriptionTags || []),
+    ]),
+  ];
+  const dirty =
+    !!snapshot &&
+    (!!removal || !!jsonDraft?.error || JSON.stringify(snapshot.config) !== JSON.stringify(config));
+  const blocker = useCoreNavigation(dirty, !!jsonDraft?.error);
   const sectionBody = (() => {
     switch (activeSection) {
       case 'dns':
-        return renderDns();
+        return (
+          <DnsWorkspace
+            config={config}
+            onChange={setConfig}
+            subscriptionTags={snapshot?.subscriptionTags}
+          />
+        );
       case 'routing':
-        return renderRoute();
+        return (
+          <CoreTabs
+            key="routing"
+            activeKey={activeRoutingTab}
+            onChange={selectRoutingTab}
+            items={[
+              {
+                key: 'basic',
+                icon: <ControlOutlined aria-hidden />,
+                label: 'Базовые правила',
+                children: (
+                  <>
+                    {!upstream && (
+                      <WarpSites config={config} onChange={setConfig} reserved={outboundTags} />
+                    )}
+                    <NativeRoutingBasic
+                      config={config}
+                      onChange={setConfig}
+                      subscriptionTags={snapshot?.subscriptionTags || []}
+                      inboundTags={inboundTags}
+                    />
+                  </>
+                ),
+              },
+              {
+                key: 'rules',
+                icon: <UnorderedListOutlined aria-hidden />,
+                label: 'Правила',
+                children: (
+                  <NativeRules
+                    rules={rules}
+                    onChange={updateRules}
+                    onTab={selectRoutingTab}
+                    onEdit={(index) => {
+                      setEditingRouteRule(index);
+                      setRouteRuleModalOpen(true);
+                    }}
+                  />
+                ),
+              },
+              {
+                key: 'quick',
+                icon: <ThunderboltOutlined aria-hidden />,
+                label: 'Быстрый маршрут',
+                children: (
+                  <QuickRoutingPanel
+                    engine="sing-box"
+                    rules={rules}
+                    inboundTags={inboundTags}
+                    outboundTags={outboundTags}
+                    onChange={updateRules}
+                  />
+                ),
+              },
+              {
+                key: 'catalog',
+                icon: <BookOutlined aria-hidden />,
+                label: 'Каталог готовых списков',
+                children: (
+                  <RoutingCatalogTab
+                    outboundTags={outboundTags}
+                    assignedRules={catalogAssignedRules(rules)}
+                    onAssign={(selection, outbound) =>
+                      updateRules(
+                        putNativeCatalogRule(rules, nativeCatalogRule(selection, outbound)),
+                      )
+                    }
+                  />
+                ),
+              },
+              {
+                key: 'tester',
+                icon: <AimOutlined aria-hidden />,
+                label: 'Проверка маршрута',
+                children: <RoutePreview config={config} inboundTags={inboundTags} />,
+              },
+            ]}
+          />
+        );
+      case 'balancer':
       case 'outbound':
-        return renderOutbounds();
-      case 'endpoints':
-        return renderEndpoints();
-      case 'certificates':
-        return renderCertificates();
-      case 'network':
-        return renderNetwork();
+        return (
+          <NativeConnections
+            key={activeSection}
+            groups={activeSection === 'balancer'}
+            config={config}
+            subscriptions={snapshot?.subscriptionTags || []}
+            running={!!snapshot?.running}
+            upstream={upstream}
+            issues={healthIssues}
+            dirty={dirty}
+            busy={saving || loading}
+            onNavigate={(path) => navigate(path)}
+            onChange={setConfig}
+            onSubscriptionsChanged={() => void refresh()}
+            onRemove={(next, change) => {
+              if (removal) throw new Error('Сначала сохраните предыдущее удаление.');
+              setRemoval(change);
+              setConfig(next);
+            }}
+          />
+        );
+      case 'adblock':
+        return <AdBlockTab />;
+      case 'gateway':
+        return <GatewayModeControl />;
       case 'advanced':
-        return renderAdvanced();
+        return (
+          <CoreTabs
+            key="advanced"
+            activeKey={advancedTab}
+            onChange={(key) => {
+              if (jsonDraft?.error) {
+                messageApi.warning('Сначала исправьте JSON или верните корректный текст.');
+                return;
+              }
+              setJsonDraft(null);
+              setAdvancedTab(key);
+            }}
+            items={[
+              {
+                key: 'json',
+                icon: <CodeOutlined aria-hidden />,
+                label: 'Шаблон JSON',
+                children: (
+                  <AdvancedTemplate
+                    config={config}
+                    onChange={setConfig}
+                    draft={jsonDraft}
+                    onDraft={setJsonDraft}
+                  />
+                ),
+              },
+              {
+                key: 'cert',
+                icon: <SafetyCertificateOutlined aria-hidden />,
+                label: 'Сертификаты',
+                children: renderCertificates(),
+              },
+              {
+                key: 'network',
+                icon: <GlobalOutlined aria-hidden />,
+                label: 'Сеть',
+                children: renderNetwork(),
+              },
+              {
+                key: 'experimental',
+                icon: <ApiOutlined aria-hidden />,
+                label: 'Кэш-файл и служебные API',
+                children: renderExperimental(),
+              },
+              {
+                key: 'schema',
+                icon: <FileTextOutlined aria-hidden />,
+                label: 'Схема JSON',
+                children: renderSchema(),
+              },
+            ]}
+          />
+        );
       default:
-        return renderBasic();
+        return (
+          <CoreTabs
+            key="basic"
+            items={[
+              {
+                key: 'general',
+                icon: <SettingOutlined aria-hidden />,
+                label: t('pages.xray.generalConfigs'),
+                children: <CoreDefaults config={config} tags={outboundTags} onChange={setConfig} />,
+              },
+              {
+                key: 'log',
+                icon: <FileTextOutlined aria-hidden />,
+                label: 'Логирование',
+                children: renderLog(),
+              },
+              {
+                key: 'ntp',
+                icon: <ClockCircleOutlined aria-hidden />,
+                label: 'Время · NTP',
+                children: renderNtp(),
+              },
+            ]}
+          />
+        );
     }
   })();
 
   const scrollTarget = () => document.getElementById('content-layout') || window;
+  const requestRefresh = () => {
+    if (!dirty) {
+      void refresh();
+      return;
+    }
+    modalApi.confirm({
+      title: 'Отменить несохранённые изменения?',
+      content: 'Будут загружены последние сохранённые настройки.',
+      okText: 'Отменить изменения',
+      cancelText: 'Продолжить настройку',
+      onOk: refresh,
+    });
+  };
+  const requestReset = () =>
+    modalApi.confirm({
+      title: 'Вернуть автоматические настройки sing-box?',
+      content:
+        'Ручные настройки DNS, исходящих подключений и маршрутизации будут сброшены. Входящие подключения и пользователи сохранятся.',
+      okText: 'Сбросить настройки',
+      cancelText: 'Отмена',
+      okButtonProps: { danger: true },
+      onOk: reset,
+    });
 
   return (
     <ConfigProvider theme={antdThemeConfig}>
       {contextHolder}
+      {modalContextHolder}
+      <Modal
+        open={blocker.state === 'blocked'}
+        title={jsonDraft?.error ? 'Отменить некорректный ввод JSON?' : 'Покинуть настройки ядра?'}
+        okText="Выйти без сохранения"
+        okButtonProps={{ danger: true }}
+        cancelText="Продолжить настройку"
+        onCancel={() => blocker.reset?.()}
+        onOk={() => {
+          setJsonDraft(null);
+          blocker.proceed?.();
+        }}
+      >
+        {jsonDraft?.error
+          ? 'Останется последняя корректная версия черновика при переходе между разделами ядра.'
+          : 'Несохранённые изменения будут потеряны.'}
+      </Modal>
       <Layout
-        className={`singbox-page ${isDark ? 'is-dark ' : ''}${isUltra ? 'is-ultra' : ''}`.trim()}
+        className={`xray-page singbox-page ${isDark ? 'is-dark ' : ''}${isUltra ? 'is-ultra' : ''}`.trim()}
       >
         <AppSidebar />
         <Layout className="content-shell">
           <Layout.Content id="content-layout" className="content-area">
             <FloatButton.BackTop target={scrollTarget} visibilityHeight={200} />
-            <Spin spinning={loading} delay={150} description={t('loading')} size="large">
-              {fetchError ? (
+            <Spin
+              spinning={loading && !utilitySection}
+              delay={150}
+              description={t('loading')}
+              size="large"
+            >
+              {fetchError && !utilitySection ? (
                 <Result
                   status="error"
                   title={t('somethingWentWrong')}
@@ -2626,58 +1801,87 @@ export default function SingBoxPage() {
                     </Button>
                   }
                 />
-              ) : (
-                <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                  <Card hoverable>
-                    <Row gutter={[12, 12]} align="middle">
-                      <Col xs={24} md={14}>
-                        <Space wrap>
-                          <Button
-                            icon={<SaveOutlined />}
-                            type="primary"
-                            loading={saving}
-                            onClick={save}
-                          >
-                            {t('pages.singBox.save')}
-                          </Button>
-                          <Button
-                            icon={<ReloadOutlined />}
-                            loading={saving}
-                            onClick={() => void refresh()}
-                          >
-                            {t('pages.singBox.refresh')}
-                          </Button>
-                          <Button danger loading={saving} onClick={() => void reset()}>
-                            {t('pages.singBox.reset')}
-                          </Button>
+              ) : snapshot || utilitySection ? (
+                <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+                  {(!utilitySection || dirty) && (
+                    <Card hoverable className="singbox-toolbar">
+                      <div className="core-heading">
+                        <strong>
+                          {upstream ? 'sing-box' : t('pages.coreSelection.settings')} ·{' '}
+                          {SECTION_LABELS[activeSection]}
+                        </strong>
+                        <Space wrap size={4}>
+                          <Tag color={snapshot?.running ? 'success' : 'default'}>
+                            {snapshot?.running
+                              ? t('pages.singBox.running')
+                              : t('pages.singBox.stopped')}
+                          </Tag>
+                          <Tag>
+                            {upstream ? 'sing-box' : 'VetrOFF-Core'} {snapshot?.version}
+                          </Tag>
+                          {dirty && <Tag color="warning">Есть несохранённые изменения</Tag>}
                         </Space>
-                      </Col>
-                      <Col xs={24} md={10}>
-                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      </div>
+                      <Row className="header-row" gutter={[12, 12]}>
+                        <Col xs={24} lg={10} className="header-actions">
                           <Space wrap>
-                            <Tag color={snapshot?.running ? 'success' : 'default'}>
-                              {snapshot?.running
-                                ? t('pages.singBox.running')
-                                : t('pages.singBox.stopped')}
-                            </Tag>
-                            {snapshot?.version && <Tag>{snapshot.version}</Tag>}
-                            <Tag color="processing">
-                              {snapshot?.configSource === 'disk'
-                                ? t('pages.singBox.sourceDisk')
-                                : t('pages.singBox.sourceGenerated')}
-                            </Tag>
-                            {dirty && <Tag color="warning">Есть несохранённые изменения</Tag>}
+                            <Button
+                              icon={<SaveOutlined aria-hidden />}
+                              type="primary"
+                              loading={saving}
+                              disabled={!dirty || loading || !!jsonDraft?.error}
+                              onClick={save}
+                            >
+                              {t('pages.singBox.save')}
+                            </Button>
+                            <Button
+                              icon={<ReloadOutlined aria-hidden />}
+                              disabled={saving || loading}
+                              onClick={requestRefresh}
+                            >
+                              {t('pages.singBox.refresh')}
+                            </Button>
                           </Space>
-                        </div>
-                      </Col>
-                    </Row>
-                  </Card>
+                        </Col>
+                        <Col xs={24} lg={14} className="header-info">
+                          <Alert
+                            showIcon
+                            type={snapshot?.running ? 'warning' : 'info'}
+                            title={
+                              snapshot?.running
+                                ? 'При сохранении панель проверит конфигурацию и перезапустит ядро.'
+                                : 'Панель проверит настройки. Они вступят в силу при запуске ядра.'
+                            }
+                          />
+                        </Col>
+                      </Row>
+                      {removal && (
+                        <Alert
+                          showIcon
+                          type="warning"
+                          title={
+                            'Будет удалено · ' +
+                            removal.removeTag +
+                            (removal.replacement ? ' → ' + removal.replacement : '')
+                          }
+                        />
+                      )}
+                      {saveError && (
+                        <Alert
+                          showIcon
+                          type="error"
+                          title="Настройки не сохранены"
+                          description={saveError}
+                        />
+                      )}
+                    </Card>
+                  )}
 
-                  {healthIssues.length > 0 && (
+                  {!utilitySection && healthIssues.length > 0 && (
                     <Alert
                       type="warning"
                       showIcon
-                      message={'Проверка конфигурации: ' + healthIssues.length + ' предупреждений'}
+                      title={'Проверка конфигурации: ' + healthIssues.length + ' предупреждений'}
                       description={
                         <ul className="singbox-issue-list">
                           {healthIssues.slice(0, 8).map((issue) => (
@@ -2689,102 +1893,33 @@ export default function SingBoxPage() {
                     />
                   )}
 
-                  <Alert
-                    type="info"
-                    showIcon
-                    title={t('pages.singBox.actualTitle')}
-                    description={
-                      <Space direction="vertical" size={0}>
-                        <span>{snapshot?.configPath}</span>
-                        {snapshot?.configModified && <span>{snapshot.configModified}</span>}
-                      </Space>
-                    }
-                  />
-
-                  <Alert
-                    type="info"
-                    showIcon
-                    title={t('pages.singBox.managedTitle')}
-                    description={t('pages.singBox.managedDesc')}
-                  />
-
-                  <Tabs
-                    activeKey={activeSection}
-                    onChange={(key) => {
-                      if (sectionKeys.has(key)) navigate('/singbox#' + key);
-                    }}
-                    className="singbox-main-tabs"
-                    items={Array.from(sectionKeys).map((key) => ({
-                      key,
-                      label: SECTION_LABELS[key],
-                      children: key === activeSection ? sectionBody : null,
-                    }))}
-                  />
+                  <Card hoverable className="singbox-settings-body">
+                    {sectionBody}
+                    {showAdvanced && (
+                      <div
+                        className="core-advanced-footer"
+                        aria-label={t('pages.singBox.actualTitle')}
+                      >
+                        <span className="singbox-description">
+                          {snapshot?.configSource === 'disk'
+                            ? t('pages.singBox.sourceDisk')
+                            : t('pages.singBox.sourceGenerated')}{' '}
+                          · {snapshot?.configPath} {snapshot?.configModified}
+                        </span>
+                        <Button danger disabled={saving} onClick={requestReset}>
+                          {t('pages.singBox.reset')}
+                        </Button>
+                      </div>
+                    )}
+                  </Card>
                 </Space>
+              ) : (
+                <div style={{ minHeight: 200 }} />
               )}
             </Spin>
           </Layout.Content>
         </Layout>
       </Layout>
-
-      <Modal
-        open={shareLinkOpen}
-        title="Импорт outbound по ссылке"
-        okText="Добавить"
-        cancelText="Отмена"
-        onCancel={() => setShareLinkOpen(false)}
-        onOk={() => {
-          const parsed = singBoxParseShareLink(shareLink);
-          if (!parsed) {
-            messageApi.error(
-              'Не удалось распознать ссылку. Поддерживаются VLESS, Trojan, HTTP и SOCKS5.',
-            );
-            return;
-          }
-          const current = asObjectArray(sectionValue('outbounds', config));
-          let tag = asString(parsed.tag) || 'outbound';
-          if (current.some((item) => asString(item.tag) === tag))
-            tag = tag + '-' + (current.length + 1);
-          updateSection('outbounds', [...current, { ...parsed, tag }]);
-          setShareLink('');
-          setShareLinkOpen(false);
-          messageApi.success('Outbound создан автоматически.');
-        }}
-      >
-        <Alert
-          type="info"
-          showIcon
-          message="Автоматический импорт"
-          description="TLS, Reality и базовый WebSocket/gRPC transport переносятся из VLESS/Trojan ссылок."
-          style={{ marginBottom: 12 }}
-        />
-        <Input.TextArea
-          value={shareLink}
-          onChange={(e) => setShareLink(e.target.value)}
-          autoSize={{ minRows: 5, maxRows: 10 }}
-          placeholder="vless://..."
-        />
-      </Modal>
-
-      <SingBoxOutboundModal
-        open={outboundModalOpen}
-        value={
-          editingOutbound == null
-            ? null
-            : asObjectArray(sectionValue('outbounds', config))[editingOutbound]
-        }
-        existingTags={asObjectArray(sectionValue('outbounds', config))
-          .map((item) => asString(item.tag))
-          .filter(Boolean)}
-        onCancel={() => setOutboundModalOpen(false)}
-        onSave={(next) => {
-          const current = asObjectArray(sectionValue('outbounds', config));
-          if (editingOutbound == null) current.push(next);
-          else current[editingOutbound] = next;
-          updateSection('outbounds', current);
-          setOutboundModalOpen(false);
-        }}
-      />
 
       <SingBoxRouteRuleModal
         open={routeRuleModalOpen}
@@ -2793,12 +1928,8 @@ export default function SingBoxPage() {
             ? null
             : asObjectArray(asObject(sectionValue('route', config)).rules)[editingRouteRule]
         }
-        inboundTags={asObjectArray(config.inbounds)
-          .map((item) => asString(item.tag))
-          .filter(Boolean)}
-        outboundTags={asObjectArray(sectionValue('outbounds', config))
-          .map((item) => asString(item.tag))
-          .filter(Boolean)}
+        inboundTags={inboundTags}
+        outboundTags={outboundTags}
         ruleSetTags={(() => {
           const ruleSet = asObject(sectionValue('route', config)).rule_set;
           return Array.isArray(ruleSet)

@@ -1,40 +1,117 @@
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, QRCode, Tag } from 'antd';
+import { Button, QRCode, Segmented } from 'antd';
 import { CopyOutlined, DownloadOutlined } from '@ant-design/icons';
 
 import SubQrButton from './SubQrButton';
+import { parseSubscriptionURL } from './subPageModel';
 
 interface SubLinksTabProps {
   subUrl: string;
   subJsonUrl: string;
+  subFormatMode?: string;
   subClashUrl: string;
   onCopy: (value: string) => void;
 }
 
-const appendRawView = (url: string) => `${url}${url.includes('?') ? '&' : '?'}view=raw`;
+function withSubscriptionParam(url: string, name: string, value: string) {
+  const parsed = parseSubscriptionURL(url, window.location.href);
+  if (!parsed) return '';
+  parsed.searchParams.set(name, value);
+  return parsed.href;
+}
 
-export default function SubLinksTab({ subUrl, subJsonUrl, subClashUrl, onCopy }: SubLinksTabProps) {
+export default function SubLinksTab({
+  subUrl,
+  subJsonUrl,
+  subClashUrl,
+  subFormatMode = 'both',
+  onCopy,
+}: SubLinksTabProps) {
   const { t } = useTranslation();
-  const subLabel = t('pages.settings.subSettings');
+  const [profileScope, setProfileScope] = useState<'compatible' | 'all'>(() =>
+    new URLSearchParams(window.location.search).get('format') === 'all' ? 'all' : 'compatible',
+  );
+  const canExportAllProfiles = subFormatMode === 'both';
+  const qrUrl =
+    canExportAllProfiles && profileScope === 'all'
+      ? withSubscriptionParam(subUrl, 'format', 'all')
+      : subUrl;
   const rows = [
-    { kind: 'SUB', color: 'green', url: subUrl, title: subLabel, downloadable: false },
     {
-      kind: 'JSON',
-      color: 'purple',
+      kind: 'XRAY',
       url: subJsonUrl,
-      title: `${subLabel} JSON`,
-      downloadable: true,
+      title: 'Xray JSON',
     },
-    { kind: 'CLASH', color: 'gold', url: subClashUrl, title: 'Clash / Mihomo', downloadable: true },
+    { kind: 'CLASH', url: subClashUrl, title: 'Clash / Mihomo' },
+    {
+      kind: 'SING-BOX',
+      url: subFormatMode === 'xray' ? '' : withSubscriptionParam(subUrl, 'format', 'sing-box'),
+      title: 'Sing-box JSON (AnyTLS / ShadowTLS)',
+    },
+    {
+      kind: 'HIDDIFY',
+      url: subFormatMode === 'xray' ? '' : withSubscriptionParam(subUrl, 'format', 'hiddify'),
+      title: 'Hiddify JSON',
+    },
   ].filter((row) => row.url);
 
   return (
     <div className="sub-rows">
+      {subUrl && (
+        <section className="sub-qr-card" aria-labelledby="sub-qr-heading">
+          <div className="sub-qr-code" aria-hidden="true">
+            <QRCode
+              value={qrUrl}
+              size={128}
+              type="svg"
+              bordered={false}
+              color="#000000"
+              bgColor="#ffffff"
+            />
+          </div>
+          <div className="sub-qr-details">
+            <h2 id="sub-qr-heading" className="sub-qr-title">
+              {t('subscription.scanTitle')}
+            </h2>
+            <p>{t('subscription.scanHint')}</p>
+            {canExportAllProfiles && (
+              <Segmented<'compatible' | 'all'>
+                className="sub-qr-profile-scope"
+                aria-label={t('subscription.profileScope')}
+                value={profileScope}
+                onChange={setProfileScope}
+                options={[
+                  { value: 'compatible', label: t('subscription.compatibleProfiles') },
+                  { value: 'all', label: t('subscription.allConnections') },
+                ]}
+              />
+            )}
+            <div className="sub-qr-actions">
+              <Button
+                type="primary"
+                icon={<CopyOutlined aria-hidden />}
+                onClick={() => onCopy(qrUrl)}
+              >
+                {t('pages.inbounds.copyLink')}
+              </Button>
+              <SubQrButton value={qrUrl} label={t('subscription.title')} onCopy={onCopy} />
+            </div>
+            <a
+              href={qrUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="sub-row-url sub-qr-address"
+              dir="ltr"
+              title={qrUrl}
+            >
+              {qrUrl}
+            </a>
+          </div>
+        </section>
+      )}
       {rows.map((row) => (
-        <div key={row.kind} className="sub-row">
-          <Tag color={row.color} className="sub-row-tag">
-            {row.kind}
-          </Tag>
+        <div key={row.kind} className="sub-row sub-format-row">
           <div className="sub-row-main">
             <a href={row.url} target="_blank" rel="noopener noreferrer" className="sub-row-title">
               {row.title}
@@ -44,18 +121,16 @@ export default function SubLinksTab({ subUrl, subJsonUrl, subClashUrl, onCopy }:
             </div>
           </div>
           <div className="sub-row-actions">
-            {row.downloadable && (
-              <Button
-                href={appendRawView(row.url)}
-                target="_blank"
-                rel="noopener noreferrer"
-                icon={<DownloadOutlined />}
-                aria-label={t('download')}
-                title={t('download')}
-              />
-            )}
             <Button
-              icon={<CopyOutlined />}
+              href={withSubscriptionParam(row.url, 'view', 'raw')}
+              target="_blank"
+              rel="noopener noreferrer"
+              icon={<DownloadOutlined aria-hidden />}
+              aria-label={t('download')}
+              title={t('download')}
+            />
+            <Button
+              icon={<CopyOutlined aria-hidden />}
               onClick={() => onCopy(row.url)}
               aria-label={t('copy')}
               title={t('copy')}
@@ -64,24 +139,6 @@ export default function SubLinksTab({ subUrl, subJsonUrl, subClashUrl, onCopy }:
           </div>
         </div>
       ))}
-      {subUrl && (
-        <div className="sub-qr-card">
-          <div className="sub-qr-code">
-            <QRCode
-              value={subUrl}
-              size={112}
-              type="svg"
-              bordered={false}
-              color="#000000"
-              bgColor="#ffffff"
-            />
-          </div>
-          <div>
-            <div className="sub-qr-title">{t('subscription.scanTitle')}</div>
-            <div className="sub-muted">{t('subscription.scanHint')}</div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
