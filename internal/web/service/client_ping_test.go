@@ -104,3 +104,32 @@ func TestClientPingRemoteRoute(t *testing.T) {
 		t.Fatal("stale node address accepted")
 	}
 }
+
+func TestClientPingUsesEffectiveNativeRouting(t *testing.T) {
+	setupSettingTestDB(t)
+	s := &SettingService{}
+	if err := s.saveSetting("xrayTemplateConfig", `{"routing":{"rules":[{"inboundTag":["cascade"],"outboundTag":"node-route-123"}]}}`); err != nil {
+		t.Fatal(err)
+	}
+	for _, core := range []string{CoreTypeSingBox, CoreTypeSingBoxUpstream} {
+		if err := s.SetCoreType(core); err != nil {
+			t.Fatal(err)
+		}
+		for _, raw := range []string{"", `{"log":{"level":"warn"}}`, `{"route":{"final":"direct"}}`} {
+			if err := s.SetNativeCoreConfigTemplate(core, raw); err != nil {
+				t.Fatal(err)
+			}
+			resolver := newPingResolver(clientPingPath)
+			if got := resolver.resolve("local", "alice"); !slices.Equal(got.Hops, []string{clientPingPath}) {
+				t.Fatalf("%s (%s) lost local probe: %+v", core, raw, got)
+			}
+			want := []string{clientPingPath, ""}
+			if strings.Contains(raw, "direct") {
+				want = []string{clientPingPath}
+			}
+			if got := resolver.resolve("cascade", "alice"); !slices.Equal(got.Hops, want) {
+				t.Fatalf("%s (%s) used wrong route: %+v", core, raw, got)
+			}
+		}
+	}
+}

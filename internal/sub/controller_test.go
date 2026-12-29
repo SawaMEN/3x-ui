@@ -971,8 +971,59 @@ func TestPageLatency(t *testing.T) {
 	if len(p.latency) != 2 || p.latency["vless://two"] != 37 {
 		t.Fatal("missing node latency for secondary host")
 	}
+	disabled := &pageProfiles{skipNodePing: true}
+	disabled.remember(s, ib, "vless://one", "test")
+	ms, route := disabled.nodePing(s, ib, "test")
+	if disabled.routes != nil || disabled.latency != nil || route != nil || ms != 0 {
+		t.Fatal("disabled node checks exposed probe or heartbeat data")
+	}
 	node.LastHeartbeat -= 3600
 	if s.nodeLatency(ib) != 0 || s.nodeLatency(&model.Inbound{}) != 0 {
 		t.Fatal("stale or unknown heartbeat shown")
+	}
+}
+
+func TestSubscriptionPingModes(t *testing.T) {
+	seedSubDB(t)
+	seedSubInbound(t, "ping-sub", "local", 4491, 1, wsTLSStream)
+	oldDist := distFS
+	SetDistFS(testDistFS)
+	t.Cleanup(func() { SetDistFS(oldDist) })
+	router := newSubscriptionTestRouter(subscriptionTestRouterConfig{})
+	s := &service.SettingService{}
+	settings, err := s.GetAllSetting()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.SubPingMode != "both" || s.GetSubPingMode() != "both" {
+		t.Fatal("existing installations should show both measurements")
+	}
+	for _, mode := range []string{"server", "nodes", "both", "off"} {
+		settings.SubPingMode = mode
+		if err := s.UpdateAllSetting(settings, service.SecretClears{}); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := s.GetAllSetting()
+		if err != nil || stored.SubPingMode != mode {
+			t.Fatalf("failed to reload mode %q: %v", mode, err)
+		}
+		for _, query := range []string{"?html=1", "?format=page-links"} {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sub/ping-sub"+query, nil))
+			body := w.Body.String()
+			if w.Code != http.StatusOK || !strings.Contains(body, `"subPingMode":"`+mode+`"`) || !strings.Contains(body, "vless://") {
+				t.Fatalf("missing mode or profile for %s %s (HTTP %d)", mode, query, w.Code)
+			}
+			wantNodes := mode == "both" || mode == "nodes"
+			for _, key := range []string{`"clientRoutes"`, "/.well-known/route-ping/"} {
+				if strings.Contains(body, key) != wantNodes {
+					t.Fatalf("%s %s: unexpected visibility of %s", mode, query, key)
+				}
+			}
+		}
+	}
+	settings.SubPingMode = "invalid"
+	if err := s.UpdateAllSetting(settings, service.SecretClears{}); err == nil || s.GetSubPingMode() != "off" {
+		t.Fatal("invalid setting must not re-enable probing")
 	}
 }

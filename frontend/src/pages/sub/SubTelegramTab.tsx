@@ -5,6 +5,7 @@ import { ApiOutlined, CopyOutlined } from '@ant-design/icons';
 import type { TelegramProxyProfile } from '@/generated/types';
 import SubQrButton from './SubQrButton';
 import { telegramEndpoint } from './telegramProfiles';
+import { ProfilePing } from './SubLatency';
 
 interface SubTelegramTabProps {
   profiles: TelegramProxyProfile[];
@@ -40,6 +41,7 @@ export default function SubTelegramTab({
               <div className="sub-muted">
                 <bdi>{endpoint}</bdi>
               </div>
+              <ProfilePing profile={profile.link} />
             </div>
             <div className="sub-telegram-actions">
               <Button

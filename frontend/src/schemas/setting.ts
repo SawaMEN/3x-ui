@@ -23,6 +23,9 @@ export const SubscriptionThemeSchema = z.enum([
 ]);
 export type SubscriptionTheme = z.infer<typeof SubscriptionThemeSchema>;
 
+export const SubPingModeSchema = z.enum(['both', 'server', 'nodes', 'off']);
+export type SubPingMode = z.infer<typeof SubPingModeSchema>;
+
 export const SubProfileModeSchema = z.enum(['none', 'builtin', 'custom']);
 export type SubProfileMode = z.infer<typeof SubProfileModeSchema>;
 
@@ -42,6 +45,7 @@ export const AllSettingSchema = z
     subTelegramLocalEnable: z.boolean().optional(),
     subTelegramRemoteEnable: z.boolean().optional(),
     subTelegramWebEnable: z.boolean().optional(),
+    subPingMode: SubPingModeSchema.optional(),
     subAppearanceTheme: z
       .preprocess((value) => (value === 'whitemax' ? 'luna' : value), SubscriptionThemeSchema)
       .optional(),

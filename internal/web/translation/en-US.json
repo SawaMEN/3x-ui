@@ -135,8 +135,9 @@
     "pingConditional": "Routing depends on the destination. This value applies only to the indicated node.",
     "pingRule": "Rule",
     "pingWarp": "Measured up to the last managed node before WARP.",
-    "pingReplies": "{received} of {total} routes responded",
-    "pingInConfigs": "See each profile’s ping under Configs.",
+    "pingReplies": "{received} of {total} routes responded.",
+    "pingInConfigs": "See individual results next to each profile.",
+    "pingNoEndpoints": "No public probe addresses are available for the final nodes of these connections.",
     "pingUnit": "ms",
     "nodePing": "Panel → node",
     "tabConfigs": "Configs",
@@ -3382,6 +3383,19 @@
           "inboundCount": "Inbounds: {count}",
           "gateway": "Gateway"
         }
+      },
+      "subPingMode": "Ping on the subscription page",
+      "subPingOptions": {
+        "both": "Subscription server and nodes",
+        "server": "Subscription server only",
+        "nodes": "Nodes only",
+        "off": "Disabled"
+      },
+      "subPingDescription": {
+        "both": "The browser checks the subscription server and available nodes every minute. Server latency stays visible even when nodes do not respond.",
+        "server": "The browser checks only the subscription server. The page receives no node probe addresses.",
+        "nodes": "The browser checks nodes using their public HTTPS endpoints. Each profile shows the latency to its final node.",
+        "off": "The page hides all ping indicators and sends no ping requests."
       },
       "subAppearanceTheme": "Page theme",
       "subAppearanceClassic": "Classic appearance",

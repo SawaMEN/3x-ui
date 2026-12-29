@@ -1,7 +1,73 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Tooltip } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
+import { ClientPing, ClientPingProvider, ClientPingSummary } from '@/components/ClientPing';
+import type { ClientPingRoute } from '@/lib/clientPing';
+import type { SubPingMode } from '@/schemas/setting';
+
+type ProfilePings = {
+  routes: ReadonlyMap<string, ClientPingRoute>;
+  nodeMs: ReadonlyMap<string, number>;
+};
+
+const ProfilePingContext = createContext<ProfilePings | null>(null);
+
+export function SubscriptionPings({
+  mode,
+  showSummary,
+  routes,
+  nodeMs,
+  files,
+  children,
+}: ProfilePings & {
+  mode: SubPingMode;
+  showSummary: boolean;
+  files: SubPageData['clientFiles'];
+  children: ReactNode;
+}) {
+  const server = mode === 'server' || mode === 'both';
+  const nodes = mode === 'nodes' || mode === 'both';
+  const probes = nodes
+    ? [...routes.values(), ...(files ?? []).flatMap((f) => (f.clientPing ? [f.clientPing] : []))]
+    : [];
+  return (
+    <ClientPingProvider routes={probes}>
+      {showSummary && server && <SubLatency />}
+      {showSummary && (mode === 'nodes' || probes.length > 0) && (
+        <ClientPingSummary routes={probes} />
+      )}
+      <ProfilePingContext.Provider value={nodes ? { routes, nodeMs } : null}>
+        {children}
+      </ProfilePingContext.Provider>
+    </ClientPingProvider>
+  );
+}
+
+export function ProfilePing({
+  profile,
+}: {
+  profile: string | NonNullable<SubPageData['clientFiles']>[number];
+}) {
+  const data = useContext(ProfilePingContext);
+  if (!data) return null;
+  const route = typeof profile === 'string' ? data.routes.get(profile) : profile.clientPing;
+  const ms = typeof profile === 'string' ? data.nodeMs.get(profile) : profile.nodeMs;
+  return (
+    <>
+      {route && <ClientPing route={route} />}
+      <NodeLatency ms={ms} />
+    </>
+  );
+}
 
 export async function measureSubscriptionPing(signal: AbortSignal): Promise<number> {
   const url = new URL(window.location.href);
@@ -9,6 +75,7 @@ export async function measureSubscriptionPing(signal: AbortSignal): Promise<numb
   url.hash = '';
   const samples = [];
   for (let i = 0; i < 3; i++) {
+    if (signal.aborted) throw new Error('Ping cancelled');
     const start = performance.now();
     const response = await fetch(url, {
       signal,
@@ -40,7 +107,7 @@ function Meter({ ms }: { ms: number }) {
   );
 }
 
-export function NodeLatency({ ms }: { ms?: number }) {
+function NodeLatency({ ms }: { ms?: number }) {
   const { t } = useTranslation();
   if (!ms || ms < 0) return null;
   return (
@@ -53,7 +120,7 @@ export function NodeLatency({ ms }: { ms?: number }) {
 export default function SubLatency() {
   const { t } = useTranslation();
   const [ms, setMs] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const request = useRef<AbortController | null>(null);
   const refresh = useCallback(async () => {
     if (request.current || document.hidden) return;
@@ -81,10 +148,12 @@ export default function SubLatency() {
     };
     const initial = window.setTimeout(refresh, 0);
     const interval = window.setInterval(refresh, 60_000);
+    window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearTimeout(initial);
       window.clearInterval(interval);
+      window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', onVisibility);
       request.current?.abort();
       request.current = null;

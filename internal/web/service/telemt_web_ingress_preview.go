@@ -162,7 +162,7 @@ func buildTelemtIngressPreview(ctx context.Context, state, old TelemtWebProxySta
 	// certificate checks run again when the proposal is accepted.
 	protected := []string{settings.WebBasePath}
 	if settings.SubEnable {
-		protected = append(protected, settings.SubPath, "/assets")
+		protected = append(protected, settings.SubPath, "/assets", clientPingPrefix)
 		if settings.SubJsonEnable {
 			protected = append(protected, settings.SubJsonPath)
 		}

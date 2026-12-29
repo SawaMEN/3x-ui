@@ -449,6 +449,9 @@
           "subPath": {
             "type": "string"
           },
+          "subPingMode": {
+            "type": "string"
+          },
           "subPort": {
             "maximum": 65535,
             "minimum": 1,
@@ -700,6 +703,7 @@
           "subKeyFile",
           "subListen",
           "subPath",
+          "subPingMode",
           "subPort",
           "subProfileMode",
           "subProfileUrl",
@@ -1144,6 +1148,9 @@
           "subPath": {
             "type": "string"
           },
+          "subPingMode": {
+            "type": "string"
+          },
           "subPort": {
             "maximum": 65535,
             "minimum": 1,
@@ -1402,6 +1409,7 @@
           "subKeyFile",
           "subListen",
           "subPath",
+          "subPingMode",
           "subPort",
           "subProfileMode",
           "subProfileUrl",

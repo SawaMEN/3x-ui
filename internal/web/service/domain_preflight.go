@@ -107,7 +107,7 @@ func PreflightDomainFront(ctx context.Context, cfg domainfront.DomainFrontConfig
 	if effective.Enabled {
 		backend := domainfront.Backend{
 			PanelPath:         panel.WebBasePath,
-			SubscriptionPaths: []string{panel.SubPath, panel.SubJsonPath, panel.SubClashPath, "/assets/"},
+			SubscriptionPaths: []string{panel.SubPath, panel.SubJsonPath, panel.SubClashPath, "/assets/", clientPingPrefix},
 		}
 		for _, domain := range effective.Domains {
 			if !domain.Enabled {

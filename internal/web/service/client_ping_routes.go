@@ -113,7 +113,14 @@ func newPingResolver(self string) *clientPingResolver {
 	var raw string
 	if native {
 		raw, err = s.GetNativeCoreConfigTemplate(core)
-	} else {
+		if err != nil || (strings.TrimSpace(raw) != "" && !json.Valid([]byte(raw))) {
+			return nil
+		}
+		// Match generateNativeConfig: an empty template or a patch without
+		// routing inherits the panel's Xray rules, including managed exits.
+		native = nativeTemplateReplacesRouting(raw)
+	}
+	if !native {
 		raw, err = s.GetXrayConfigTemplate()
 	}
 	if err != nil {

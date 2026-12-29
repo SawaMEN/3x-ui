@@ -1,5 +1,10 @@
 import { ObjectUtil } from '@/utils';
-import type { SubProfileMode, SubHostSortMode, SubscriptionTheme } from '@/schemas/setting';
+import type {
+  SubProfileMode,
+  SubHostSortMode,
+  SubPingMode,
+  SubscriptionTheme,
+} from '@/schemas/setting';
 
 export class AllSetting {
   coreType: 'xray' | 'sing-box' | 'sing-box-upstream' = 'sing-box';
@@ -13,6 +18,7 @@ export class AllSetting {
   subTelegramLocalEnable = true;
   subTelegramRemoteEnable = true;
   subTelegramWebEnable = true;
+  subPingMode: SubPingMode = 'both';
   subAppearanceTheme: SubscriptionTheme = 'classic';
   subAppearanceEnable = false;
   subAppearanceTitle = '';

@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,6 +28,9 @@ func TestDomainGatewayRoutesRejectConflictingPathsAndRemoteNodes(t *testing.T) {
 	backend, err := s.domainFrontBackend(cfg)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Contains(backend.SubscriptionPaths, clientPingPrefix) {
+		t.Fatal("gateway does not forward node probes to the subscription listener")
 	}
 	route := backend.Routes["direct.example.com"][0]
 	if route.Path != "/vpn" || route.Target != "http://127.0.0.1:15001" {

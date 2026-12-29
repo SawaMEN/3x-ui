@@ -89,11 +89,16 @@ export function ClientPingProvider({
 function Result({ endpoint }: { endpoint?: string }) {
   const { t } = useTranslation();
   const { values } = useContext(PingContext);
-  const { token } = theme.useToken();
   if (!endpoint || !clientPingURL(endpoint)) return <Tag>{t('subscription.pingMissing')}</Tag>;
   const ms = values.get(endpoint);
   if (ms === undefined) return <Tag color="processing">{t('subscription.pingPending')}</Tag>;
   if (ms === null) return <Tag color="error">{t('subscription.pingError')}</Tag>;
+  return <PingValue ms={ms} />;
+}
+
+function PingValue({ ms, min = ms }: { ms: number; min?: number }) {
+  const { t } = useTranslation();
+  const { token } = theme.useToken();
   const tint = ms <= 100 ? token.colorSuccess : ms <= 250 ? token.colorWarning : token.colorError;
   return (
     <Tag
@@ -104,7 +109,7 @@ function Result({ endpoint }: { endpoint?: string }) {
         fontVariantNumeric: 'tabular-nums',
       }}
     >
-      {ms} {t('subscription.pingUnit')}
+      {min < ms ? `${min}–${ms}` : ms} {t('subscription.pingUnit')}
     </Tag>
   );
 }
@@ -181,9 +186,12 @@ export function ClientPingSummary({ routes }: { routes: ClientPingRoute[] }) {
   const { t } = useTranslation();
   const { values } = useContext(PingContext);
   const unique = [...new Map(routes.map((route) => [JSON.stringify(route), route])).values()];
-  const replies = unique.filter(
-    (route) => typeof values.get(route.hops.at(-1) ?? '') === 'number',
-  ).length;
+  // Only final hops can contribute to the range. A quick ingress is not a
+  // successful exit measurement, even when it is the only hop responding.
+  const exits = unique.map((route) => route.hops.at(-1) ?? '').filter(clientPingURL);
+  const replies = exits.map((url) => values.get(url)).filter((ms) => typeof ms === 'number');
+  const pending = exits.some((url) => !values.has(url));
+  const canCheck = routes.some((route) => route.hops.some((hop) => clientPingURL(hop)));
   return (
     <section className="sub-ping sub-client-ping" aria-label={t('subscription.clientPing')}>
       <div className="sub-client-ping-main">
@@ -191,14 +199,29 @@ export function ClientPingSummary({ routes }: { routes: ClientPingRoute[] }) {
         <span role="status">
           {unique.length === 1 ? (
             <ClientPing route={unique[0]} compact />
+          ) : replies.length ? (
+            <PingValue min={Math.min(...replies)} ms={Math.max(...replies)} />
           ) : (
-            t('subscription.pingReplies', { received: replies, total: unique.length })
+            t(
+              !exits.length
+                ? 'subscription.pingMissing'
+                : pending
+                  ? 'subscription.pingPending'
+                  : 'subscription.pingError',
+            )
           )}
         </span>
-        <ClientPingRefresh />
+        {canCheck && <ClientPingRefresh />}
       </div>
-      <div className="sub-muted">{t('subscription.clientPingHint')}</div>
-      {unique.length > 1 && <div className="sub-muted">{t('subscription.pingInConfigs')}</div>}
+      {unique.length > 1 && (
+        <div className="sub-muted">
+          {t('subscription.pingReplies', { received: replies.length, total: unique.length })}{' '}
+          {t('subscription.pingInConfigs')}
+        </div>
+      )}
+      <div className="sub-muted">
+        {t(exits.length ? 'subscription.clientPingHint' : 'subscription.pingNoEndpoints')}
+      </div>
     </section>
   );
 }

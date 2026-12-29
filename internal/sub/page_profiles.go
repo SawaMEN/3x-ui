@@ -24,6 +24,7 @@ type pageClientFile struct {
 type pageProfiles struct {
 	renderer      *SubJsonService
 	singBox, xray bool
+	skipNodePing  bool
 	files         []pageClientFile
 	seen          map[string]bool
 	latency       map[string]int
@@ -46,22 +47,24 @@ func (s *SubService) nodeLatency(inbound *model.Inbound) int {
 	return n.LatencyMs
 }
 
-func (p *pageProfiles) pingRoute(s *SubService, ib *model.Inbound, email string) *service.ClientPingRoute {
+func (p *pageProfiles) nodePing(s *SubService, ib *model.Inbound, email string) (int, *service.ClientPingRoute) {
+	if p.skipNodePing {
+		return 0, nil
+	}
 	var node *model.Node
 	if ib.NodeID != nil {
 		node = s.nodesByID[*ib.NodeID]
 	}
-	return p.pings.ForInbound(ib, node, email)
+	return s.nodeLatency(ib), p.pings.ForInbound(ib, node, email)
 }
 
 // Match latency to the rendered link, not the user. One client can have
 // multiple nodes, multiple hosts per node and a shuffled host order.
 func (p *pageProfiles) remember(s *SubService, inbound *model.Inbound, links, email string) {
-	if p == nil {
+	if p == nil || p.skipNodePing {
 		return
 	}
-	ms := s.nodeLatency(inbound)
-	route := p.pingRoute(s, inbound, email)
+	ms, route := p.nodePing(s, inbound, email)
 	if p.latency == nil {
 		p.latency = map[string]int{}
 		p.routes = map[string]*service.ClientPingRoute{}
@@ -106,8 +109,7 @@ func (p *pageProfiles) collect(s *SubService, inbound *model.Inbound, client mod
 	if closed {
 		return
 	}
-	ms := s.nodeLatency(inbound)
-	route := p.pingRoute(s, inbound, client.Email)
+	ms, route := p.nodePing(s, inbound, client.Email)
 	for _, variant := range variants {
 		ib := variant.inbound(s, inbound)
 		// A host override must not pollute the raw renderer's cached stream.

@@ -22,6 +22,7 @@ interface SubPageData {
   subUrl?: string;
   subJsonUrl?: string;
   subFormatMode?: string;
+  subPingMode?: import('@/schemas/setting').SubPingMode;
   subClashUrl?: string;
   subTitle?: string;
   subSupportUrl?: string;

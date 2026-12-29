@@ -476,7 +476,7 @@ func planTelemtWebIngressWithMoves(state TelemtWebProxyState, strict bool, moves
 		if err := configureTelemtIngressUpstream(&plan.subscriptions, settings.SubListen, settings.SubPort, settings.SubCertFile, settings.SubKeyFile); err != nil {
 			return plan, err
 		}
-		if err := appendIngressPaths(&plan.subscriptions, settings.SubPath, "/assets"); err != nil {
+		if err := appendIngressPaths(&plan.subscriptions, settings.SubPath, "/assets", clientPingPrefix); err != nil {
 			return plan, err
 		}
 		if settings.SubJsonEnable {

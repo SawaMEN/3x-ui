@@ -136,6 +136,7 @@ export interface AllSetting {
   subKeyFile: string;
   subListen: string;
   subPath: string;
+  subPingMode: string;
   subPort: number;
   subProfileMode: string;
   subProfileUrl: string;
@@ -304,6 +305,7 @@ export interface AllSettingView {
   subKeyFile: string;
   subListen: string;
   subPath: string;
+  subPingMode: string;
   subPort: number;
   subProfileMode: string;
   subProfileUrl: string;

@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +157,9 @@ func TestTelemtWebSharedIngressBuildsFromPanelSettings(t *testing.T) {
 	if plan.panel.address != "127.0.0.1:8443" || plan.subscriptions.address != "127.0.0.1:2096" ||
 		plan.panel.tlsName != "web.example.com" || plan.subscriptions.tlsName != "" {
 		t.Fatalf("unexpected routing plan: %+v", plan)
+	}
+	if !slices.Contains(plan.subscriptions.paths, strings.TrimSuffix(clientPingPrefix, "/")) {
+		t.Fatal("shared HTTPS listener does not forward node probes")
 	}
 	state.BasePath = "admin-path/subpath"
 	if _, err := buildTelemtWebIngress(state); err == nil || !strings.Contains(err.Error(), "conflicts") {

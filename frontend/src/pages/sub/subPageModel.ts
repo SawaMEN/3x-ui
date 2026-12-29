@@ -10,6 +10,7 @@ type ProfileLinks = {
   subJsonUrl?: string;
   subClashUrl?: string;
   subFormatMode?: string;
+  subPingMode?: SubPageData['subPingMode'];
 };
 
 export function sameProfileLinks(left: ProfileLinks, right: ProfileLinks): boolean {
@@ -17,7 +18,8 @@ export function sameProfileLinks(left: ProfileLinks, right: ProfileLinks): boole
     left.subUrl !== right.subUrl ||
     left.subJsonUrl !== right.subJsonUrl ||
     left.subClashUrl !== right.subClashUrl ||
-    left.subFormatMode !== right.subFormatMode
+    left.subFormatMode !== right.subFormatMode ||
+    left.subPingMode !== right.subPingMode
   )
     return false;
   const a = left.links ?? [];

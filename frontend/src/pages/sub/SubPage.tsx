@@ -16,8 +16,7 @@ import { ClipboardManager, LanguageManager } from '@/utils';
 import { setMessageInstance } from '@/utils/messageBus';
 import { useTheme } from '@/hooks/useTheme';
 import { partitionProfiles } from './subscriptionProfiles';
-import { ClientPingProvider, ClientPingSummary } from '@/components/ClientPing';
-import SubLatency from './SubLatency';
+import { SubscriptionPings } from './SubLatency';
 import SubHeader from './SubHeader';
 import SubHero from './SubHero';
 import SubLinksTab from './SubLinksTab';
@@ -110,10 +109,6 @@ export default function SubPage() {
     [profileData.links, profileData.nodeMs, profileData.clientRoutes],
   );
   const clientFiles = profileData.clientFiles;
-  const pingRoutes = [
-    ...clientRoutes.values(),
-    ...(clientFiles ?? []).flatMap((file) => (file.clientPing ? [file.clientPing] : [])),
-  ];
   const configCount = configLinks.length + (clientFiles?.length ?? 0);
 
   useEffect(() => {
@@ -320,13 +315,7 @@ export default function SubPage() {
         ),
         children: (
           <Suspense fallback={<div className="sub-muted">{t('loading')}</div>}>
-            <SubConfigsTab
-              links={configLinks}
-              clientFiles={clientFiles}
-              nodeMs={nodeMs}
-              clientRoutes={clientRoutes}
-              onCopy={copy}
-            />
+            <SubConfigsTab links={configLinks} clientFiles={clientFiles} onCopy={copy} />
           </Suspense>
         ),
       });
@@ -343,8 +332,6 @@ export default function SubPage() {
     subFormatMode,
     amneziaWGConfigs,
     configLinks,
-    nodeMs,
-    clientRoutes,
     clientFiles,
     configCount,
     profileData.links,
@@ -395,9 +382,13 @@ export default function SubPage() {
             />
             {announce && <Alert type="info" showIcon title={announce} className="sub-announce" />}
             <SubHero {...heroData} lang={lang} />
-            <ClientPingProvider routes={pingRoutes}>
-              {sId &&
-                (pingRoutes.length ? <ClientPingSummary routes={pingRoutes} /> : <SubLatency />)}
+            <SubscriptionPings
+              mode={profileDenied ? 'off' : (profileData.subPingMode ?? 'both')}
+              showSummary={!!sId}
+              routes={clientRoutes}
+              nodeMs={nodeMs}
+              files={clientFiles}
+            >
               {tabs.length > 0 && (
                 <Tabs
                   className="sub-tabs"
@@ -407,7 +398,7 @@ export default function SubPage() {
                   onChange={setActiveTab}
                 />
               )}
-            </ClientPingProvider>
+            </SubscriptionPings>
             {(updateHours > 0 || subSupportUrl) && (
               <footer className="sub-footer">
                 {updateHours > 0 && (

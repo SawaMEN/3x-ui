@@ -16,15 +16,17 @@ export function partitionProfiles(
   for (const [index, raw] of links.entries()) {
     for (const line of raw.split(/\r?\n/)) {
       const link = line.trim();
-      if (!link || isTelegramProxyLink(link)) continue;
+      if (!link || configs.has(link) || amneziaWGConfigs.has(link)) continue;
+      // Keep measurements for profiles with a dedicated tab, too.
+      if (latency[index] > 0) nodeMs.set(link, latency[index]);
+      const route = routes?.[index];
+      if (route) clientRoutes.set(link, route);
+      if (isTelegramProxyLink(link)) continue;
       if (/^(?:vpn|amneziawg|awg):\/\//i.test(link)) {
         // vpn:// may already be a compressed Amnezia VPN access key.
         amneziaWGConfigs.set(link, amneziawgConfigFromLink(link));
         continue;
       }
-      if (!configs.has(link) && latency[index] > 0) nodeMs.set(link, latency[index]);
-      const route = routes?.[index];
-      if (!configs.has(link) && route) clientRoutes.set(link, route);
       configs.add(link);
     }
   }

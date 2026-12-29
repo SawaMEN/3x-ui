@@ -23,7 +23,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import type { AllSetting } from '@/models/setting';
-import type { SubProfileMode, SubHostSortMode } from '@/schemas/setting';
+import type { SubProfileMode, SubHostSortMode, SubPingMode } from '@/schemas/setting';
 import { onNumber } from '@/utils/onNumber';
 import { DefaultSettingTag, SettingListItem } from '@/components/ui';
 import { RemarkTemplateField } from '@/components/form';
@@ -344,6 +344,23 @@ export default function SubscriptionGeneralTab({
           </SettingListItem>
         ),
       )}
+      <SettingListItem
+        paddings="small"
+        title={t('pages.settings.subPingMode')}
+        description={t(`pages.settings.subPingDescription.${allSetting.subPingMode}`)}
+      >
+        <Select<SubPingMode>
+          id="sub-ping-mode"
+          aria-label={t('pages.settings.subPingMode')}
+          value={allSetting.subPingMode}
+          style={{ width: '100%' }}
+          options={(['both', 'server', 'nodes', 'off'] as const).map((value) => ({
+            value,
+            label: t(`pages.settings.subPingOptions.${value}`),
+          }))}
+          onChange={(value) => updateSetting({ subPingMode: value })}
+        />
+      </SettingListItem>
       <SettingListItem paddings="small" title={t('pages.settings.subAppearanceTheme')}>
         <Select
           id="sub-appearance-theme"

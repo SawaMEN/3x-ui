@@ -3127,6 +3127,7 @@ func searchHost(headers any) string {
 // PageData contains data for rendering the subscription information page.
 type PageData struct {
 	SubFormatMode string
+	SubPingMode   string
 	Host          string
 	BasePath      string
 	SId           string

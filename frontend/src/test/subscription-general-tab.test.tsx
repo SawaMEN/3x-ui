@@ -37,6 +37,30 @@ function LocationProbe() {
 }
 
 describe('SubscriptionGeneralTab', () => {
+  it('lets the operator select the ping scope independently of profile links and branding', () => {
+    const updateSetting = vi.fn();
+    const renderTab = (allSetting: AllSetting) => (
+      <MemoryRouter>
+        <SubscriptionGeneralTab allSetting={allSetting} updateSetting={updateSetting} />
+      </MemoryRouter>
+    );
+    const page = renderWithProviders(renderTab(new AllSetting()));
+    fireEvent.click(screen.getByRole('button', { name: 'Profile' }));
+    expect(screen.getByText('Subscription server and nodes')).toBeTruthy();
+    for (const [label, mode] of [
+      ['Subscription server only', 'server'],
+      ['Nodes only', 'nodes'],
+      ['Disabled', 'off'],
+    ]) {
+      chooseSelectOption('sub-ping-mode', label);
+      expect(updateSetting).toHaveBeenLastCalledWith({ subPingMode: mode });
+    }
+    page.rerender(renderTab(new AllSetting({ subPingMode: 'off' })));
+    expect(screen.getByText(/sends no ping requests/)).toBeTruthy();
+    chooseSelectOption('sub-ping-mode', 'Subscription server and nodes');
+    expect(updateSetting).toHaveBeenLastCalledWith({ subPingMode: 'both' });
+  });
+
   it('saves the subscription theme while custom branding is disabled and loads legacy WhiteMax as Luna', () => {
     const updateSetting = vi.fn();
     const page = renderWithProviders(

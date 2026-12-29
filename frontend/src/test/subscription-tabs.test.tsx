@@ -38,8 +38,11 @@ describe('subscription tabs', () => {
     expect(result.configLinks).toEqual([a, b, c, d, 'custom://opaque']);
     expect([...result.amneziaWGConfigs.keys()]).toEqual(['vpn://compressed', 'awg://key']);
     expect([...result.nodeMs]).toEqual([
+      ['tg://proxy?server=a', 7],
       [a, 23],
       [b, 23],
+      ['vpn://compressed', 50],
+      ['https://t.me/proxy?server=a', 29],
       [c, 90],
     ]);
   });

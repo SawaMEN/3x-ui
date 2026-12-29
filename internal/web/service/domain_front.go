@@ -552,7 +552,7 @@ func (s *SettingService) domainFrontBackend(cfg domainfront.DomainFrontConfig) (
 		SubscriptionTarget: localDomainTarget(settings.SubListen, settings.SubPort, subTLS),
 		PanelPath:          settings.WebBasePath,
 		PanelHost:          strings.TrimSuffix(strings.ToLower(strings.TrimSpace(settings.WebDomain)), "."),
-		SubscriptionPaths:  []string{settings.SubPath, settings.SubJsonPath, settings.SubClashPath, "/assets/"},
+		SubscriptionPaths:  []string{settings.SubPath, settings.SubJsonPath, settings.SubClashPath, "/assets/", clientPingPrefix},
 		Routes:             map[string][]domainfront.Route{},
 		DecoyDirectories:   map[string]string{},
 	}

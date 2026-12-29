@@ -459,14 +459,28 @@ func (a *SUBController) maybeServePageRequest(c *gin.Context) bool {
 	}
 	setNoCacheHeaders(c)
 	if page, ok := a.buildSubPageWithProfileVisibility(c); ok {
-		c.JSON(http.StatusOK, gin.H{
+		data := gin.H{
 			"links": page.Result, "telegramRemarks": page.TelegramRemarks,
-			"clientFiles": page.ClientFiles, "nodeMs": page.NodeMs, "clientRoutes": page.ClientRoutes,
-			"subUrl": page.SubUrl, "subJsonUrl": page.SubJsonUrl, "subClashUrl": page.SubClashUrl,
+			"clientFiles": page.ClientFiles,
+			"subUrl":      page.SubUrl, "subJsonUrl": page.SubJsonUrl, "subClashUrl": page.SubClashUrl,
 			"subFormatMode": page.SubFormatMode,
-		})
+		}
+		page.addPingData(data)
+		c.JSON(http.StatusOK, data)
 	}
 	return true
+}
+
+// Keep the initial page and its periodic refresh in sync, without adding
+// probe details to the separate subscription information API.
+func (page *PageData) addPingData(data map[string]any) {
+	data["subPingMode"] = page.SubPingMode
+	if len(page.ClientRoutes) > 0 {
+		data["clientRoutes"] = page.ClientRoutes
+	}
+	if len(page.NodeMs) > 0 {
+		data["nodeMs"] = page.NodeMs
+	}
 }
 
 func (a *SUBController) maybeServeSubInfo(c *gin.Context) bool {
@@ -490,7 +504,11 @@ func (a *SUBController) buildSubPageData(c *gin.Context) (PageData, bool) {
 	subReq := a.subService.ForRequest(host)
 	subReq.subscriptionBody = false
 	telegramRemarks := make(map[string]string)
-	profiles := &pageProfiles{renderer: a.subJsonService, singBox: a.formatAllowed(c, "sing-box"), xray: a.formatAllowed(c, "xray")}
+	pingMode := a.settingService.GetSubPingMode()
+	profiles := &pageProfiles{
+		renderer: a.subJsonService, singBox: a.formatAllowed(c, "sing-box"), xray: a.formatAllowed(c, "xray"),
+		skipNodePing: pingMode != service.SubPingBoth && pingMode != service.SubPingNodes,
+	}
 	subs, emails, lastOnline, traffic, err := subReq.collectSubscription(subId, telegramRemarks, profiles)
 	if err != nil || (subs == nil && len(profiles.files) == 0 && !a.subscriptionFeatures(c).masque) {
 		writeSubError(c, err)
@@ -522,6 +540,7 @@ func (a *SUBController) buildSubPageData(c *gin.Context) (PageData, bool) {
 	metadata := a.metadataForSubRequest(func() *SubService { return subReq }, subId, "")
 	page := subReq.BuildPageData(subId, hostHeader, traffic, lastOnline, subs, emails, subURL, subJsonURL, subClashURL, basePathStr, metadata.Title, metadata.SupportURL)
 	page.SubAnnounce = metadata.Announce
+	page.SubPingMode = pingMode
 	page.ClientFiles = profiles.files
 	if len(profiles.routes) > 0 {
 		page.ClientRoutes = make([]*service.ClientPingRoute, len(page.Result))
@@ -915,12 +934,7 @@ func (a *SUBController) serveSubPage(c *gin.Context, basePath string, page PageD
 	if len(page.ClientFiles) > 0 {
 		subData["clientFiles"] = page.ClientFiles
 	}
-	if len(page.ClientRoutes) > 0 {
-		subData["clientRoutes"] = page.ClientRoutes
-	}
-	if len(page.NodeMs) > 0 {
-		subData["nodeMs"] = page.NodeMs
-	}
+	page.addPingData(subData)
 	if len(page.TelegramRemarks) != 0 {
 		subData["telegramRemarks"] = page.TelegramRemarks
 	}
