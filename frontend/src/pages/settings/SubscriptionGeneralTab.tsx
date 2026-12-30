@@ -19,11 +19,12 @@ import {
   IdcardOutlined,
   InfoCircleOutlined,
   LinkOutlined,
+  DashboardOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import type { AllSetting } from '@/models/setting';
-import type { SubProfileMode, SubHostSortMode, SubPingMode } from '@/schemas/setting';
+import type { SubProfileMode, SubHostSortMode } from '@/schemas/setting';
 import { onNumber } from '@/utils/onNumber';
 import { DefaultSettingTag, SettingListItem } from '@/components/ui';
 import { RemarkTemplateField } from '@/components/form';
@@ -31,6 +32,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { sanitizePath, normalizePath } from './uriPath';
 import HappSettingsContent from './HappSettingsContent';
 import SubscriptionDomains from './SubscriptionDomains';
+import SubscriptionPingTab, { PingModeSetting } from './SubscriptionPingTab';
 import SubscriptionFormatsTab from './SubscriptionFormatsTab';
 import SubscriptionBalancersTab from './SubscriptionBalancersTab';
 import { remoteSourceBadge } from './subscriptionShared';
@@ -82,6 +84,7 @@ export default function SubscriptionGeneralTab({
     { key: 'access', label: l('access'), icon: <LinkOutlined /> },
     { key: 'formats', label: l('formats'), icon: <FileTextOutlined /> },
     { key: 'profile', label: l('profile'), icon: <IdcardOutlined /> },
+    { key: 'ping', label: l('ping'), icon: <DashboardOutlined /> },
     { key: 'information', label: l('information'), icon: <InfoCircleOutlined /> },
     { key: 'apps', label: l('apps'), icon: <BranchesOutlined /> },
     { key: 'balancers', label: t('pages.settings.subBalancers.menu'), icon: <ApartmentOutlined /> },
@@ -344,23 +347,11 @@ export default function SubscriptionGeneralTab({
           </SettingListItem>
         ),
       )}
-      <SettingListItem
-        paddings="small"
-        title={t('pages.settings.subPingMode')}
-        description={t(`pages.settings.subPingDescription.${allSetting.subPingMode}`)}
-      >
-        <Select<SubPingMode>
-          id="sub-ping-mode"
-          aria-label={t('pages.settings.subPingMode')}
-          value={allSetting.subPingMode}
-          style={{ width: '100%' }}
-          options={(['both', 'server', 'nodes', 'off'] as const).map((value) => ({
-            value,
-            label: t(`pages.settings.subPingOptions.${value}`),
-          }))}
-          onChange={(value) => updateSetting({ subPingMode: value })}
-        />
-      </SettingListItem>
+      <PingModeSetting
+        allSetting={allSetting}
+        updateSetting={updateSetting}
+        onOpen={() => selectPanel('ping')}
+      />
       <SettingListItem paddings="small" title={t('pages.settings.subAppearanceTheme')}>
         <Select
           id="sub-appearance-theme"
@@ -625,6 +616,7 @@ export default function SubscriptionGeneralTab({
     access: connection,
     formats: <SubscriptionFormatsTab allSetting={allSetting} updateSetting={updateSetting} />,
     profile: <Card className="subscription-settings-card">{profile}</Card>,
+    ping: <SubscriptionPingTab allSetting={allSetting} updateSetting={updateSetting} />,
     information: <Card className="subscription-settings-card">{information}</Card>,
     apps: <Card className="subscription-settings-card subscription-settings-nested">{apps}</Card>,
     balancers: (

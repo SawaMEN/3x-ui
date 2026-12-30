@@ -449,8 +449,29 @@
           "subPath": {
             "type": "string"
           },
+          "subPingAmneziaEnable": {
+            "type": "boolean"
+          },
+          "subPingConfigsEnable": {
+            "type": "boolean"
+          },
+          "subPingInterval": {
+            "type": "integer"
+          },
+          "subPingMethod": {
+            "type": "string"
+          },
           "subPingMode": {
             "type": "string"
+          },
+          "subPingSource": {
+            "type": "string"
+          },
+          "subPingStyle": {
+            "type": "string"
+          },
+          "subPingTelegramEnable": {
+            "type": "boolean"
           },
           "subPort": {
             "maximum": 65535,
@@ -703,7 +724,14 @@
           "subKeyFile",
           "subListen",
           "subPath",
+          "subPingAmneziaEnable",
+          "subPingConfigsEnable",
+          "subPingInterval",
+          "subPingMethod",
           "subPingMode",
+          "subPingSource",
+          "subPingStyle",
+          "subPingTelegramEnable",
           "subPort",
           "subProfileMode",
           "subProfileUrl",
@@ -1148,8 +1176,29 @@
           "subPath": {
             "type": "string"
           },
+          "subPingAmneziaEnable": {
+            "type": "boolean"
+          },
+          "subPingConfigsEnable": {
+            "type": "boolean"
+          },
+          "subPingInterval": {
+            "type": "integer"
+          },
+          "subPingMethod": {
+            "type": "string"
+          },
           "subPingMode": {
             "type": "string"
+          },
+          "subPingSource": {
+            "type": "string"
+          },
+          "subPingStyle": {
+            "type": "string"
+          },
+          "subPingTelegramEnable": {
+            "type": "boolean"
           },
           "subPort": {
             "maximum": 65535,
@@ -1409,7 +1458,14 @@
           "subKeyFile",
           "subListen",
           "subPath",
+          "subPingAmneziaEnable",
+          "subPingConfigsEnable",
+          "subPingInterval",
+          "subPingMethod",
           "subPingMode",
+          "subPingSource",
+          "subPingStyle",
+          "subPingTelegramEnable",
           "subPort",
           "subProfileMode",
           "subProfileUrl",
@@ -5900,6 +5956,13 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "nodeMs": {
+            "type": "integer"
+          },
+          "pingEndpoint": {
+            "description": "Optional measurements for managed Telemt hosts on the public page.",
             "type": "string"
           },
           "port": {
@@ -21607,6 +21670,8 @@
                       "host": "",
                       "link": "",
                       "name": "",
+                      "nodeMs": 0,
+                      "pingEndpoint": "",
                       "port": 0,
                       "tls": false
                     }
@@ -21657,6 +21722,8 @@
                         "host": "",
                         "link": "",
                         "name": "",
+                        "nodeMs": 0,
+                        "pingEndpoint": "",
                         "port": 0,
                         "tls": false
                       }
@@ -21716,6 +21783,8 @@
                         "host": "",
                         "link": "",
                         "name": "",
+                        "nodeMs": 0,
+                        "pingEndpoint": "",
                         "port": 0,
                         "tls": false
                       }

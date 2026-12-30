@@ -23,6 +23,15 @@ interface SubPageData {
   subJsonUrl?: string;
   subFormatMode?: string;
   subPingMode?: import('@/schemas/setting').SubPingMode;
+  subPing?: {
+    style: import('@/schemas/setting').SubPingStyle;
+    method: import('@/schemas/setting').SubPingMethod;
+    source: import('@/schemas/setting').SubPingSource;
+    interval: number;
+    configs: boolean;
+    amnezia: boolean;
+    telegram: boolean;
+  };
   subClashUrl?: string;
   subTitle?: string;
   subSupportUrl?: string;

@@ -61,6 +61,40 @@ describe('SubscriptionGeneralTab', () => {
     expect(updateSetting).toHaveBeenLastCalledWith({ subPingMode: 'both' });
   });
 
+  it('keeps the protocol toggles independent and previews each style without probing', () => {
+    const updateSetting = vi.fn();
+    renderWithProviders(
+      <MemoryRouter initialEntries={['/?subscriptionTab=ping']}>
+        <SubscriptionGeneralTab allSetting={new AllSetting()} updateSetting={updateSetting} />
+      </MemoryRouter>,
+    );
+    for (const [name, key] of [
+      ['AmneziaWG', 'subPingAmneziaEnable'],
+      ['Telegram Proxy', 'subPingTelegramEnable'],
+      ['Other configs', 'subPingConfigsEnable'],
+    ]) {
+      fireEvent.click(screen.getByRole('switch', { name }));
+      expect(updateSetting).toHaveBeenLastCalledWith({ [key]: false });
+    }
+    for (const [label, style] of [
+      ['Gauge', 'gauge'],
+      ['Pulse', 'pulse'],
+      ['Minimal', 'minimal'],
+      ['Signal', 'signal'],
+    ]) {
+      const tile = screen.getByRole('button', { name: label });
+      expect(tile.textContent).toContain('42 ms');
+      fireEvent.click(tile);
+      expect(updateSetting).toHaveBeenLastCalledWith({ subPingStyle: style });
+    }
+    chooseSelectOption('sub-ping-source', 'Panel only');
+    expect(updateSetting).toHaveBeenLastCalledWith({ subPingSource: 'panel' });
+    chooseSelectOption('sub-ping-method', 'Average of three requests');
+    expect(updateSetting).toHaveBeenLastCalledWith({ subPingMethod: 'average' });
+    chooseSelectOption('sub-ping-interval', 'On open and manually');
+    expect(updateSetting).toHaveBeenLastCalledWith({ subPingInterval: 0 });
+  });
+
   it('saves the subscription theme while custom branding is disabled and loads legacy WhiteMax as Luna', () => {
     const updateSetting = vi.fn();
     const page = renderWithProviders(

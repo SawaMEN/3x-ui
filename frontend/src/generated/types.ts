@@ -136,7 +136,14 @@ export interface AllSetting {
   subKeyFile: string;
   subListen: string;
   subPath: string;
+  subPingAmneziaEnable: boolean;
+  subPingConfigsEnable: boolean;
+  subPingInterval: number;
+  subPingMethod: string;
   subPingMode: string;
+  subPingSource: string;
+  subPingStyle: string;
+  subPingTelegramEnable: boolean;
   subPort: number;
   subProfileMode: string;
   subProfileUrl: string;
@@ -305,7 +312,14 @@ export interface AllSettingView {
   subKeyFile: string;
   subListen: string;
   subPath: string;
+  subPingAmneziaEnable: boolean;
+  subPingConfigsEnable: boolean;
+  subPingInterval: number;
+  subPingMethod: string;
   subPingMode: string;
+  subPingSource: string;
+  subPingStyle: string;
+  subPingTelegramEnable: boolean;
   subPort: number;
   subProfileMode: string;
   subProfileUrl: string;
@@ -1368,6 +1382,8 @@ export interface TelegramProxyProfile {
   host: string;
   link: string;
   name?: string;
+  nodeMs?: number;
+  pingEndpoint?: string;
   port: number;
   tls: boolean;
 }

@@ -971,7 +971,7 @@ func TestPageLatency(t *testing.T) {
 	if len(p.latency) != 2 || p.latency["vless://two"] != 37 {
 		t.Fatal("missing node latency for secondary host")
 	}
-	disabled := &pageProfiles{skipNodePing: true}
+	disabled := &pageProfiles{ping: &service.SubscriptionPing{Mode: service.SubPingOff}}
 	disabled.remember(s, ib, "vless://one", "test")
 	ms, route := disabled.nodePing(s, ib, "test")
 	if disabled.routes != nil || disabled.latency != nil || route != nil || ms != 0 {
@@ -1025,5 +1025,63 @@ func TestSubscriptionPingModes(t *testing.T) {
 	settings.SubPingMode = "invalid"
 	if err := s.UpdateAllSetting(settings, service.SecretClears{}); err == nil || s.GetSubPingMode() != "off" {
 		t.Fatal("invalid setting must not re-enable probing")
+	}
+}
+
+func TestPingSettingsPerProfile(t *testing.T) {
+	seedSubDB(t)
+	s := &service.SettingService{}
+	settings, err := s.GetAllSetting()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults := s.GetSubscriptionPing()
+	if !defaults.Amnezia || !defaults.Configs || !defaults.Telegram || defaults.Method != "median" || defaults.Style != "signal" || defaults.Interval != 60 || defaults.Source != "both" {
+		t.Fatalf("unexpected defaults: %+v", defaults)
+	}
+	settings.SubPingStyle, settings.SubPingMethod, settings.SubPingInterval = "gauge", "minimum", 0
+	settings.SubPingTelegramEnable, settings.SubPingConfigsEnable = false, false
+	id := 71
+	node := &model.Node{Enable: true, Status: "online", LastHeartbeat: time.Now().Unix(), LatencyMs: 37}
+	req := &SubService{nodesByID: map[int]*model.Node{id: node}}
+	for _, source := range []string{"panel", "browser", "both"} {
+		settings.SubPingSource = source
+		if err := s.UpdateAllSetting(settings, service.SecretClears{}); err != nil {
+			t.Fatal(err)
+		}
+		ping := s.GetSubscriptionPing()
+		if ping.Source != source || ping.Interval != 0 || ping.Style != "gauge" || ping.Method != "minimum" || !ping.Amnezia || ping.Configs || ping.Telegram {
+			t.Fatalf("bad saved options %+v", ping)
+		}
+		page := &pageProfiles{ping: &ping}
+		for _, proto := range []model.Protocol{model.AmneziaWG, model.MTProto, model.VLESS} {
+			ib := &model.Inbound{Protocol: proto, NodeID: &id}
+			ms, route := page.nodePing(req, ib, "example")
+			show := proto == model.AmneziaWG
+			if (ms == 37) != (show && source != "browser") || (route != nil) != (show && source != "panel") {
+				t.Fatalf("source=%s proto=%s: %d %#v", source, proto, ms, route)
+			}
+		}
+		ping.Amnezia, ping.Telegram = false, true
+		local := telemtPageProfile("tg://proxy?server=example.org&port=443&secret=a", "", nil, ping)
+		if strings.HasPrefix(local.PingEndpoint, "/.well-known/route-ping/") != (source != "panel") || local.NodeMs != 0 {
+			t.Fatal("local Telemt host measurement")
+		}
+		remote := telemtPageProfile("tg://webproxy?server=example.org&secret=b", "", node, ping)
+		if remote.PingEndpoint != "" || (remote.NodeMs == 37) != (source != "browser") {
+			t.Fatal("unadvertised remote must not use a local probe")
+		}
+		if ping.Allows(model.AmneziaWG) || !ping.Allows(model.MTProto) {
+			t.Fatal("protocol toggles not independent")
+		}
+	}
+	settings.SubPingInterval = 1
+	if err := s.UpdateAllSetting(settings, service.SecretClears{}); err == nil {
+		t.Fatal("accepted unbounded request frequency")
+	}
+	settings.SubPingInterval = 60
+	settings.SubPingMethod = "unknown"
+	if err := s.UpdateAllSetting(settings, service.SecretClears{}); err == nil {
+		t.Fatal("accepted unknown method")
 	}
 }

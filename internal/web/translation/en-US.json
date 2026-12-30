@@ -121,13 +121,23 @@
     "jsonProfiles": "JSON profiles",
     "copyOnlyLinks": "Copy all links",
     "pingLabel": "Ping to subscription server",
-    "pingHint": "Median of three HTTP requests, refreshed every minute",
+    "pingMethods": {
+      "single": "Single request",
+      "median": "Median of three requests",
+      "average": "Average of three requests",
+      "minimum": "Minimum of three requests"
+    },
+    "pingEvery": "Every {seconds} s",
+    "pingOnce": "On open and manually",
+    "panelPingMissing": "No recent panel data",
+    "panelPingHint": "Most recent response time from a remote node to the panel within the last five minutes.",
+    "pingHint": "HTTP timing from this device. {method}. {interval}.",
     "pingRefresh": "Check ping again",
     "pingPending": "Checking…",
     "pingError": "No response",
     "clientPing": "Device → final node",
     "clientPingHint": "Uses this device’s network. To test a cascade, turn on its VPN profile and route the browser through it.",
-    "clientPingHelp": "Median of three browser requests per node, updated every minute. Each time is measured independently. The browser cannot verify the VPN route.",
+    "clientPingHelp": "Each node is timed independently. This does not verify a VPN or Telegram Proxy connection.",
     "pingMissing": "No endpoint",
     "pingExit": "Exit",
     "pingHop": "Node",
@@ -2297,6 +2307,7 @@
       "timeZoneDesc": "Scheduled tasks will run based on this time zone.",
       "subSettings": "Subscription",
       "subscriptionWorkspace": {
+        "ping": "Ping",
         "access": "Connection",
         "formats": "Subscription formats",
         "profile": "Profile",
@@ -3384,6 +3395,43 @@
           "gateway": "Gateway"
         }
       },
+      "ping": {
+        "open": "Measurement and appearance",
+        "profiles": "Show ping for these profiles",
+        "configs": "Other configs",
+        "amnezia": "AmneziaWG",
+        "telegram": "Telegram Proxy",
+        "none": "Ping is hidden on every profile. The profiles are still available.",
+        "source": "Node ping source",
+        "sources": {
+          "browser": "Device only",
+          "panel": "Panel only",
+          "both": "Device and panel"
+        },
+        "sourceHelp": {
+          "both": "The browser checks the final node over HTTPS. Remote profiles also show recent panel measurements when available.",
+          "browser": "The browser checks the public HTTPS endpoint of the node. This measures server latency without testing the VPN or Telegram protocol.",
+          "panel": "Uses panel data for remote nodes from the last five minutes. The browser sends no node probes. Use device measurements for local profiles."
+        },
+        "method": "Browser measurement",
+        "methodHelp": {
+          "single": "Fastest option with the least traffic.",
+          "median": "Recommended for stable readings. Discards the highest and lowest readings.",
+          "average": "Includes all three readings, including temporary spikes.",
+          "minimum": "Shows the fastest of three responses."
+        },
+        "interval": "Browser refresh",
+        "intervalHelp": "Measurements pause in hidden tabs. Panel status updates separately.",
+        "look": "Ping appearance",
+        "preview": "Preview latency",
+        "previewHint": "Move the slider to compare colors at different latencies.",
+        "styles": {
+          "signal": "Signal",
+          "pulse": "Pulse",
+          "gauge": "Gauge",
+          "minimal": "Minimal"
+        }
+      },
       "subPingMode": "Ping on the subscription page",
       "subPingOptions": {
         "both": "Subscription server and nodes",
@@ -3392,9 +3440,9 @@
         "off": "Disabled"
       },
       "subPingDescription": {
-        "both": "The browser checks the subscription server and available nodes every minute. Server latency stays visible even when nodes do not respond.",
+        "both": "Server latency appears separately from node measurements.",
         "server": "The browser checks only the subscription server. The page receives no node probe addresses.",
-        "nodes": "The browser checks nodes using their public HTTPS endpoints. Each profile shows the latency to its final node.",
+        "nodes": "Show ping only for selected profile groups.",
         "off": "The page hides all ping indicators and sends no ping requests."
       },
       "subAppearanceTheme": "Page theme",

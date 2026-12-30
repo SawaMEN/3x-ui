@@ -1,3 +1,5 @@
+import type { SubPingMethod } from '@/schemas/setting';
+
 export interface ClientPingRoute {
   hops: string[];
   warp?: boolean;
@@ -38,12 +40,36 @@ export function clientPingURL(endpoint: string): URL | undefined {
   }
 }
 
-export async function measureClientPing(endpoint: string, signal: AbortSignal): Promise<number> {
+// The browser uses the same estimator for the subscription server and each
+// managed node. A failed challenge can never count as a successful sample.
+export async function samplePing(
+  method: SubPingMethod,
+  signal: AbortSignal,
+  request: () => Promise<number>,
+): Promise<number> {
+  const samples: number[] = [];
+  for (let i = 0; i < (method === 'single' ? 1 : 3); i++) {
+    signal.throwIfAborted();
+    samples.push(await request());
+  }
+  signal.throwIfAborted();
+  const ms =
+    method === 'average'
+      ? samples.reduce((a, b) => a + b, 0) / samples.length
+      : method === 'median'
+        ? samples.sort((a, b) => a - b)[1]
+        : Math.min(...samples);
+  return Math.max(1, Math.round(ms));
+}
+
+export async function measureClientPing(
+  endpoint: string,
+  signal: AbortSignal,
+  method: SubPingMethod = 'median',
+): Promise<number> {
   const url = clientPingURL(endpoint);
   if (!url) throw new Error('Invalid node endpoint');
-  const samples: number[] = [];
-  for (let i = 0; i < 3; i++) {
-    signal.throwIfAborted();
+  return samplePing(method, signal, async () => {
     const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
       b.toString(16).padStart(2, '0'),
     ).join('');
@@ -61,9 +87,35 @@ export async function measureClientPing(endpoint: string, signal: AbortSignal): 
     if (response.status !== 204 || response.headers.get('X-Client-Ping') !== nonce) {
       throw new Error('Unexpected node response');
     }
-    samples.push(elapsed);
-  }
-  return Math.max(1, Math.round(samples.sort((a, b) => a - b)[1]));
+    return elapsed;
+  });
+}
+
+// A zero interval means one initial round and manual refreshes only.
+// A hidden tab may defer its first round until it becomes visible.
+export function schedulePing(seconds: number, check: () => void, stop: () => boolean) {
+  let due = true;
+  const start = () => {
+    if (document.hidden || (!seconds && !due)) return;
+    due = false;
+    check();
+  };
+  const visibility = () => {
+    if (document.hidden) {
+      if (stop()) due = true;
+    } else start();
+  };
+  const initial = window.setTimeout(start, 0);
+  const timer = seconds ? window.setInterval(start, seconds * 1000) : undefined;
+  if (seconds) window.addEventListener('online', start);
+  document.addEventListener('visibilitychange', visibility);
+  return () => {
+    stop();
+    window.clearTimeout(initial);
+    window.clearInterval(timer);
+    window.removeEventListener('online', start);
+    document.removeEventListener('visibilitychange', visibility);
+  };
 }
 
 // Probe exits first. A shared node is timed once per round, even when
@@ -85,6 +137,7 @@ export async function runClientPings(
   endpoints: string[],
   signal: AbortSignal,
   report: (endpoint: string, ms: number | null) => void,
+  method: SubPingMethod = 'median',
 ) {
   let index = 0;
   async function worker() {
@@ -95,7 +148,7 @@ export async function runClientPings(
       signal.addEventListener('abort', cancel, { once: true });
       const timeout = window.setTimeout(cancel, 6500);
       try {
-        const ms = await measureClientPing(endpoint, controller.signal);
+        const ms = await measureClientPing(endpoint, controller.signal, method);
         if (!signal.aborted) report(endpoint, controller.signal.aborted ? null : ms);
       } catch {
         if (!signal.aborted) report(endpoint, null);

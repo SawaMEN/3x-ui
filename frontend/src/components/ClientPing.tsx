@@ -1,13 +1,16 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Popover, Tag, Typography, theme } from 'antd';
+import { Button, Popover, Tag, Typography } from 'antd';
 import { ReloadOutlined, DownOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
   clientPingEndpoints,
   clientPingURL,
   runClientPings,
+  schedulePing,
   type ClientPingRoute,
 } from '@/lib/clientPing';
+
+import PingBadge, { PingOptionsContext, usePingDescription } from './PingBadge';
 
 type Results = ReadonlyMap<string, number | null>;
 const PingContext = createContext<{ values: Results; busy: boolean; refresh: () => void }>({
@@ -24,6 +27,7 @@ export function ClientPingProvider({
 }) {
   // A page-links heartbeat can change unrelated metadata every few seconds.
   // Keep the current round alive across identical sets and shuffled profiles.
+  const { method, interval } = useContext(PingOptionsContext);
   const key = JSON.stringify(clientPingEndpoints(routes));
   const [snapshot, setSnapshot] = useState<{ key: string; values: Results; busy: boolean }>({
     key: '',
@@ -44,14 +48,19 @@ export function ClientPingProvider({
       const request = new AbortController();
       active = request;
       setSnapshot({ key, values: new Map(), busy: true });
-      void runClientPings(endpoints, request.signal, (endpoint, ms) => {
-        if (active === request)
-          setSnapshot((prev) => ({
-            key,
-            values: new Map(prev.values).set(endpoint, ms),
-            busy: true,
-          }));
-      }).finally(() => {
+      void runClientPings(
+        endpoints,
+        request.signal,
+        (endpoint, ms) => {
+          if (active === request)
+            setSnapshot((prev) => ({
+              key,
+              values: new Map(prev.values).set(endpoint, ms),
+              busy: true,
+            }));
+        },
+        method,
+      ).finally(() => {
         if (active === request) {
           active = undefined;
           setSnapshot((prev) => ({ ...prev, busy: false }));
@@ -59,20 +68,16 @@ export function ClientPingProvider({
       });
     };
     refresh.current = check;
-    const visibility = () => (document.hidden ? stop() : check());
-    const initial = window.setTimeout(check, 0);
-    const interval = window.setInterval(check, 60000);
-    window.addEventListener('online', check);
-    document.addEventListener('visibilitychange', visibility);
-    return () => {
+    const clear = schedulePing(interval, check, () => {
+      if (!active) return false;
       stop();
+      return true;
+    });
+    return () => {
+      clear();
       refresh.current = () => {};
-      window.clearTimeout(initial);
-      window.clearInterval(interval);
-      window.removeEventListener('online', check);
-      document.removeEventListener('visibilitychange', visibility);
     };
-  }, [key]);
+  }, [key, method, interval]);
   return (
     <PingContext.Provider
       value={{
@@ -93,25 +98,7 @@ function Result({ endpoint }: { endpoint?: string }) {
   const ms = values.get(endpoint);
   if (ms === undefined) return <Tag color="processing">{t('subscription.pingPending')}</Tag>;
   if (ms === null) return <Tag color="error">{t('subscription.pingError')}</Tag>;
-  return <PingValue ms={ms} />;
-}
-
-function PingValue({ ms, min = ms }: { ms: number; min?: number }) {
-  const { t } = useTranslation();
-  const { token } = theme.useToken();
-  const tint = ms <= 100 ? token.colorSuccess : ms <= 250 ? token.colorWarning : token.colorError;
-  return (
-    <Tag
-      color={ms <= 100 ? 'success' : ms <= 250 ? 'warning' : 'error'}
-      style={{
-        color: 'color-mix(in srgb, ' + tint + ' 46%, ' + token.colorText + ')',
-        fontWeight: 650,
-        fontVariantNumeric: 'tabular-nums',
-      }}
-    >
-      {min < ms ? `${min}–${ms}` : ms} {t('subscription.pingUnit')}
-    </Tag>
-  );
+  return <PingBadge ms={ms} />;
 }
 
 export function ClientPingRefresh() {
@@ -138,6 +125,7 @@ export function ClientPing({
   compact?: boolean;
 }) {
   const { t } = useTranslation();
+  const description = usePingDescription();
   const details = (
     <div style={{ maxWidth: 'min(340px,75vw)', fontSize: 13 }}>
       {route.hops.map((endpoint, index) => (
@@ -149,7 +137,9 @@ export function ClientPing({
           <Result endpoint={endpoint} />
         </div>
       ))}
-      <Typography.Text type="secondary">{t('subscription.clientPingHelp')}</Typography.Text>
+      <Typography.Text type="secondary">
+        {description} {t('subscription.clientPingHelp')}
+      </Typography.Text>
       {route.hops.includes('') && <div>{t('subscription.pingSetup')}</div>}
       {route.conditional && <div>{t('subscription.pingConditional')}</div>}
       {route.warp && <div>{t('subscription.pingWarp')}</div>}
@@ -200,7 +190,7 @@ export function ClientPingSummary({ routes }: { routes: ClientPingRoute[] }) {
           {unique.length === 1 ? (
             <ClientPing route={unique[0]} compact />
           ) : replies.length ? (
-            <PingValue min={Math.min(...replies)} ms={Math.max(...replies)} />
+            <PingBadge min={Math.min(...replies)} ms={Math.max(...replies)} />
           ) : (
             t(
               !exits.length

@@ -17,6 +17,7 @@ import (
 
 	"github.com/SawaMEN/3x-ui/v3/internal/database"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
+	"github.com/SawaMEN/3x-ui/v3/internal/web/service"
 )
 
 func TestTelegramSubscriptionIncludesRemoteProfilesWithoutLocalTelemt(t *testing.T) {
@@ -38,7 +39,7 @@ func TestTelegramSubscriptionIncludesRemoteProfilesWithoutLocalTelemt(t *testing
 	u, _ := url.Parse(server.URL)
 	host, portText, _ := net.SplitHostPort(u.Host)
 	port, _ := strconv.Atoi(portText)
-	node := &model.Node{Name: "Remote Telegram", Remark: "  Нода Telegram  ", Scheme: "http", Address: host, Port: port, ApiToken: "test-node-token", Enable: true, AllowPrivateAddress: true}
+	node := &model.Node{Name: "Remote Telegram", Status: "online", LatencyMs: 43, LastHeartbeat: time.Now().Unix(), Remark: "  Нода Telegram  ", Scheme: "http", Address: host, Port: port, ApiToken: "test-node-token", Enable: true, AllowPrivateAddress: true}
 	db := database.GetDB()
 	if err := db.Create(node).Error; err != nil {
 		t.Fatal(err)
@@ -72,6 +73,7 @@ func TestTelegramSubscriptionIncludesRemoteProfilesWithoutLocalTelemt(t *testing
 		Enabled bool `json:"enabled"`
 		Proxies []struct {
 			Name, Host, Link string
+			NodeMs           int
 			Port             int
 		} `json:"proxies"`
 	}
@@ -83,6 +85,9 @@ func TestTelegramSubscriptionIncludesRemoteProfilesWithoutLocalTelemt(t *testing
 	}
 	if payload.Proxies[0].Host != "mt.node.example" || payload.Proxies[0].Port != 8443 || payload.Proxies[0].Name != "Основной MTProto" {
 		t.Fatalf("remote inbound endpoint = %+v", payload.Proxies[0])
+	}
+	if payload.Proxies[1].NodeMs != 43 || payload.Proxies[2].NodeMs != 43 {
+		t.Fatal("standalone remote proxies did not receive their own heartbeat")
 	}
 	if payload.Proxies[1].Link != personal || payload.Proxies[1].Name != "Нода Telegram" || payload.Proxies[2].Link != web || payload.Proxies[2].Name != "Нода Telegram" {
 		t.Fatalf("remote profiles = %+v", payload.Proxies)
@@ -98,6 +103,9 @@ func TestTelegramSubscriptionIncludesRemoteProfilesWithoutLocalTelemt(t *testing
 	router.ServeHTTP(unknown, httptest.NewRequest(http.MethodGet, "http://sub.example/sub/telemt/unknown-sub", nil))
 	if unknown.Code != http.StatusNotFound || calls.Load() != 1 {
 		t.Fatalf("unknown subscription reached nodes: status=%d calls=%d", unknown.Code, calls.Load())
+	}
+	if err := db.Create(&model.Setting{Key: "subPingTelegramEnable", Value: "false"}).Error; err != nil {
+		t.Fatal(err)
 	}
 	if err := db.Model(node).Update("remark", "").Error; err != nil {
 		t.Fatal(err)
@@ -115,6 +123,9 @@ func TestTelegramSubscriptionIncludesRemoteProfilesWithoutLocalTelemt(t *testing
 		t.Fatalf("subscription lost unnamed proxies: status=%d body=%s", response.Code, response.Body.String())
 	}
 	for _, profile := range payload.Proxies {
+		if profile.NodeMs != 0 || strings.Contains(response.Body.String(), "pingEndpoint") {
+			t.Fatal("hidden Telegram probes leaked data")
+		}
 		if profile.Name != "" {
 			t.Fatalf("empty remark produced a proxy name: %+v", profile)
 		}
@@ -158,7 +169,7 @@ func TestTelegramSubscriptionNodeDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	profiles := remoteTelegramSubscriptions(ctx, "slow-sub")
+	profiles := remoteTelegramSubscriptions(ctx, "slow-sub", service.SubscriptionPing{})
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("node request ignored cancellation: %s", elapsed)
 	}

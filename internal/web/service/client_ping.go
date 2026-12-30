@@ -155,6 +155,15 @@ func rememberPingRoutes(id int, p HeartbeatPatch) {
 
 func missingPingRoute() ClientPingRoute { return ClientPingRoute{Hops: []string{""}} }
 
+// ManagedHostPingEndpoint measures the host of a standalone service.
+// It does not follow the core's default outbound or use the proxy credentials.
+func ManagedHostPingEndpoint(n *model.Node) string {
+	if n == nil {
+		return clientPingPath
+	}
+	return remotePingRoute(n, "").Hops[0]
+}
+
 func remotePingRoute(n *model.Node, tag string) ClientPingRoute {
 	if n == nil || !n.Enable {
 		return missingPingRoute()

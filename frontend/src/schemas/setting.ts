@@ -26,6 +26,14 @@ export type SubscriptionTheme = z.infer<typeof SubscriptionThemeSchema>;
 export const SubPingModeSchema = z.enum(['both', 'server', 'nodes', 'off']);
 export type SubPingMode = z.infer<typeof SubPingModeSchema>;
 
+export const SubPingSourceSchema = z.enum(['browser', 'panel', 'both']);
+export const SubPingMethodSchema = z.enum(['single', 'median', 'average', 'minimum']);
+export const SubPingStyleSchema = z.enum(['signal', 'pulse', 'gauge', 'minimal']);
+export const subPingIntervals = [0, 15, 30, 60, 120, 300] as const;
+export type SubPingSource = z.infer<typeof SubPingSourceSchema>;
+export type SubPingMethod = z.infer<typeof SubPingMethodSchema>;
+export type SubPingStyle = z.infer<typeof SubPingStyleSchema>;
+
 export const SubProfileModeSchema = z.enum(['none', 'builtin', 'custom']);
 export type SubProfileMode = z.infer<typeof SubProfileModeSchema>;
 
@@ -46,6 +54,13 @@ export const AllSettingSchema = z
     subTelegramRemoteEnable: z.boolean().optional(),
     subTelegramWebEnable: z.boolean().optional(),
     subPingMode: SubPingModeSchema.optional(),
+    subPingSource: SubPingSourceSchema.optional(),
+    subPingMethod: SubPingMethodSchema.optional(),
+    subPingStyle: SubPingStyleSchema.optional(),
+    subPingInterval: z.literal(subPingIntervals).optional(),
+    subPingAmneziaEnable: z.boolean().optional(),
+    subPingTelegramEnable: z.boolean().optional(),
+    subPingConfigsEnable: z.boolean().optional(),
     subAppearanceTheme: z
       .preprocess((value) => (value === 'whitemax' ? 'luna' : value), SubscriptionThemeSchema)
       .optional(),

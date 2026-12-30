@@ -423,8 +423,29 @@ export const SCHEMAS: Record<string, unknown> = {
       "subPath": {
         "type": "string"
       },
+      "subPingAmneziaEnable": {
+        "type": "boolean"
+      },
+      "subPingConfigsEnable": {
+        "type": "boolean"
+      },
+      "subPingInterval": {
+        "type": "integer"
+      },
+      "subPingMethod": {
+        "type": "string"
+      },
       "subPingMode": {
         "type": "string"
+      },
+      "subPingSource": {
+        "type": "string"
+      },
+      "subPingStyle": {
+        "type": "string"
+      },
+      "subPingTelegramEnable": {
+        "type": "boolean"
       },
       "subPort": {
         "maximum": 65535,
@@ -677,7 +698,14 @@ export const SCHEMAS: Record<string, unknown> = {
       "subKeyFile",
       "subListen",
       "subPath",
+      "subPingAmneziaEnable",
+      "subPingConfigsEnable",
+      "subPingInterval",
+      "subPingMethod",
       "subPingMode",
+      "subPingSource",
+      "subPingStyle",
+      "subPingTelegramEnable",
       "subPort",
       "subProfileMode",
       "subProfileUrl",
@@ -1122,8 +1150,29 @@ export const SCHEMAS: Record<string, unknown> = {
       "subPath": {
         "type": "string"
       },
+      "subPingAmneziaEnable": {
+        "type": "boolean"
+      },
+      "subPingConfigsEnable": {
+        "type": "boolean"
+      },
+      "subPingInterval": {
+        "type": "integer"
+      },
+      "subPingMethod": {
+        "type": "string"
+      },
       "subPingMode": {
         "type": "string"
+      },
+      "subPingSource": {
+        "type": "string"
+      },
+      "subPingStyle": {
+        "type": "string"
+      },
+      "subPingTelegramEnable": {
+        "type": "boolean"
       },
       "subPort": {
         "maximum": 65535,
@@ -1383,7 +1432,14 @@ export const SCHEMAS: Record<string, unknown> = {
       "subKeyFile",
       "subListen",
       "subPath",
+      "subPingAmneziaEnable",
+      "subPingConfigsEnable",
+      "subPingInterval",
+      "subPingMethod",
       "subPingMode",
+      "subPingSource",
+      "subPingStyle",
+      "subPingTelegramEnable",
       "subPort",
       "subProfileMode",
       "subProfileUrl",
@@ -5874,6 +5930,13 @@ export const SCHEMAS: Record<string, unknown> = {
         "type": "string"
       },
       "name": {
+        "type": "string"
+      },
+      "nodeMs": {
+        "type": "integer"
+      },
+      "pingEndpoint": {
+        "description": "Optional measurements for managed Telemt hosts on the public page.",
         "type": "string"
       },
       "port": {

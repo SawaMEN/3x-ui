@@ -10,31 +10,6 @@ import (
 	"github.com/SawaMEN/3x-ui/v3/internal/web/entity"
 )
 
-const (
-	SubPingBoth   = "both"
-	SubPingServer = "server"
-	SubPingNodes  = "nodes"
-	SubPingOff    = "off"
-)
-
-func validSubPingMode(mode string) bool {
-	switch mode {
-	case SubPingBoth, SubPingServer, SubPingNodes, SubPingOff:
-		return true
-	}
-	return false
-}
-
-// Read on every page refresh, independently of custom branding. Never
-// publish probe addresses if the setting cannot be read.
-func (s *SettingService) GetSubPingMode() string {
-	mode, err := s.getString("subPingMode")
-	if err != nil || !validSubPingMode(mode) {
-		return SubPingOff
-	}
-	return mode
-}
-
 type SubscriptionAppearance struct {
 	Theme       string `json:"theme"`
 	Enabled     bool   `json:"enabled"`
@@ -116,11 +91,8 @@ func validatePresentationSettings(settings *entity.AllSetting) error {
 	if settings.RootRedirectEnable && settings.RootRedirectURL == "" {
 		return fmt.Errorf("root redirect URL is required")
 	}
-	if settings.SubPingMode == "" {
-		settings.SubPingMode = SubPingBoth
-	}
-	if !validSubPingMode(settings.SubPingMode) {
-		return fmt.Errorf("unsupported subscription ping mode")
+	if err := validateSubscriptionPing(settings); err != nil {
+		return err
 	}
 	settings.SubAppearanceTheme = normalizeSubscriptionTheme(settings.SubAppearanceTheme)
 	switch settings.SubAppearanceTheme {

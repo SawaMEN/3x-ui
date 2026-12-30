@@ -6,6 +6,7 @@ import SubLatency, {
   ProfilePing,
   SubscriptionPings,
 } from '@/pages/sub/SubLatency';
+import { samplePing } from '@/lib/clientPing';
 import { sameProfileLinks } from '@/pages/sub/subPageModel';
 import type { SubPingMode } from '@/schemas/setting';
 
@@ -112,6 +113,127 @@ describe('subscription ping display modes', () => {
       await vi.advanceTimersByTimeAsync(120_000);
     });
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+});
+
+const options: NonNullable<SubPageData['subPing']> = {
+  source: 'both',
+  method: 'single',
+  style: 'pulse',
+  interval: 0,
+  configs: false,
+  telegram: true,
+  amnezia: true,
+};
+const awg = 'vpn://example';
+const proxy = 'tg://proxy?server=node.example&port=443&secret=ee1234';
+const endpoint = 'https://telegram.example' + probe;
+
+function filtered(current: typeof options) {
+  return (
+    <SubscriptionPings
+      mode="nodes"
+      options={current}
+      showSummary
+      routes={
+        new Map([
+          [awg, { hops: [probe] }],
+          ['vless://test', { hops: ['https://other.example' + probe] }],
+        ])
+      }
+      nodeMs={new Map([[awg, 35]])}
+      files={[file]}
+      telegram={[
+        {
+          link: proxy,
+          host: 'node.example',
+          port: 443,
+          tls: true,
+          pingEndpoint: endpoint,
+          nodeMs: 150,
+        },
+      ]}
+    >
+      <div data-testid="amnezia">
+        <ProfilePing profile={awg} />
+      </div>
+      <div data-testid="telegram">
+        <ProfilePing profile={proxy} />
+      </div>
+      <div data-testid="configs">
+        <ProfilePing profile={file} />
+        <ProfilePing profile="vless://test" />
+      </div>
+    </SubscriptionPings>
+  );
+}
+
+describe('subscription ping options', () => {
+  it('only probes visible profile families, including standalone Telegram endpoints', async () => {
+    const fetch = mockPings();
+    const page = render(filtered({ ...options, telegram: false }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(new URL(fetch.mock.calls[0][0]).origin).toBe(location.origin);
+    expect(screen.getByTestId('amnezia').textContent).toContain('35 ms');
+    expect(screen.getByTestId('configs').textContent).toBe('');
+    expect(screen.getByTestId('telegram').textContent).toBe('');
+    page.rerender(filtered({ ...options, amnezia: false }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(new URL(fetch.mock.calls[1][0]).origin).toBe('https://telegram.example');
+    expect(screen.getByTestId('amnezia').textContent).toBe('');
+    expect(screen.getByTestId('telegram').textContent).toContain('150 ms');
+    expect(screen.getByTestId('telegram').querySelector('.ping-pulse')).toBeTruthy();
+    page.rerender(filtered({ ...options, source: 'panel', style: 'minimal' }));
+    expect(screen.getByText('35–150 ms')).toBeTruthy();
+    expect(page.container.querySelectorAll('.ping-minimal')).toHaveLength(3);
+    expect(screen.queryByText('Device → final node')).toBeNull();
+    page.rerender(filtered({ ...options, telegram: false, amnezia: false }));
+    expect(page.container.textContent).toBe('');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('separates style changes from scheduling, and keeps one-shot mode manual', async () => {
+    vi.useFakeTimers();
+    const fetch = mockPings();
+    const current = { ...options, source: 'browser' as const };
+    const page = render(filtered(current));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('Panel → node')).toBeNull();
+    page.rerender(filtered({ ...current, style: 'gauge' }));
+    expect(screen.getByTestId('amnezia').querySelector('.ping-gauge')).toBeTruthy();
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(310000);
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Check ping again' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetch).toHaveBeenCalledTimes(4);
+    page.rerender(filtered({ ...current, interval: 15, method: 'average' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15001);
+    });
+    expect(fetch).toHaveBeenCalledTimes(16);
+    expect(sameProfileLinks({ subPing: current }, { subPing: { ...current, interval: 15 } })).toBe(
+      false,
+    );
+  });
+
+  it.each([
+    ['single', 90, 1],
+    ['median', 40, 3],
+    ['minimum', 20, 3],
+    ['average', 50, 3],
+  ] as const)('computes %s using the selected sample count', async (method, value, count) => {
+    const times = [90, 20, 40];
+    const request = vi.fn(async () => times.shift()!);
+    expect(await samplePing(method, new AbortController().signal, request)).toBe(value);
+    expect(request).toHaveBeenCalledTimes(count);
   });
 });
 

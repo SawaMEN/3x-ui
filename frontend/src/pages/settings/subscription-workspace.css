@@ -67,3 +67,108 @@
     padding: 8px;
   }
 }
+
+@media (min-width: 701px) {
+  .subscription-workspace-nav {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+  .subscription-workspace-nav .domain-service-tile {
+    min-width: 0;
+    grid-column: span 3;
+  }
+  .subscription-workspace-nav .domain-service-tile:nth-child(n + 5) {
+    grid-column: span 4;
+  }
+}
+.ping-settings-group {
+  padding: 14px 20px;
+  display: grid;
+  gap: 12px;
+}
+.ping-settings-heading {
+  font-size: 15px;
+  font-weight: 600;
+}
+.ping-settings-profiles,
+.ping-preview-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ping-settings-toggle {
+  background: var(--hub-soft);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 500;
+}
+.ping-preview-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ping-preview-slider {
+  flex: 1 1 170px;
+  max-width: 320px;
+}
+.ping-preview-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.ping-preview-tile {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 22px 4px 14px;
+  font: inherit;
+  font-weight: 500;
+  color: inherit;
+  background: var(--hub-bg);
+  border: 1px solid var(--hub-line);
+  border-radius: 14px;
+  cursor: pointer;
+  transition:
+    background-color 0.18s,
+    border-color 0.18s;
+}
+.ping-preview-tile:hover,
+.ping-preview-tile[aria-pressed='true'] {
+  border-color: var(--ant-color-primary);
+  background: var(--ant-color-primary-bg);
+}
+.ping-preview-tile:focus-visible {
+  outline: 2px solid var(--ant-color-primary);
+  outline-offset: 3px;
+}
+.ping-preview-selected {
+  position: absolute;
+  inset-block-start: 7px;
+  inset-inline-end: 7px;
+  color: var(--ant-color-primary);
+}
+@media (max-width: 820px) {
+  .ping-settings-profiles {
+    grid-template-columns: 1fr;
+  }
+  .ping-preview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ping-preview-slider {
+    max-width: none;
+  }
+}
+@media (max-width: 700px) {
+  .subscription-workspace-nav .domain-service-tile:last-child {
+    grid-column: 1/-1;
+  }
+  .ping-settings-group {
+    padding-inline: 14px;
+  }
+}

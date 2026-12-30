@@ -108,6 +108,16 @@ export default function SubPage() {
     () => partitionProfiles(profileData.links, profileData.nodeMs ?? [], profileData.clientRoutes),
     [profileData.links, profileData.nodeMs, profileData.clientRoutes],
   );
+  const profiles = useMemo(
+    () => telegramProfiles(telemtData, profileData.links ?? [], telegramRemarks),
+    [telemtData, profileData.links, telegramRemarks],
+  );
+  const telegramSource =
+    profileData.subPingMode === 'off' ||
+    profileData.subPingMode === 'server' ||
+    profileData.subPing?.telegram === false
+      ? 'off'
+      : (profileData.subPing?.source ?? 'both');
   const clientFiles = profileData.clientFiles;
   const configCount = configLinks.length + (clientFiles?.length ?? 0);
 
@@ -166,6 +176,21 @@ export default function SubPage() {
     };
   }, []);
 
+  // Standalone Telemt profiles are not returned by page-links. Keep their
+  // heartbeat and short-lived host probe in sync while the tab is visible.
+  const [telegramRevision, refreshTelegram] = useState(0);
+  const hasStandalone = useMemo(() => {
+    const links = new Set(profileData.links);
+    return profiles.some((p) => !links.has(p.link));
+  }, [profiles, profileData.links]);
+  useEffect(() => {
+    if (!hasStandalone || telegramSource === 'off') return;
+    const id = window.setInterval(() => {
+      if (!document.hidden) refreshTelegram((n) => n + 1);
+    }, 120_000);
+    return () => window.clearInterval(id);
+  }, [hasStandalone, telegramSource]);
+
   useEffect(() => {
     if (!telemtEndpoint) return;
     const controller = new AbortController();
@@ -215,7 +240,7 @@ export default function SubPage() {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [telemtEndpoint]);
+  }, [telemtEndpoint, telegramSource, telegramRevision]);
 
   const onLangChange = useCallback((next: string) => {
     setLang(next);
@@ -284,7 +309,6 @@ export default function SubPage() {
         ),
       });
     }
-    const profiles = telegramProfiles(telemtData, profileData.links ?? [], telegramRemarks);
     if (!profileDenied && (profiles.length > 0 || telemtLoading || telemtError)) {
       items.push({
         key: 'telemt',
@@ -334,9 +358,7 @@ export default function SubPage() {
     configLinks,
     clientFiles,
     configCount,
-    profileData.links,
-    telegramRemarks,
-    telemtData,
+    profiles,
     telemtLoading,
     telemtError,
     profileDenied,
@@ -384,6 +406,13 @@ export default function SubPage() {
             <SubHero {...heroData} lang={lang} />
             <SubscriptionPings
               mode={profileDenied ? 'off' : (profileData.subPingMode ?? 'both')}
+              options={profileData.subPing}
+              hasSelectedProfiles={
+                (configCount > 0 && profileData.subPing?.configs !== false) ||
+                (amneziaWGConfigs.size > 0 && profileData.subPing?.amnezia !== false) ||
+                (profiles.length > 0 && profileData.subPing?.telegram !== false)
+              }
+              telegram={profiles}
               showSummary={!!sId}
               routes={clientRoutes}
               nodeMs={nodeMs}

@@ -684,8 +684,7 @@ a.sub-row-title:hover {
 
 /* The subscription round trip and the node heartbeat measure different paths. */
 .sub-ping,
-.sub-node-latency,
-.sub-ping-value {
+.sub-node-latency {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -734,57 +733,6 @@ a.sub-row-title:hover {
   margin-top: 3px;
   color: var(--ant-color-text-secondary);
 }
-.sub-ping-value {
-  display: inline-flex;
-  gap: 6px;
-  padding: 2px 8px;
-  border-radius: 16px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  background-color: color-mix(in srgb, currentColor 10%, transparent);
-  white-space: nowrap;
-}
-.sub-ping-fast {
-  color: #047047;
-}
-.sub-ping-medium {
-  color: #945500;
-}
-.sub-ping-slow {
-  color: #b82040;
-}
-.is-dark .sub-ping-fast {
-  color: #68e4b7;
-}
-.is-dark .sub-ping-medium {
-  color: #ffd071;
-}
-.is-dark .sub-ping-slow {
-  color: #ff94a0;
-}
-.sub-ping-bars {
-  display: flex;
-  gap: 2px;
-  align-items: flex-end;
-  height: 12px;
-}
-.sub-ping-bars i {
-  width: 3px;
-  height: 4px;
-  background: currentColor;
-  border-radius: 2px;
-}
-.sub-ping-bars i:nth-child(2) {
-  height: 8px;
-}
-.sub-ping-bars i:last-child {
-  height: 12px;
-}
-.sub-ping-medium i:last-child,
-.sub-ping-slow i:not(:first-child) {
-  opacity: 0.3;
-}
-
 /* configs */
 .subscription-page .config-block .ant-collapse-title {
   min-width: 0;
@@ -961,8 +909,20 @@ body.theme-cyberpunk .subscription-page:not(.sub-luna):not(.sub-underground) .to
   }
   .sub-telegram-actions {
     width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px;
   }
   .sub-telegram-actions > .ant-btn:first-child {
-    flex: 1;
+    padding-inline: 5px;
+    min-height: 40px;
+    height: auto;
+    white-space: normal;
+    line-height: 1.25;
+  }
+}
+@media (max-width: 390px) {
+  .sub-telegram-actions > .ant-btn:first-child .ant-btn-icon {
+    display: none;
   }
 }

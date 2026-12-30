@@ -91,10 +91,11 @@ func serveTelemtSubscription(c *gin.Context) {
 		c.Status(http.StatusInternalServerError)
 		return
 	}
+	ping := settings.GetSubscriptionPing()
 	remoteProfiles := make(chan []telemtSubscriptionPayload, 1)
 	go func() {
 		if visibility.Remote {
-			remoteProfiles <- remoteTelegramSubscriptions(ctx, subID)
+			remoteProfiles <- remoteTelegramSubscriptions(ctx, subID, ping)
 		} else {
 			remoteProfiles <- nil
 		}
@@ -123,25 +124,27 @@ func serveTelemtSubscription(c *gin.Context) {
 		}
 	}
 	seen := make(map[string]bool)
-	add := func(link, name string) {
-		profile, ok := telegramProfileFromLink(link, name)
+	add := func(candidate telemtSubscriptionProfile) {
+		profile, ok := telegramProfileFromLink(candidate.Link, candidate.Name)
 		if ok && (visibility.Web || !strings.HasPrefix(profile.Link, "tg://webproxy")) && !seen[profile.Link] {
 			seen[profile.Link] = true
+			profile.PingEndpoint, profile.NodeMs = candidate.PingEndpoint, candidate.NodeMs
 			payload.Proxies = append(payload.Proxies, profile)
 		}
 	}
 	if payload.Personal != nil {
-		add(payload.Personal.Link, "")
+		add(telemtPageProfile(payload.Personal.Link, "", nil, ping))
 	}
-	add(payload.WebProxy, "")
+	add(telemtPageProfile(payload.WebProxy, "", nil, ping))
 	for _, group := range subs {
 		for _, link := range splitLinkLines(group) {
-			add(link, remarks[link])
+			// Mirrored inbound routes are already present in page-links.
+			add(telemtSubscriptionProfile{Link: link, Name: remarks[link]})
 		}
 	}
 	for _, remote := range <-remoteProfiles {
 		for _, profile := range remote.Proxies {
-			add(profile.Link, profile.Name)
+			add(profile)
 		}
 	}
 	payload.Enabled = len(payload.Proxies) > 0
@@ -153,9 +156,24 @@ func telegramProfileFromLink(link, name string) (telemtSubscriptionProfile, bool
 	return coremodel.ParseTelegramProxyLink(link, name)
 }
 
+// Only bind standalone proxies to the host that provided them. Never
+// generate a probe from the server/secret supplied in a share link.
+func telemtPageProfile(link, name string, node *model.Node, ping service.SubscriptionPing) telemtSubscriptionProfile {
+	p := telemtSubscriptionProfile{Link: link, Name: name}
+	if link != "" && ping.Allows(model.MTProto) {
+		if ping.Browser() {
+			p.PingEndpoint = service.ManagedHostPingEndpoint(node)
+		}
+		if ping.Panel() {
+			p.NodeMs = freshNodeLatency(node)
+		}
+	}
+	return p
+}
+
 // Node requests share one deadline and a small worker pool; an offline node
 // cannot prevent available proxies from appearing or delay the main page.
-func remoteTelegramSubscriptions(parent context.Context, subID string) []telemtSubscriptionPayload {
+func remoteTelegramSubscriptions(parent context.Context, subID string, ping service.SubscriptionPing) []telemtSubscriptionPayload {
 	var nodes []*model.Node
 	if err := database.GetDB().Where("enable = ?", true).Order("sort_order ASC, id ASC").Find(&nodes).Error; err != nil {
 		logger.Warning("sub: failed to load Telegram proxy nodes")
@@ -184,10 +202,10 @@ func remoteTelegramSubscriptions(parent context.Context, subID string) []telemtS
 				}
 				remark := strings.TrimSpace(node.Remark)
 				if profile.Personal != nil {
-					results[index].Proxies = append(results[index].Proxies, telemtSubscriptionProfile{Name: remark, Link: profile.Personal.Link})
+					results[index].Proxies = append(results[index].Proxies, telemtPageProfile(profile.Personal.Link, remark, node, ping))
 				}
 				if profile.WebProxyEnabled && profile.WebProxy != "" {
-					results[index].Proxies = append(results[index].Proxies, telemtSubscriptionProfile{Name: remark, Link: profile.WebProxy})
+					results[index].Proxies = append(results[index].Proxies, telemtPageProfile(profile.WebProxy, remark, node, ping))
 				}
 			}
 		})

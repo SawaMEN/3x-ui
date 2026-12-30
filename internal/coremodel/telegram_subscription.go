@@ -13,6 +13,9 @@ type TelegramProxyProfile struct {
 	Port int    `json:"port"`
 	TLS  bool   `json:"tls"`
 	Link string `json:"link"`
+	// Optional measurements for managed Telemt hosts on the public page.
+	PingEndpoint string `json:"pingEndpoint,omitempty"`
+	NodeMs       int    `json:"nodeMs,omitempty"`
 }
 
 type TelegramSubscription struct {

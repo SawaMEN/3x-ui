@@ -3,6 +3,9 @@ import type {
   SubProfileMode,
   SubHostSortMode,
   SubPingMode,
+  SubPingMethod,
+  SubPingStyle,
+  SubPingSource,
   SubscriptionTheme,
 } from '@/schemas/setting';
 
@@ -19,6 +22,13 @@ export class AllSetting {
   subTelegramRemoteEnable = true;
   subTelegramWebEnable = true;
   subPingMode: SubPingMode = 'both';
+  subPingSource: SubPingSource = 'both';
+  subPingMethod: SubPingMethod = 'median';
+  subPingStyle: SubPingStyle = 'signal';
+  subPingInterval = 60;
+  subPingAmneziaEnable = true;
+  subPingTelegramEnable = true;
+  subPingConfigsEnable = true;
   subAppearanceTheme: SubscriptionTheme = 'classic';
   subAppearanceEnable = false;
   subAppearanceTitle = '';

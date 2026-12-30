@@ -3128,6 +3128,7 @@ func searchHost(headers any) string {
 type PageData struct {
 	SubFormatMode string
 	SubPingMode   string
+	SubPing       service.SubscriptionPing
 	Host          string
 	BasePath      string
 	SId           string

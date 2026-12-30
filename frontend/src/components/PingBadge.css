@@ -1,0 +1,97 @@
+.ping-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 3px 9px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  line-height: 18px;
+  letter-spacing: 0.01em;
+  vertical-align: middle;
+  border-radius: 20px;
+  color: var(--ping-ink);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.ping-fast {
+  --ping-ink: #047047;
+}
+.ping-medium {
+  --ping-ink: #925300;
+}
+.ping-slow {
+  --ping-ink: #b82040;
+}
+:is(.is-dark, body.dark) .ping-fast {
+  --ping-ink: #68e4b7;
+}
+:is(.is-dark, body.dark) .ping-medium {
+  --ping-ink: #ffd071;
+}
+:is(.is-dark, body.dark) .ping-slow {
+  --ping-ink: #ff94a0;
+}
+.ping-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 13px;
+}
+.ping-bars i {
+  width: 3px;
+  height: 4px;
+  background: currentColor;
+  border-radius: 2px;
+}
+.ping-bars i:nth-child(2) {
+  height: 7px;
+}
+.ping-bars i:nth-child(3) {
+  height: 10px;
+}
+.ping-bars i:nth-child(4) {
+  height: 13px;
+}
+.ping-medium i:nth-last-child(-n + 2),
+.ping-slow i:not(:first-child) {
+  opacity: 0.25;
+}
+.ping-badge.ping-pulse {
+  --ping-ink: #6ef5c0;
+  background: linear-gradient(112deg, #12343a, #0d182e 85%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 7px;
+  padding-inline: 7px 9px;
+}
+.ping-badge.ping-pulse.ping-medium {
+  --ping-ink: #ffd071;
+}
+.ping-badge.ping-pulse.ping-slow {
+  --ping-ink: #ff94a0;
+}
+.ping-pulse svg {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, currentColor 55%, transparent));
+}
+.ping-badge.ping-gauge {
+  border-radius: 7px;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, currentColor 8%, transparent),
+    transparent
+  );
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent);
+}
+.ping-badge.ping-minimal {
+  padding: 1px 3px;
+  background: transparent;
+  gap: 8px;
+}
+.ping-dot {
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 13%, transparent);
+}

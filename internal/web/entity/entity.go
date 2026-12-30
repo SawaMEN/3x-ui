@@ -37,6 +37,13 @@ type AllSetting struct {
 	SubTelegramRemoteEnable  bool   `json:"subTelegramRemoteEnable" form:"subTelegramRemoteEnable"`
 	SubTelegramWebEnable     bool   `json:"subTelegramWebEnable" form:"subTelegramWebEnable"`
 	SubPingMode              string `json:"subPingMode" form:"subPingMode"`
+	SubPingSource            string `json:"subPingSource" form:"subPingSource"`
+	SubPingMethod            string `json:"subPingMethod" form:"subPingMethod"`
+	SubPingStyle             string `json:"subPingStyle" form:"subPingStyle"`
+	SubPingInterval          int    `json:"subPingInterval" form:"subPingInterval"`
+	SubPingConfigsEnable     bool   `json:"subPingConfigsEnable" form:"subPingConfigsEnable"`
+	SubPingAmneziaEnable     bool   `json:"subPingAmneziaEnable" form:"subPingAmneziaEnable"`
+	SubPingTelegramEnable    bool   `json:"subPingTelegramEnable" form:"subPingTelegramEnable"`
 	SubAppearanceTheme       string `json:"subAppearanceTheme" form:"subAppearanceTheme"`
 	SubAppearanceEnable      bool   `json:"subAppearanceEnable" form:"subAppearanceEnable"`
 	SubAppearanceTitle       string `json:"subAppearanceTitle" form:"subAppearanceTitle"`
