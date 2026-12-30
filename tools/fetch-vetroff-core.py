@@ -25,6 +25,11 @@ TAGS = {
 }
 LIMIT = 300 * 1024 * 1024
 
+# The v0.1.3 rebase dropped the MASQUE speed broker and REALITY fallback
+# options used by the panel. Exclude only that build from automatic selection.
+# Explicit release locks remain usable for compatibility tests.
+INCOMPATIBLE_PANEL_COMMITS = {"3ccac8290c7635b37604e8a5d5ef83b5d6aa3e19"}
+
 
 def digest(path):
     with path.open("rb") as stream:
@@ -78,6 +83,10 @@ def resolve_latest(releases):
              if version_key(snapshot) >= version_key(read_lock())]
     if not ready:
         raise ValueError("No complete release meeting the minimum supported version")
+    ready = [(release, snapshot) for release, snapshot in ready
+             if snapshot["release_commit"] not in INCOMPATIBLE_PANEL_COMMITS]
+    if not ready:
+        raise ValueError("No compatible VetrOFF-Core release for the panel")
     return max(ready, key=lambda pair: (version_key(pair[1]), pair[0]["published_at"]))[1]
 
 

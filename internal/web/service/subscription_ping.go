@@ -76,15 +76,19 @@ func validateSubscriptionPing(v *entity.AllSetting) error {
 	v.SubPingSource = effectiveSettingValue("subPingSource", v.SubPingSource)
 	v.SubPingMethod = effectiveSettingValue("subPingMethod", v.SubPingMethod)
 	v.SubPingStyle = effectiveSettingValue("subPingStyle", v.SubPingStyle)
-	return (SubscriptionPing{Mode: v.SubPingMode, Source: v.SubPingSource, Method: v.SubPingMethod,
-		Style: v.SubPingStyle, Interval: v.SubPingInterval}).validate()
+	return (SubscriptionPing{
+		Mode: v.SubPingMode, Source: v.SubPingSource, Method: v.SubPingMethod,
+		Style: v.SubPingStyle, Interval: v.SubPingInterval,
+	}).validate()
 }
 
 // Read one consistent snapshot for HTML, live updates and Telegram profiles.
 // A failed read must never publish probe addresses.
 func (s *SettingService) GetSubscriptionPing() SubscriptionPing {
-	keys := []string{"subPingMode", "subPingSource", "subPingMethod", "subPingStyle", "subPingInterval",
-		"subPingConfigsEnable", "subPingAmneziaEnable", "subPingTelegramEnable"}
+	keys := []string{
+		"subPingMode", "subPingSource", "subPingMethod", "subPingStyle", "subPingInterval",
+		"subPingConfigsEnable", "subPingAmneziaEnable", "subPingTelegramEnable",
+	}
 	var rows []model.Setting
 	off := SubscriptionPing{Mode: SubPingOff}
 	if err := database.GetDB().Where("key IN ?", keys).Find(&rows).Error; err != nil {

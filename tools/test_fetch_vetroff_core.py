@@ -92,6 +92,16 @@ class VetrOFFArchiveTests(unittest.TestCase):
                     self.release("0.1.2"), self.release("0.2.0")]
         self.assertEqual(core.resolve_latest(releases)["version"], "0.2.0")
 
+    def test_select_latest_panel_compatible_build(self):
+        baseline = self.release("0.1.2")
+        broken = self.release("0.1.3")
+        broken["target_commitish"] = "3ccac8290c7635b37604e8a5d5ef83b5d6aa3e19"
+        self.assertEqual(core.resolve_latest([broken, baseline])["version"], "0.1.2")
+        fixed = self.release("0.1.4")
+        self.assertEqual(core.resolve_latest([broken, baseline, fixed])["version"], "0.1.4")
+        with self.assertRaisesRegex(ValueError, "compatible"):
+            core.resolve_latest([broken])
+
     def test_reject_unverified_or_incomplete(self):
         bad = self.release()
         bad["assets"][0]["digest"] = None
