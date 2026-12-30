@@ -14,6 +14,7 @@ it('only checks an active saved endpoint, on demand, and reports site failures s
   vi.mocked(HttpUtil.post)
     .mockResolvedValueOnce({ success: true, msg: '', obj: { delay: 18 } })
     .mockResolvedValueOnce({ success: false, msg: 'Ошибка TLS', obj: null })
+    .mockResolvedValueOnce({ success: true, msg: '', obj: { delay: 32 } })
     .mockResolvedValueOnce({ success: true, msg: '', obj: { delay: 45 } });
   const { rerender } = render(<WarpSites {...props} />);
   expect(HttpUtil.post).not.toHaveBeenCalled();
@@ -21,11 +22,17 @@ it('only checks an active saved endpoint, on demand, and reports site failures s
   expect(await screen.findByText('Выход WARP · 18 мс')).toBeTruthy();
   expect(screen.getByText('Gemini · Ошибка')).toBeTruthy();
   expect(screen.getByText('Ошибка TLS')).toBeTruthy();
+  expect(screen.getByText('Gemini API · 32 мс')).toBeTruthy();
   expect(screen.getByText('AI Studio · 45 мс')).toBeTruthy();
   expect(vi.mocked(HttpUtil.post).mock.calls.map((call) => call[1])).toEqual([
     { tag: 'warp-sites', timeout: 10000 },
-    { tag: 'warp-sites', timeout: 10000, url: 'https://gemini.google.com/robots.txt' },
-    { tag: 'warp-sites', timeout: 10000, url: 'https://aistudio.google.com/robots.txt' },
+    { tag: 'warp-sites', timeout: 10000, url: 'https://gemini.google.com/generate_204' },
+    {
+      tag: 'warp-sites',
+      timeout: 10000,
+      url: 'https://generativelanguage.googleapis.com/generate_204',
+    },
+    { tag: 'warp-sites', timeout: 10000, url: 'https://aistudio.google.com/generate_204' },
   ]);
   rerender(<WarpSites {...props} dirty />);
   expect(screen.queryByRole('button', button)).toBeNull();

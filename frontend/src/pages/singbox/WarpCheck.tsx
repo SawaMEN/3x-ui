@@ -5,8 +5,9 @@ import { checkOutbound, type ProbeResult } from './outbound-check';
 
 const targets = [
   { label: 'Выход WARP', url: undefined },
-  { label: 'Gemini', url: 'https://gemini.google.com/robots.txt' },
-  { label: 'AI Studio', url: 'https://aistudio.google.com/robots.txt' },
+  { label: 'Gemini', url: 'https://gemini.google.com/generate_204' },
+  { label: 'Gemini API', url: 'https://generativelanguage.googleapis.com/generate_204' },
+  { label: 'AI Studio', url: 'https://aistudio.google.com/generate_204' },
 ];
 
 // These HTTPS probes dial the applied endpoint by tag. They do not execute the
@@ -20,8 +21,9 @@ export default function WarpCheck({ tag, gemini }: { tag: string; gemini: boolea
     const controller = new AbortController();
     request.current = controller;
     setResults([]);
+    const probes = gemini ? targets : targets.slice(0, 1);
     const replies = await Promise.all(
-      targets.slice(0, gemini ? 3 : 1).map(({ url }) => checkOutbound(tag, controller.signal, url)),
+      probes.map(({ url }) => checkOutbound(tag, controller.signal, url)),
     );
     if (!controller.signal.aborted) setResults(replies);
   }
