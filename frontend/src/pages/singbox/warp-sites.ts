@@ -1,5 +1,6 @@
+import gemini from '../../../../internal/web/service/warp_gemini.json';
 import { parseTokens } from '@/lib/xray/geoTokens';
-import { warpMasqueDefaults } from './masque-settings';
+import { warpMasqueDefaults, warpTransportOptions } from './masque-settings';
 import { uniqueTag } from './share-links';
 import { object, records, type ConfigObject } from './simple-settings';
 
@@ -8,14 +9,7 @@ export const WARP_SNIFF = 'panel-basic:warp-sniff';
 
 // Keep the preset independent of the installed GeoSite edition and avoid
 // routing unrelated Google properties, sign-in or the entire CDN through WARP.
-export const geminiDomains = [
-  'gemini.google.com',
-  'aistudio.google.com',
-  'generativelanguage.googleapis.com',
-  'proactivebackend-pa.googleapis.com',
-  'alkalimakersuite-pa.clients6.google.com',
-  'makersuite.google.com',
-];
+export const geminiDomains = [...gemini.original, ...gemini.additional];
 
 export interface WarpSitesForm {
   gemini: boolean;
@@ -23,6 +17,13 @@ export interface WarpSitesForm {
   geo: string;
   tag: string;
   sniff: boolean;
+  transport?: string;
+}
+
+export function warpTransport(config: ConfigObject, tag: string) {
+  if (!tag) return 'auto';
+  const endpoint = records(config.endpoints).find((row) => row.type === 'warp' && row.tag === tag);
+  return endpoint?.mode === 'masque' ? String(object(endpoint.masque).vhttp || 'auto') : undefined;
 }
 
 function strings(value: unknown): string[] {
@@ -33,25 +34,113 @@ function strings(value: unknown): string[] {
       : [];
 }
 
+// A sniff action scoped to the gateway, another listener or just one network
+// does not cover both TLS and QUIC for the other clients.
+function coversWebTraffic(rule: ConfigObject): boolean {
+  if (rule.action !== 'sniff' || rule.enabled === false || rule.invert) return false;
+  const fields = [
+    'action',
+    'enabled',
+    'comment',
+    'sniffer',
+    'port',
+    'timeout',
+    'override_destination',
+    'invert',
+  ];
+  if (Object.keys(rule).some((key) => !fields.includes(key))) return false;
+  const protocols = strings(rule.sniffer);
+  if (protocols.length && !['http', 'tls', 'quic'].every((p) => protocols.includes(p)))
+    return false;
+  if (rule.port == null) return true;
+  const ports = Array.isArray(rule.port)
+    ? rule.port.map(String)
+    : String(rule.port).split(/[,\s]+/);
+  return ports.length === 0 || (ports.includes('80') && ports.includes('443'));
+}
+
+// A specific route to an unrelated domain need not change position. Leave
+// dynamic conditions (GeoSite, IP, regex, etc.) as potential matches.
+function mayOverlap(rule: ConfigObject, sites: ConfigObject): boolean {
+  const names = strings(rule.domain);
+  const suffixes = strings(rule.domain_suffix);
+  if ((!names.length && !suffixes.length) || rule.invert || strings(sites.routingGeoDomains).length)
+    return true;
+  if (
+    [
+      'domain_regex',
+      'domain_keyword',
+      'ip_cidr',
+      'rule_set',
+      'routingGeoDomains',
+      'routingGeoIPs',
+    ].some((key) => strings(rule[key]).length)
+  )
+    return true;
+  const under = (host: string, suffix: string) => host === suffix || host.endsWith('.' + suffix);
+  return strings(sites.domain_suffix).some((site) => {
+    const host = site.toLowerCase().replace(/^\./, '');
+    return (
+      names.some((name) => under(name.toLowerCase(), host)) ||
+      suffixes.some((s) => {
+        const suffix = s.toLowerCase().replace(/^\./, '');
+        return under(host, suffix) || under(suffix, host);
+      })
+    );
+  });
+}
+
+function warpPlacement(config: ConfigObject, sites?: ConfigObject) {
+  const rules = records(object(config.route).rules);
+  const old = rules.find((r) => r.comment === WARP_SITES);
+  const sniff = rules.find((r) => r.comment === WARP_SNIFF);
+  const others = rules.filter((r) => r.comment !== WARP_SNIFF && r.comment !== WARP_SITES);
+  const blocked = new Set(
+    records(config.outbounds)
+      .filter((r) => r.type === 'block')
+      .map((r) => r.tag),
+  );
+  const firstRoute = others.findIndex((r) => {
+    const protocols = strings(r.protocol);
+    return (
+      r.enabled !== false &&
+      (r.action ?? 'route') === 'route' &&
+      !blocked.has(r.outbound) &&
+      !r.ip_is_private &&
+      !(protocols.length === 1 && protocols[0] === 'dns') &&
+      mayOverlap(r, sites ?? old ?? { domain_suffix: geminiDomains })
+    );
+  });
+  const oldIndex = old
+    ? rules.slice(0, rules.indexOf(old)).filter((r) => r.comment !== WARP_SNIFF).length
+    : others.length;
+  const index = firstRoute < 0 ? oldIndex : Math.min(oldIndex, firstRoute);
+  return {
+    old,
+    sniff,
+    others,
+    index,
+    earlierRoute: old && index < oldIndex ? rules.indexOf(others[index]) : -1,
+    hasSniff: others.slice(0, index).some(coversWebTraffic),
+    managedSniffReady:
+      !!old && !!sniff && rules.indexOf(sniff) < rules.indexOf(old) && coversWebTraffic(sniff),
+  };
+}
+
 export function readWarpSites(config: ConfigObject) {
   const tags = records(config.endpoints)
     .filter((row) => row.type === 'warp' && typeof row.tag === 'string' && row.tag)
     .map((row) => String(row.tag));
-  const rules = records(object(config.route).rules);
-  const rule = rules.find((r) => r.comment === WARP_SITES);
+  const { old: rule, sniff, hasSniff, managedSniffReady, earlierRoute } = warpPlacement(config);
   const domains = strings(rule?.domain_suffix);
-  const gemini = !rule || geminiDomains.every((name) => domains.includes(name));
+  const useGemini = !rule || gemini.original.every((name) => domains.includes(name));
   const tag = String(rule?.outbound ?? '');
-  const managedSniff = rules.some((r) => r.comment === WARP_SNIFF);
-  const hasSniff = rules.some(
-    (r) => r.action === 'sniff' && r.enabled !== false && r.comment !== WARP_SNIFF,
-  );
   const form: WarpSitesForm = {
-    gemini,
+    gemini: useGemini,
     tag: tags.includes(tag) ? tag : (tags[0] ?? ''),
-    domains: domains.filter((d) => !gemini || !geminiDomains.includes(d)).join('\n'),
+    domains: domains.filter((d) => !useGemini || !geminiDomains.includes(d)).join('\n'),
     geo: strings(rule?.routingGeoDomains).join(', '),
-    sniff: managedSniff || (!rule && !hasSniff),
+    sniff: !hasSniff && (!rule || (!!sniff && (rule.enabled === false || sniff.enabled !== false))),
   };
   return {
     form,
@@ -59,6 +148,8 @@ export function readWarpSites(config: ConfigObject) {
     configured: !!rule,
     active: !!rule && rule.enabled !== false,
     hasSniff,
+    sniffReady: hasSniff || managedSniffReady,
+    earlierRoute,
     missing: !!rule && !tags.includes(tag),
   };
 }
@@ -108,37 +199,55 @@ export function putWarpSites(
   reserved: string[] = [],
 ): ConfigObject {
   const matchers = warpMatchers(form);
-  const { tags } = readWarpSites(config);
-  if (form.tag && !tags.includes(form.tag))
-    throw new Error('Выбранное подключение WARP больше не существует.');
   const endpoints = records(config.endpoints);
+  if (form.tag && !endpoints.some((row) => row.type === 'warp' && row.tag === form.tag))
+    throw new Error('Выбранное подключение WARP больше не существует.');
   const tag =
     form.tag ||
     uniqueTag('warp-sites', [
       ...reserved,
       ...[...endpoints, ...records(config.outbounds)].map((item) => String(item.tag)),
     ]);
+  if (!form.tag) endpoints.push(warpMasqueDefaults(tag));
+  if (form.transport && form.transport !== warpTransport(config, form.tag)) {
+    const i = endpoints.findIndex((row) => row.type === 'warp' && row.tag === tag);
+    const endpoint = endpoints[i];
+    if (
+      endpoint?.mode !== 'masque' ||
+      !warpTransportOptions.some((item) => item.value === form.transport)
+    )
+      throw new Error('Проверьте транспорт WARP.');
+    endpoints[i] = { ...endpoint, masque: { ...object(endpoint.masque), vhttp: form.transport } };
+  }
   const route = object(config.route);
-  const rules = records(route.rules).filter((r) => r.comment !== WARP_SNIFF);
-  const old = rules.findIndex((r) => r.comment === WARP_SITES);
-  const others = rules.filter((r) => r.comment !== WARP_SITES);
-  const firstRoute = others.findIndex(
-    (r) =>
-      r.enabled !== false &&
-      (r.action ?? 'route') === 'route' &&
-      !r.ip_is_private &&
-      r.protocol !== 'dns' &&
-      !(Array.isArray(r.protocol) && r.protocol.includes('dns')),
-  );
-  const index = old >= 0 ? old : firstRoute < 0 ? others.length : firstRoute;
+  const { old, others, index, hasSniff } = warpPlacement(config, matchers);
+  if (old?.invert)
+    throw new Error('В правиле WARP задано обратное условие. Проверьте параметр invert в JSON.');
   const managed: ConfigObject[] = [];
-  if (form.sniff)
-    managed.push({ comment: WARP_SNIFF, action: 'sniff', port: [80, 443], enabled: true });
-  managed.push({ comment: WARP_SITES, action: 'route', outbound: tag, enabled: true, ...matchers });
+  if (form.sniff && !hasSniff)
+    managed.push({
+      comment: WARP_SNIFF,
+      action: 'sniff',
+      port: [80, 443],
+      sniffer: ['http', 'tls', 'quic'],
+      enabled: true,
+    });
+  // Keep manually added scope (inbound, users, networks) when repairing the preset.
+  const scope = { ...old };
+  delete scope.domain_suffix;
+  delete scope.routingGeoDomains;
+  managed.push({
+    ...scope,
+    comment: WARP_SITES,
+    action: 'route',
+    outbound: tag,
+    enabled: true,
+    ...matchers,
+  });
   others.splice(index, 0, ...managed);
   return {
     ...config,
-    ...(form.tag ? {} : { endpoints: [...endpoints, warpMasqueDefaults(tag)] }),
+    endpoints,
     route: { ...route, rules: others },
   };
 }

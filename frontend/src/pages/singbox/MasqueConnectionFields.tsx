@@ -1,6 +1,6 @@
 import { Alert, Col, Form, Input, InputNumber, Row, Select, Switch } from 'antd';
 import { object, type ConfigObject } from './simple-settings';
-import { MASQUE_PATH } from './masque-settings';
+import { MASQUE_PATH, warpTransportOptions } from './masque-settings';
 
 export default function MasqueConnectionFields({
   value,
@@ -44,11 +44,7 @@ export default function MasqueConnectionFields({
               <Form.Item label="Транспорт WARP">
                 <Select
                   value={String(masque.vhttp || 'auto')}
-                  options={[
-                    { value: 'auto', label: 'Автоматически' },
-                    { value: 'h3', label: 'HTTP/3 — QUIC / UDP' },
-                    { value: 'h2', label: 'HTTP/2 — TLS / TCP' },
-                  ]}
+                  options={warpTransportOptions}
                   onChange={(next) => patchMasque('vhttp', next)}
                 />
               </Form.Item>

@@ -642,6 +642,7 @@ func (s *SingBoxService) generateNativeConfig(snapshot *nativeConfigSnapshot, ed
 			repaired, warnings := cleanSubscriptionSource(patch, ownedSubscriptions, subscriptionTags)
 			repairedSubscriptions = repairedSubscriptions || repaired
 			snapshot.connectionWarnings = append(snapshot.connectionWarnings, warnings...)
+			upgradeWarpGeminiPreset(patch)
 			editorSource = patch
 			data, err := json.Marshal(patch)
 			if err != nil {

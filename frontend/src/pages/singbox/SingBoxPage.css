@@ -322,6 +322,22 @@
   margin-inline-start: auto;
   gap: 16px;
 }
+.warp-sites-body .ant-alert,
+.warp-sites-check {
+  margin-top: 10px;
+}
+.warp-sites-check,
+.warp-sites-check > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.warp-sites-check > div > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .warp-sites-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

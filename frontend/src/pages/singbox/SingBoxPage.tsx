@@ -1556,7 +1556,13 @@ export default function SingBoxPage({ upstream = false }: { upstream?: boolean }
                 children: (
                   <>
                     {!upstream && (
-                      <WarpSites config={config} onChange={setConfig} reserved={outboundTags} />
+                      <WarpSites
+                        config={config}
+                        onChange={setConfig}
+                        reserved={[...outboundTags, ...inboundTags]}
+                        dirty={dirty}
+                        running={!!snapshot?.running}
+                      />
                     )}
                     <NativeRoutingBasic
                       config={config}

@@ -17,6 +17,7 @@ const supported = new Set([
   'domain',
   'domain_suffix',
   'domain_keyword',
+  'routingGeoDomains',
   'ip_cidr',
 ]);
 
@@ -35,6 +36,9 @@ export function previewRoute(config: ConfigObject, input: Query): Result {
   const rules = records(route.rules);
   for (const [index, rule] of rules.entries()) {
     if (rule.enabled === false) continue;
+    // Sniffing provides a hostname and continues rule evaluation. A named
+    // query supplies that hostname already. An IP alone cannot predict SNI.
+    if (rule.action === 'sniff' && ip === null && !target.includes(':')) continue;
     const uncertain = (unknown: string) => ({ index, unknown });
     if (rule.type === 'logical') return uncertain('Логическое правило');
     const network = list(rule.network);
@@ -66,7 +70,8 @@ export function previewRoute(config: ConfigObject, input: Query): Result {
       const suffixes = list(rule.domain_suffix);
       const words = list(rule.domain_keyword);
       const cidrs = list(rule.ip_cidr);
-      if (domains.length || suffixes.length || words.length || cidrs.length) {
+      const geoDomains = list(rule.routingGeoDomains);
+      if (domains.length || suffixes.length || words.length || cidrs.length || geoDomains.length) {
         matches =
           ip === null &&
           !target.includes(':') &&
@@ -90,6 +95,8 @@ export function previewRoute(config: ConfigObject, input: Query): Result {
             if (Math.floor(address / size) === Math.floor(ip / size)) matches = true;
           }
         }
+        // GeoSite is expanded into the same group of OR-ed domain matchers.
+        if (!matches && geoDomains.length) return uncertain('Условие GeoSite');
       }
     }
     if (rule.invert ? matches : !matches) continue;

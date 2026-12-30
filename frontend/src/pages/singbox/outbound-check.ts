@@ -1,10 +1,14 @@
 import { HttpUtil } from '@/utils';
 export type ProbeResult = { delay?: number; error?: string; url?: string };
-export async function checkOutbound(tag: string, signal?: AbortSignal): Promise<ProbeResult> {
+export async function checkOutbound(
+  tag: string,
+  signal?: AbortSignal,
+  url?: string,
+): Promise<ProbeResult> {
   try {
     const reply = await HttpUtil.post<{ delay?: number; url?: string }>(
       '/panel/api/server/singbox/outbound/check',
-      { tag, timeout: 10000 },
+      { tag, timeout: 10000, ...(url ? { url } : {}) },
       { silent: true, signal },
     );
     if (!reply.success) throw new Error(reply.msg || 'Подключение недоступно');

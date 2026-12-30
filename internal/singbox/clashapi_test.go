@@ -275,11 +275,20 @@ func TestClashControllerLocalCheck(t *testing.T) {
 
 func TestAppliedOutboundTypeUsesRunningConfig(t *testing.T) {
 	SetRuntimeConfigReader(func() []byte {
-		return []byte(`{"outbounds":[{"tag":"warp-masque","type":"masque"},{"tag":"direct","type":"direct"}]}`)
+		return []byte(`{
+            "outbounds":[{"tag":"warp-masque","type":"masque"},{"tag":"direct","type":"direct"}],
+            "endpoints":[{"tag":"custom","type":"warp","mode":"masque"},{"tag":"warp-lab","type":"masque-client"}]
+        }`)
 	})
 	t.Cleanup(func() { SetRuntimeConfigReader(nil) })
 	if got := AppliedOutboundType("warp-masque"); got != "masque" {
 		t.Fatalf("WARP outbound type = %q", got)
+	}
+	if got := AppliedOutboundType("custom"); got != "warp" {
+		t.Fatalf("native WARP type = %q", got)
+	}
+	if got := AppliedOutboundType("warp-lab"); got != "masque-client" {
+		t.Fatalf("private MASQUE endpoint type = %q", got)
 	}
 	if got := AppliedOutboundType("direct"); got != "direct" {
 		t.Fatalf("direct outbound type = %q", got)

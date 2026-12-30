@@ -1,0 +1,27 @@
+{
+  "original": [
+    "gemini.google.com",
+    "aistudio.google.com",
+    "generativelanguage.googleapis.com",
+    "proactivebackend-pa.googleapis.com",
+    "alkalimakersuite-pa.clients6.google.com",
+    "makersuite.google.com"
+  ],
+  "additional": [
+    "gemini.google",
+    "gemini.gstatic.com",
+    "bard.google.com",
+    "geminiweb-pa.clients.google.com",
+    "geminiweb-pa.clients6.google.com",
+    "geller-pa.googleapis.com",
+    "robinfrontend-pa.googleapis.com",
+    "ai.studio",
+    "ai.google.dev",
+    "generativeai.google",
+    "alkalicore-pa.clients.google.com",
+    "alkalicore-pa.clients6.google.com",
+    "alkalimakersuite-pa.clients.google.com",
+    "webchannel-alkalimakersuite-pa.clients.google.com",
+    "webchannel-alkalimakersuite-pa.clients6.google.com"
+  ]
+}
