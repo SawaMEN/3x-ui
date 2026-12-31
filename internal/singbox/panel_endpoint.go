@@ -29,5 +29,5 @@ func TranslatePanelEndpoint(raw map[string]any) (map[string]any, bool, error) {
 	if err := applyXrayOutboundCompatibility(endpoint, normalized, rawObject(normalized, "streamSettings")); err != nil {
 		return nil, true, err
 	}
-	return endpoint, true, validateSingBoxEndpoint(endpoint)
+	return endpoint, true, prepareSingBoxEndpoint(endpoint)
 }

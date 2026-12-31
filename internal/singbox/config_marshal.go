@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+
+	"github.com/SawaMEN/3x-ui/v3/internal/util/wireguard"
 )
 
 type configJSON Config
@@ -419,7 +421,9 @@ func validateWireGuardEndpoint(endpoint map[string]any, tag string) error {
 	return nil
 }
 
-func validateSingBoxEndpoint(endpoint map[string]any) error {
+// prepareSingBoxEndpoint receives a shallow copy. Clone any nested options
+// before changing them so the editor and saved templates keep their values.
+func prepareSingBoxEndpoint(endpoint map[string]any) error {
 	protocol := strings.ToLower(strings.TrimSpace(rawString(endpoint, "type")))
 	tag := rawString(endpoint, "tag")
 	switch {
@@ -427,8 +431,28 @@ func validateSingBoxEndpoint(endpoint map[string]any) error {
 		return fmt.Errorf("sing-box endpoint %q has an empty type", tag)
 	case protocol == "wireguard":
 		return validateWireGuardEndpoint(endpoint, tag)
-	case protocol == "awg" && rawInt(endpoint, "listen_port") != 0:
-		return fmt.Errorf("native AWG endpoint %q requires automatic listen port (0); use the external server for a fixed listening port", tag)
+	case protocol == "awg":
+		if rawInt(endpoint, "listen_port") != 0 {
+			return fmt.Errorf("native AWG endpoint %q requires automatic listen port (0); use the external server for a fixed listening port", tag)
+		}
+		// Panel profiles store Base64. The native AWG endpoint forwards this
+		// field to the device IPC as hex. Existing native hex is valid too.
+		options := rawObject(endpoint, "awg")
+		value, exists := options["header_protection_key"]
+		if !exists {
+			return nil
+		}
+		key, ok := value.(string)
+		encoded, err := wireguard.KeyToHex(key)
+		if !ok || err != nil {
+			return fmt.Errorf("native AWG endpoint %q has an invalid header_protection_key", tag)
+		}
+		if encoded != key {
+			options = maps.Clone(options)
+			options["header_protection_key"] = encoded
+			endpoint["awg"] = options
+		}
+		return nil
 	case isKnownSingBoxEndpoint(protocol):
 		return nil
 	case isKnownSingBoxOutbound(protocol):
@@ -520,7 +544,7 @@ func (c *Config) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("sing-box endpoint must be an object")
 		}
 		endpoint := maps.Clone(source)
-		if err := validateSingBoxEndpoint(endpoint); err != nil {
+		if err := prepareSingBoxEndpoint(endpoint); err != nil {
 			return nil, err
 		}
 		tag := rawString(endpoint, "tag")
