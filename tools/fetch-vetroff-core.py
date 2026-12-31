@@ -126,6 +126,16 @@ def verify_version(output, version):
         raise ValueError("Missing required panel build tags")
 
 
+def verify_broker(binary, env):
+    # A CLI can report with_xui_panel even if the MASQUE server no longer
+    # links the broker. Check the executable before publishing the bundle.
+    result = subprocess.run([str(binary.resolve()), "--xui-speed-broker-version"],
+                            cwd=binary.parent, env=env, text=True, timeout=10,
+                            capture_output=True)
+    if result.returncode or result.stdout.strip() != "xui-speed-broker-v1":
+        raise ValueError("VetrOFF-Core is missing the 3x-ui MASQUE speed broker")
+
+
 def unpack(archive, directory, arch, expected):
     if digest(archive) != expected:
         raise ValueError("VetrOFF archive SHA-256 mismatch")
@@ -184,6 +194,7 @@ def stage(arch, output, archive=None, release_lock=None):
             info = subprocess.check_output([str((payload / binary).resolve()), "version"],
                                            cwd=payload, env=env, text=True, timeout=30)
             verify_version(info, lock["version"])
+            verify_broker(payload / binary, env)
             config = payload / "check.json"
             config.write_text('{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}')
             subprocess.run([str((payload / binary).resolve()), "check", "-c", str(config.resolve())],

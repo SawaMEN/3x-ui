@@ -6,6 +6,7 @@ import struct
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("vetroff", Path(__file__).with_name("fetch-vetroff-core.py"))
 core = importlib.util.module_from_spec(spec)
@@ -68,9 +69,23 @@ class VetrOFFArchiveTests(unittest.TestCase):
 
     def test_version_contract(self):
         tags = ",".join(sorted(core.TAGS | {"with_purego"}))
-        core.verify_version("VetrOFF-Core 0.1.2\nTags: " + tags, "0.1.2")
+        core.verify_version("VetrOFF-Core 0.1.4\nTags: " + tags, "0.1.4")
         with self.assertRaises(ValueError):
-            core.verify_version("VetrOFF-Core 0.1.2\nTags: with_purego", "0.1.2")
+            core.verify_version("VetrOFF-Core 0.1.4\nTags: with_purego", "0.1.4")
+
+    def test_require_linked_masque_speed_broker(self):
+        for status, output, valid in ((0, "xui-speed-broker-v1\n", True),
+                                      (1, "xui-speed-broker-v1", False),
+                                      (0, "unknown flag", False)):
+            with self.subTest(status=status, output=output), patch.object(core.subprocess, "run") as run:
+                run.return_value.returncode = status
+                run.return_value.stdout = output
+                if valid:
+                    core.verify_broker(self.payload / self.binary, {})
+                else:
+                    with self.assertRaisesRegex(ValueError, "MASQUE speed broker"):
+                        core.verify_broker(self.payload / self.binary, {})
+                self.assertEqual(run.call_args.args[0][-1], "--xui-speed-broker-version")
 
     def release(self, version="0.2.0", missing=None, draft=False, prerelease=False):
         tag = "v" + version
@@ -89,7 +104,7 @@ class VetrOFFArchiveTests(unittest.TestCase):
         releases = [self.release("0.3.0", missing="arm64"),
                     self.release("0.2.1", prerelease=True),
                     self.release("0.2.2", draft=True),
-                    self.release("0.1.2"), self.release("0.2.0")]
+                    self.release("0.1.4"), self.release("0.2.0")]
         self.assertEqual(core.resolve_latest(releases)["version"], "0.2.0")
 
     def test_reject_unverified_or_incomplete(self):
@@ -99,8 +114,9 @@ class VetrOFFArchiveTests(unittest.TestCase):
             core.resolve_latest([bad, self.release(missing="amd64")])
 
     def test_refuse_older_than_baseline(self):
-        with self.assertRaises(ValueError):
-            core.resolve_latest([self.release("0.1.1")])
+        for version in ("0.1.1", "0.1.2", "0.1.3"):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "minimum"):
+                core.resolve_latest([self.release(version)])
 
     def test_refuse_live_destination(self):
         with self.assertRaisesRegex(ValueError, "must not exist"):

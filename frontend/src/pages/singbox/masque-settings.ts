@@ -15,6 +15,12 @@ export function masqueClientDefaults(tag: string): ConfigObject {
   };
 }
 
+export const warpTransportOptions = [
+  { value: 'auto', label: 'Автоматически' },
+  { value: 'h3', label: 'HTTP/3 — QUIC / UDP' },
+  { value: 'h2', label: 'HTTP/2 — TLS / TCP' },
+];
+
 // WARP registration is handled by the native VetrOFF endpoint.
 export function warpMasqueDefaults(tag: string): ConfigObject {
   return {

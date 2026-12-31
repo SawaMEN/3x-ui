@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Alert, Button, Checkbox, Input, Modal, Select, Switch, Tag, Typography } from 'antd';
 import { CloudOutlined, SettingOutlined } from '@ant-design/icons';
 
+import WarpCheck from './WarpCheck';
+import { warpTransportOptions } from './masque-settings';
 import { GeoTokenInput } from '@/components/geodata';
 import type { ConfigObject } from './simple-settings';
 import {
@@ -9,6 +11,7 @@ import {
   pauseWarpSites,
   putWarpSites,
   readWarpSites,
+  warpTransport,
   type WarpSitesForm,
 } from './warp-sites';
 
@@ -16,12 +19,17 @@ type Props = {
   config: ConfigObject;
   onChange: (config: ConfigObject) => void;
   reserved: string[];
+  dirty: boolean;
+  running: boolean;
 };
 
-export default function WarpSites({ config, onChange, reserved }: Props) {
-  const { form, tags, active, configured, missing, hasSniff } = readWarpSites(config);
+export default function WarpSites({ config, onChange, reserved, dirty, running }: Props) {
+  const { form, tags, active, configured, missing, hasSniff, sniffReady, earlierRoute } =
+    readWarpSites(config);
   const [draft, setDraft] = useState<WarpSitesForm | null>(null);
   const [error, setError] = useState('');
+  const selectedTransport = draft && warpTransport(config, draft.tag);
+  const enabled = active && !missing;
   function edit() {
     setError('');
     setDraft(form);
@@ -49,12 +57,15 @@ export default function WarpSites({ config, onChange, reserved }: Props) {
       <div className="warp-sites-body">
         <div className="warp-sites-title">
           Cloudflare WARP
-          {active && !missing && <Tag color="green">Маршрут включён</Tag>}
+          {dirty && <Tag color="gold">Не сохранено</Tag>}
+          {!dirty &&
+            enabled &&
+            (running ? <Tag color="green">Маршрут включён</Tag> : <Tag>Ядро остановлено</Tag>)}
         </div>
         <div className="warp-sites-route">
           <span>{sources.join(' + ')}</span>
           <span aria-hidden>→</span>
-          <span>{form.tag || 'WARP · MASQUE'}</span>
+          <span>{missing ? 'Нет подключения' : form.tag || 'WARP · MASQUE'}</span>
         </div>
         <div className="singbox-section-description">
           {missing
@@ -62,9 +73,40 @@ export default function WarpSites({ config, onChange, reserved }: Props) {
             : !configured
               ? 'Включите маршрут для Gemini или выберите свои сайты и категории GeoSite.'
               : active
-                ? 'После сохранения выбранные сайты пойдут через WARP. Остальные правила сохранятся.'
-                : 'Маршрут на паузе. Параметры сайтов и подключение сохранены.'}
+                ? dirty
+                  ? 'Сохраните настройки ядра, чтобы применить маршрут и проверить связь.'
+                  : running
+                    ? 'Проверьте связь с сайтами через сохранённое подключение.'
+                    : 'Запустите ядро, чтобы проверить связь.'
+                : 'Маршрут на паузе. Список сайтов и подключение сохранены.'}
         </div>
+        {enabled && earlierRoute >= 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            title={`Правило №${earlierRoute + 1} стоит выше WARP и может перехватить трафик.`}
+            action={
+              <Button size="small" onClick={() => apply(form)}>
+                Поднять WARP
+              </Button>
+            }
+          />
+        )}
+        {enabled && !sniffReady && (
+          <Alert
+            type="warning"
+            showIcon
+            title="Если клиент передаёт IP, для выбора маршрута нужно распознавание домена."
+            action={
+              <Button size="small" onClick={() => apply({ ...form, sniff: true })}>
+                Включить
+              </Button>
+            }
+          />
+        )}
+        {enabled && !dirty && running && (
+          <WarpCheck key={form.tag} tag={form.tag} gemini={form.gemini} />
+        )}
       </div>
       <div className="warp-sites-actions">
         <Button onClick={edit} icon={<SettingOutlined aria-hidden />}>
@@ -72,7 +114,7 @@ export default function WarpSites({ config, onChange, reserved }: Props) {
         </Button>
         <Switch
           aria-label="Направлять выбранные сайты через WARP"
-          checked={active && !missing}
+          checked={enabled}
           onChange={(on) => {
             if (!on) onChange(pauseWarpSites(config));
             else if (missing || (!configured && tags.length > 1)) edit();
@@ -98,7 +140,7 @@ export default function WarpSites({ config, onChange, reserved }: Props) {
             </Checkbox>
             {draft.gemini && (
               <details>
-                <summary>Домены готового правила</summary>
+                <summary>Домены готового правила · {geminiDomains.length}</summary>
                 {geminiDomains.map((domain) => (
                   <div key={domain}>{domain}</div>
                 ))}
@@ -141,8 +183,11 @@ export default function WarpSites({ config, onChange, reserved }: Props) {
                   id="warp-sites-target"
                   style={{ width: '100%' }}
                   value={draft.tag}
-                  options={tags.map((tag) => ({ label: tag, value: tag }))}
-                  onChange={(tag) => setDraft({ ...draft, tag })}
+                  options={[
+                    ...tags.map((tag) => ({ label: tag, value: tag })),
+                    { label: 'Создать новое подключение MASQUE', value: '' },
+                  ]}
+                  onChange={(tag) => setDraft({ ...draft, tag, transport: undefined })}
                 />
               </div>
             ) : (
@@ -151,12 +196,31 @@ export default function WarpSites({ config, onChange, reserved }: Props) {
                 WARP.
               </Typography.Text>
             )}
-            {(!hasSniff || form.sniff) && (
+            {selectedTransport && (
+              <div>
+                <label htmlFor="warp-sites-transport">Транспорт WARP</label>
+                <Select
+                  id="warp-sites-transport"
+                  style={{ width: '100%' }}
+                  value={draft.transport ?? selectedTransport}
+                  options={warpTransportOptions}
+                  onChange={(transport) => setDraft({ ...draft, transport })}
+                />
+                <Typography.Text type="secondary">
+                  Если сеть блокирует UDP, попробуйте HTTP/2.
+                  {draft.tag &&
+                    draft.transport &&
+                    draft.transport !== selectedTransport &&
+                    ' Смена транспорта затронет все правила с этим подключением.'}
+                </Typography.Text>
+              </div>
+            )}
+            {!hasSniff && (
               <Checkbox
                 checked={draft.sniff}
                 onChange={(e) => setDraft({ ...draft, sniff: e.target.checked })}
               >
-                Определять домен для соединений на портах 80 и 443
+                Определять домен HTTP, TLS и QUIC на портах 80 и 443
               </Checkbox>
             )}
             {error && <Alert showIcon type="error" title={error} />}

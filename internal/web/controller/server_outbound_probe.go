@@ -53,9 +53,9 @@ func measureOutboundDelay(ctx context.Context, probe outboundDelayProbe, tag, te
 		}
 	}
 	return nil, "", fmt.Errorf(
-		"WARP через MASQUE %q: HTTPS-проверка не прошла (%s). "+
-			"Проверьте журнал sing-box на ошибки регистрации Cloudflare и доступность Cloudflare API; "+
-			"если выбран HTTP/3 (QUIC/UDP), попробуйте HTTP/2 (TCP)",
+		"Для WARP «%s» не прошли обе проверки HTTPS (%s). "+
+			"Проверьте доступность API Cloudflare и ошибки регистрации в журнале ядра. "+
+			"Для MASQUE с HTTP/3 (UDP) попробуйте HTTP/2 (TCP).",
 		tag, strings.Join(failures, "; "),
 	)
 }
@@ -115,7 +115,8 @@ func (a *ServerController) checkSingBoxOutbound(c *gin.Context) {
 	if testURL == "" {
 		testURL = defaultOutboundProbeURL
 	}
-	warp := singbox.AppliedOutboundType(tag) == "masque"
+	kind := singbox.AppliedOutboundType(tag)
+	warp := kind == "warp" || kind == "masque"
 
 	timeout := 5 * time.Second
 	if warp && rawURL == "" {

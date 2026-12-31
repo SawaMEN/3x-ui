@@ -114,18 +114,23 @@ func AppliedOutboundType(tag string) string {
 		return ""
 	}
 
+	type connection struct {
+		Tag  string `json:"tag"`
+		Type string `json:"type"`
+	}
 	var cfg struct {
-		Outbounds []struct {
-			Tag  string `json:"tag"`
-			Type string `json:"type"`
-		} `json:"outbounds"`
+		Outbounds []connection `json:"outbounds"`
+		Endpoints []connection `json:"endpoints"`
 	}
 	if err := json.Unmarshal(read(), &cfg); err != nil {
 		return ""
 	}
-	for _, outbound := range cfg.Outbounds {
-		if outbound.Tag == tag {
-			return outbound.Type
+	// The core resolves a proxy tag against both lists. Native WARP lives in endpoints.
+	for _, rows := range [][]connection{cfg.Outbounds, cfg.Endpoints} {
+		for _, row := range rows {
+			if row.Tag == tag {
+				return row.Type
+			}
 		}
 	}
 	return ""
