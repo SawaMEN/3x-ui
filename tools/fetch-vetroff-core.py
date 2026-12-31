@@ -25,11 +25,6 @@ TAGS = {
 }
 LIMIT = 300 * 1024 * 1024
 
-# The v0.1.3 rebase dropped the MASQUE speed broker and REALITY fallback
-# options used by the panel. Exclude only that build from automatic selection.
-# Explicit release locks remain usable for compatibility tests.
-INCOMPATIBLE_PANEL_COMMITS = {"3ccac8290c7635b37604e8a5d5ef83b5d6aa3e19"}
-
 
 def digest(path):
     with path.open("rb") as stream:
@@ -83,10 +78,6 @@ def resolve_latest(releases):
              if version_key(snapshot) >= version_key(read_lock())]
     if not ready:
         raise ValueError("No complete release meeting the minimum supported version")
-    ready = [(release, snapshot) for release, snapshot in ready
-             if snapshot["release_commit"] not in INCOMPATIBLE_PANEL_COMMITS]
-    if not ready:
-        raise ValueError("No compatible VetrOFF-Core release for the panel")
     return max(ready, key=lambda pair: (version_key(pair[1]), pair[0]["published_at"]))[1]
 
 
@@ -133,6 +124,16 @@ def verify_version(output, version):
     tags = set(re.split(r"[,\s]+", match.group(1).strip())) if match else set()
     if not TAGS <= tags or "with_purego" not in tags:
         raise ValueError("Missing required panel build tags")
+
+
+def verify_broker(binary, env):
+    # A CLI can report with_xui_panel even if the MASQUE server no longer
+    # links the broker. Check the executable before publishing the bundle.
+    result = subprocess.run([str(binary.resolve()), "--xui-speed-broker-version"],
+                            cwd=binary.parent, env=env, text=True, timeout=10,
+                            capture_output=True)
+    if result.returncode or result.stdout.strip() != "xui-speed-broker-v1":
+        raise ValueError("VetrOFF-Core is missing the 3x-ui MASQUE speed broker")
 
 
 def unpack(archive, directory, arch, expected):
@@ -193,6 +194,7 @@ def stage(arch, output, archive=None, release_lock=None):
             info = subprocess.check_output([str((payload / binary).resolve()), "version"],
                                            cwd=payload, env=env, text=True, timeout=30)
             verify_version(info, lock["version"])
+            verify_broker(payload / binary, env)
             config = payload / "check.json"
             config.write_text('{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}')
             subprocess.run([str((payload / binary).resolve()), "check", "-c", str(config.resolve())],

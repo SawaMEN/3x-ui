@@ -41,7 +41,7 @@ func packagedCoreIdentity() (string, string) {
 	return manifest.Target.Version, manifest.Target.Commit
 }
 
-const VetrOFFTargetVersion = "0.1.2"
+const VetrOFFTargetVersion = "0.1.4"
 
 // Each panel release carries the exact selected VetrOFF release manifest.
 // Compatibility is enforced by native CI before publication; runtime still

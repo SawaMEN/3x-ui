@@ -1,9 +1,9 @@
 {
-  "version": "0.1.2",
+  "version": "0.1.4",
   "repository": "SawaMEN/VetrOFF-Core",
-  "release_commit": "37add3799c3221b99fb98ab2b20f86ecc1f9b37e",
+  "release_commit": "69ec7e9a3727644b84bfd50c8ff4ff57e3aac940",
   "archives": {
-    "amd64": "d01ad4b3b460a0eea6d428e702121cd37d57b2b6ef88dfe1d437f48e70b91c7a",
-    "arm64": "b4227706923bf048e614bd34aed0314ce6bbc5e13e4c6b50674af392c09e6695"
+    "amd64": "098d1ffe607cd92f7d36df855f34dea440c38ee3c954268b9743b3c38493523d",
+    "arm64": "4030c4ab210bbaeaf520514942e9101163a7fb575619033eafa7e7311e303130"
   }
 }
