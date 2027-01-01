@@ -229,6 +229,29 @@ func TestVetroffAutomaticTransportAndNodeSelection(t *testing.T) {
 	}
 }
 
+func TestVetroffCongestionPrepare(t *testing.T) {
+	setupConflictDB(t)
+	cert, key := writeTestCertificate(t)
+	data, err := json.Marshal(map[string]any{
+		"hostname": "golden-fixture.test", "certificate": cert, "privateKey": key, "clients": []string{},
+		"vetroff": map[string]any{"autoTLS": false, "transport": "h3-connect", "tcpCongestion": "reno", "quicCongestion": "brutal", "brutalMbps": 30},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ib := &model.Inbound{Protocol: model.VetroffProxy, Port: 18443, Settings: string(data)}
+	if err := prepareExternalVPN(ib, ""); err != nil {
+		t.Fatal(err)
+	}
+	var result externalvpn.Settings
+	if err := json.Unmarshal([]byte(ib.Settings), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Vetroff == nil || !result.Vetroff.HTTP3 || result.Vetroff.TCPCongestion != "reno" || result.Vetroff.QUICCongestion != "brutal" || result.Vetroff.BrutalMbps != 30 {
+		t.Fatal("preparing TLS dropped VetroffProxy congestion choices")
+	}
+}
+
 func TestVetroffRealityPrepareAndSwitch(t *testing.T) {
 	node := 99
 	ib := &model.Inbound{Protocol: model.VetroffProxy, NodeID: &node, Port: 18443}

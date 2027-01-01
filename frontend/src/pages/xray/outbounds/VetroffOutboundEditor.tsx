@@ -5,6 +5,7 @@ import {
   vetroffLinkChange,
   VETROFF_FIREFOX_OPTIONS,
 } from '@/lib/xray/vetroff-profile';
+import VetroffCongestion from '@/pages/inbounds/form/protocols/VetroffCongestion';
 import { InstallVPNButton } from '@/pages/inbounds/form/protocols/additional-vpn';
 
 export default function VetroffOutboundEditor({
@@ -23,7 +24,15 @@ export default function VetroffOutboundEditor({
         <Input.Password
           aria-label={label('link')}
           value={String(settings.link ?? '')}
-          onChange={(e) => update(vetroffLinkChange(e.target.value.trim()))}
+          onChange={(e) => {
+            const next = vetroffLinkChange(e.target.value.trim());
+            const nextInfo = vetroffLinkInfo(next.link);
+            update(
+              nextInfo
+                ? { ...next, tcpCongestion: 'auto', quicCongestion: 'auto', brutalMbps: 0 }
+                : next,
+            );
+          }}
           placeholder="vetroff://..."
           autoComplete="new-password"
           spellCheck={false}
@@ -53,6 +62,20 @@ export default function VetroffOutboundEditor({
       )}
       {info?.transport === 'vat' && <Alert type="info" showIcon description={label('vatHint')} />}
       {info?.reality && <Alert type="warning" showIcon description={label('realityRuntime')} />}
+      {info && (
+        <VetroffCongestion
+          settings={settings}
+          update={update}
+          outbound
+          neqo={info.reality}
+          tcp={
+            !info.transport.startsWith('h3-') ||
+            info.fallback === 'h2' ||
+            settings.h3Fallback === 'h2'
+          }
+          quic={info.transport.startsWith('h3-') || info.transport === 'vat'}
+        />
+      )}
       <Collapse
         size="small"
         items={[
@@ -96,7 +119,12 @@ export default function VetroffOutboundEditor({
                             { value: 'none', label: label('udpMode.off') },
                             { value: 'h2', label: 'HTTP/2' },
                           ]}
-                          onChange={(value) => update({ h3Fallback: value })}
+                          onChange={(value) =>
+                            update({
+                              h3Fallback: value,
+                              ...(value !== 'h2' && { tcpCongestion: 'auto' }),
+                            })
+                          }
                         />
                       </Form.Item>
                     )}

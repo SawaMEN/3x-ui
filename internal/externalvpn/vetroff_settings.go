@@ -31,6 +31,7 @@ type VetroffUserPolicy struct {
 }
 
 type VetroffSettings struct {
+	VetroffCongestion
 	Security              string              `json:"security"`
 	RealityPrivateKey     string              `json:"realityPrivateKey,omitempty"`
 	RealityShortID        string              `json:"realityShortId,omitempty"`
@@ -213,6 +214,9 @@ func vetroffFirefoxName(name string) (string, error) {
 
 func validateVetroffOptions(inst Instance) error {
 	v := vetroffOptions(inst)
+	if err := v.VetroffCongestion.validate(true, v.HTTP3, v.Security == "reality"); err != nil {
+		return err
+	}
 	if v.ProtocolPolicy != "builtin" && v.ProtocolPolicy != "strict" {
 		return fmt.Errorf("invalid VetroffProxy protocol policy")
 	}

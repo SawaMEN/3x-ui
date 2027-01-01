@@ -16,6 +16,7 @@ import {
 import { useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { supportsVetroffFirefox, VETROFF_FIREFOX_OPTIONS } from '@/lib/xray/vetroff-profile';
+import VetroffCongestion from './VetroffCongestion';
 import VetroffCluster from './VetroffCluster';
 import {
   CloudServerOutlined,
@@ -245,6 +246,10 @@ export function VetroffFields({ status }: { status?: VetroffStatus }) {
               if (!getValues(`${prefix}.h3Listen`)) set('http3', false);
               automaticH3.current = false;
             }
+            if (!getValues(prefix + '.http3')) {
+              set('quicCongestion', 'auto');
+              set('brutalMbps', 0);
+            }
             if (
               !supportsVetroffFirefox(next, getValues(`${prefix}.tlsBackend`) ?? 'auto') &&
               getValues(`${prefix}.browserProfile`)?.startsWith('firefox-')
@@ -339,6 +344,15 @@ export function VetroffFields({ status }: { status?: VetroffStatus }) {
           </Typography.Text>
         </Flex>
       </Card>
+      <VetroffCongestion
+        settings={options ?? {}}
+        tcp
+        quic={!!options?.http3}
+        neqo={reality}
+        update={(patch) => {
+          for (const [key, value] of Object.entries(patch)) set(key, value);
+        }}
+      />
       <Collapse
         size="small"
         items={[
@@ -461,7 +475,11 @@ export function VetroffFields({ status }: { status?: VetroffStatus }) {
                     label={label('http3')}
                     valueProp="checked"
                     onAfterChange={(v) => {
-                      if (!v) set('h3Listen', '');
+                      if (!v) {
+                        set('h3Listen', '');
+                        set('quicCongestion', 'auto');
+                        set('brutalMbps', 0);
+                      }
                     }}
                   >
                     <Switch />

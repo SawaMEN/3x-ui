@@ -82,6 +82,7 @@ func vetroffFiles(inst Instance) ([]string, error) {
 	}
 	conf := map[string]any{"v": 1, "listen": inst.Bind(), "enable_udp": v.EnableUDP, "cert": cert, "key": key, "users_file": usersPath, "users_state": filepath.Join(folder, "vetroff-usage.json"), "max_tunnels": v.MaxTunnels, "max_connections": v.MaxConnections, "protocol_policy": v.ProtocolPolicy}
 	addVetroffExtensions(conf, v)
+	v.configureServer(conf)
 	if v.Padding {
 		conf["padding"] = true
 	}

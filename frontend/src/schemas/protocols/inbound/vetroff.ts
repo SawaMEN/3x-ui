@@ -1,5 +1,42 @@
 import { z } from 'zod';
 
+export const VETROFF_TCP = [
+  'auto',
+  'bbr',
+  'bbr3',
+  'cubic',
+  'reno',
+  'vegas',
+  'westwood',
+  'htcp',
+] as const;
+export const VETROFF_QUIC = [
+  'auto',
+  'cubic',
+  'cubic-hystart',
+  'cubic-search',
+  'newreno',
+  'newreno-hystart',
+  'newreno-search',
+  'bbr',
+  'bbr-conservative',
+  'bbr-aggressive',
+  'brutal',
+  'brutal-fixed',
+  'vegas',
+  'prague',
+] as const;
+
+export function vetroffNeedsRate(profile: string) {
+  return profile === 'brutal' || profile === 'brutal-fixed';
+}
+export function vetroffQUICSupported(profile: string, neqo: boolean) {
+  if (profile === 'prague') return !neqo;
+  if (profile === 'cubic' || profile.endsWith('-hystart') || profile.endsWith('-search'))
+    return neqo;
+  return true;
+}
+
 export const VETROFF_TRANSPORTS = [
   'h2-connect',
   'h2-post',
@@ -49,6 +86,9 @@ export const VetroffOptionsSchema = z
       .enum(['auto', 'none', 'firefox-162', 'firefox-162.0.1', 'firefox-158'])
       .default('auto'),
     http3: z.boolean().default(false),
+    tcpCongestion: z.enum(VETROFF_TCP).default('auto'),
+    quicCongestion: z.enum(VETROFF_QUIC).default('auto'),
+    brutalMbps: z.number().int().min(0).max(10000).default(0),
     h3Fallback: z.enum(['', 'none', 'h2']).default(''),
     enableUDP: z.boolean().default(true),
     h3Listen: z.string().default(''),
@@ -102,6 +142,11 @@ export const VetroffOptionsSchema = z
   .superRefine((v, ctx) => {
     const issue = (path: (string | number)[], key: string) =>
       ctx.addIssue({ code: 'custom', path, message: message(key) });
+    if (v.quicCongestion !== 'auto' && !v.http3) issue(['quicCongestion'], 'congestion.needH3');
+    if (!vetroffQUICSupported(v.quicCongestion, v.security === 'reality'))
+      issue(['quicCongestion'], 'congestion.unsupported');
+    if (vetroffNeedsRate(v.quicCongestion) && !v.brutalMbps)
+      issue(['brutalMbps'], 'congestion.invalidRate');
     if (v.security === 'reality') {
       if (
         v.transport === 'vat' ||

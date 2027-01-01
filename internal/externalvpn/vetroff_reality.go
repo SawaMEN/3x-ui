@@ -100,7 +100,7 @@ func vetroffRealityArgs(folder, hostname string, v VetroffSettings, conf map[str
 	args := []string{"server", "--reality-config", path}
 	for _, name := range []string{
 		"listen", "users_file", "users_state", "max_tunnels", "max_connections", "protocol_policy",
-		"h3_listen", "enable_udp", "allow_private", "xhttp_path", "xhttp_host", "egress_proxy", "egress_dns",
+		"tcp_congestion", "quic_congestion", "h3_listen", "enable_udp", "allow_private", "xhttp_path", "xhttp_host", "egress_proxy", "egress_dns",
 		"padding", "adaptive_padding", "adaptive_fragmentation", "traffic_shaping", "timing_jitter",
 		"bond_hub", "cluster_file", "bond_upstream", "bond_ca", "bond_sni", "bond_pin_sha256",
 	} {
