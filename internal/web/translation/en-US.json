@@ -1096,114 +1096,114 @@
             "tcpProfiles": {
               "auto": {
                 "name": "Auto",
-                "description": "Uses the operating system's TCP policy.",
+                "summary": "Uses the operating system's TCP policy.",
                 "tip": "Start here. Keep this setting if speed and latency are satisfactory."
               },
               "bbr": {
                 "name": "BBR",
-                "description": "Estimates bottleneck bandwidth and round-trip time. The kernel determines the BBR version.",
+                "summary": "Estimates bottleneck bandwidth and round-trip time. The kernel determines the BBR version.",
                 "tip": "Try on a long route or a mobile link with occasional losses. Compare latency during an upload."
               },
               "bbr3": {
                 "name": "BBRv3 (bbr3)",
-                "description": "Requires the kernel to register the exact name bbr3.",
+                "summary": "Requires the kernel to register the exact name bbr3.",
                 "tip": "Use only if listed as available. Some kernels expose BBRv3 under bbr instead."
               },
               "cubic": {
                 "name": "CUBIC",
-                "description": "Grows the send window along a cubic curve and reduces it on congestion.",
+                "summary": "Grows the send window along a cubic curve and reduces it on congestion.",
                 "tip": "A good baseline on stable Wi-Fi and wired broadband. Compare with BBR on distant routes."
               },
               "reno": {
                 "name": "Reno",
-                "description": "Grows the window linearly after startup and cuts it on loss.",
+                "summary": "Grows the window linearly after startup and cuts it on loss.",
                 "tip": "Use as a reference for compatibility tests. Recovery can be slow on high-delay paths."
               },
               "vegas": {
                 "name": "Vegas",
-                "description": "Uses rising round-trip time to detect queues early.",
+                "summary": "Uses rising round-trip time to detect queues early.",
                 "tip": "Try when calls stutter during transfers. Other flows may take more bandwidth."
               },
               "westwood": {
                 "name": "Westwood+",
-                "description": "Estimates available bandwidth from acknowledgments after losses.",
+                "summary": "Estimates available bandwidth from acknowledgments after losses.",
                 "tip": "Try on lossy wireless links. Compare with the default if the return channel is busy."
               },
               "htcp": {
                 "name": "H-TCP",
-                "description": "Accelerates window growth as time passes since the last congestion event.",
+                "summary": "Accelerates window growth as time passes since the last congestion event.",
                 "tip": "Test on fast, long-distance links with large transfers. Watch for queues."
               }
             },
             "quicProfiles": {
               "auto": {
                 "name": "Auto",
-                "description": "Keeps the QUIC stack's default. Neqo uses CUBIC and quic-go uses NewReno.",
+                "summary": "Keeps the QUIC stack's default. Neqo uses CUBIC and quic-go uses NewReno.",
                 "tip": "Recommended for everyday use and when switching between builds."
               },
               "cubic": {
                 "name": "CUBIC",
-                "description": "Uses classic slow start followed by cubic window growth.",
+                "summary": "Uses classic slow start followed by cubic window growth.",
                 "tip": "Keep for stable broadband and sustained transfers on Neqo."
               },
               "cubic-hystart": {
                 "name": "CUBIC + HyStart++",
-                "description": "Exits rapid startup based on increases in round-trip time.",
+                "summary": "Exits rapid startup based on increases in round-trip time.",
                 "tip": "Try first if latency spikes at the start of downloads or calls on shared Wi-Fi."
               },
               "cubic-search": {
                 "name": "CUBIC + SEARCH",
-                "description": "Ends fast startup when the measured delivery rate levels off.",
+                "summary": "Ends fast startup when the measured delivery rate levels off.",
                 "tip": "Test on a long route with large transfers. Variable mobile throughput can end startup early."
               },
               "newreno": {
                 "name": "NewReno",
-                "description": "Uses classic slow start and linear growth in congestion avoidance.",
+                "summary": "Uses classic slow start and linear growth in congestion avoidance.",
                 "tip": "Use as a baseline across both QUIC implementations. Losses can reduce throughput."
               },
               "newreno-hystart": {
                 "name": "NewReno + HyStart++",
-                "description": "Detects queue growth during startup, then uses NewReno.",
+                "summary": "Detects queue growth during startup, then uses NewReno.",
                 "tip": "Try on a narrow shared channel if short transfers interfere with a game or call."
               },
               "newreno-search": {
                 "name": "NewReno + SEARCH",
-                "description": "Detects a plateau in delivery rate before switching to linear growth.",
+                "summary": "Detects a plateau in delivery rate before switching to linear growth.",
                 "tip": "Compare with CUBIC + SEARCH when sharing a long link with other users."
               },
               "bbr": {
                 "name": "BBR",
-                "description": "Estimates bottleneck bandwidth and minimum RTT to control pacing and the send window.",
+                "summary": "Estimates bottleneck bandwidth and minimum RTT to control pacing and the send window.",
                 "tip": "Start here on a long route or a mobile link with occasional losses."
               },
               "bbr-conservative": {
                 "name": "BBR · Conservative",
-                "description": "Probes for extra capacity more gently and keeps a smaller window.",
+                "summary": "Probes for extra capacity more gently and keeps a smaller window.",
                 "tip": "Try on a shared network if calls or games suffer during downloads."
               },
               "bbr-aggressive": {
                 "name": "BBR · Aggressive",
-                "description": "Uses a faster startup and a larger window.",
+                "summary": "Uses a faster startup and a larger window.",
                 "tip": "Try for long transfers on a dedicated link. Watch for queues and increased latency."
               },
               "brutal": {
                 "name": "Brutal",
-                "description": "Paces each QUIC connection at a target rate with up to 25% extra to compensate for loss.",
+                "summary": "Paces each QUIC connection at a target rate with up to 25% extra to compensate for loss.",
                 "tip": "Set 1–10000 Mbps, e.g. brutal:20. Start below sustained upload capacity. Avoid on shared links."
               },
               "brutal-fixed": {
                 "name": "Brutal · Fixed",
-                "description": "Paces at the configured rate without extra loss compensation.",
+                "summary": "Paces at the configured rate without extra loss compensation.",
                 "tip": "Set 1–10000 Mbps, e.g. brutal-fixed:20. Useful when you want predictable bandwidth per connection."
               },
               "vegas": {
                 "name": "QUIC Vegas",
-                "description": "Adjusts the window using the estimated queue size and round-trip delay.",
+                "summary": "Adjusts the window using the estimated queue size and round-trip delay.",
                 "tip": "Try on a narrow shared channel. Competing flows can take bandwidth."
               },
               "prague": {
                 "name": "Prague",
-                "description": "Uses ECN congestion marks. quic-go falls back to NewReno when ECN is unavailable.",
+                "summary": "Uses ECN congestion marks. quic-go falls back to NewReno when ECN is unavailable.",
                 "tip": "Test on an L4S network with native UDP sockets. Avoid for host-provided connected UDP sockets."
               }
             }

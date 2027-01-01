@@ -42,7 +42,7 @@ export default function VetroffCongestion({ settings, update, tcp, quic, neqo, o
         extra={
           active ? (
             <Flex vertical gap={4}>
-              <Typography.Text>{label(prefix + id + '.description')}</Typography.Text>
+              <Typography.Text>{label(prefix + id + '.summary')}</Typography.Text>
               <Typography.Text type="secondary">
                 <strong>{label('suggest')}. </strong>
                 {label(prefix + id + '.tip')}

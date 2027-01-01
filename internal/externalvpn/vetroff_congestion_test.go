@@ -29,8 +29,13 @@ func TestVetroffCongestionValidation(t *testing.T) {
 		}
 	}
 	for _, bad := range []VetroffCongestion{
-		{TCPCongestion: "brutal"}, {TCPCongestion: "--help"}, {QUICCongestion: "cubic"}, {QUICCongestion: "brutal:20"},
-		{QUICCongestion: "brutal"}, {QUICCongestion: "brutal-fixed", BrutalMbps: -1}, {QUICCongestion: "brutal", BrutalMbps: 10001},
+		{TCPCongestion: "brutal"},
+		{TCPCongestion: "--help"},
+		{QUICCongestion: "cubic"},
+		{QUICCongestion: "brutal:20"},
+		{QUICCongestion: "brutal"},
+		{QUICCongestion: "brutal-fixed", BrutalMbps: -1},
+		{QUICCongestion: "brutal", BrutalMbps: 10001},
 	} {
 		inst.Settings.Vetroff.VetroffCongestion = bad
 		if validateVetroffOptions(inst) == nil {
@@ -104,7 +109,7 @@ func TestVetroffCongestionPreflight(t *testing.T) {
 		if err := os.WriteFile(binary, []byte(`#!/bin/sh
 [ "$*" = "congestion --json" ] || exit 3
 echo '`+data+`'
-`), 0700); err != nil {
+`), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
