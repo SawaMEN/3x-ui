@@ -247,7 +247,7 @@ func validateVetroffOutbound(s OutboundSettings) error {
 		return fmt.Errorf("%s", bad)
 	}
 	tcp := !strings.HasPrefix(profile.Transport, "h3-") || profile.H3Fallback == "h2" || s.H3Fallback == "h2"
-	if err := s.VetroffCongestion.validate(tcp, vetroffQUICTransport(profile.Transport), profile.Security == "reality"); err != nil {
+	if err := s.validate(tcp, vetroffQUICTransport(profile.Transport), profile.Security == "reality"); err != nil {
 		return err
 	}
 	if err := validateVetroffQUICOptions(s, profile.Transport, profile.TLSBackend); err != nil {

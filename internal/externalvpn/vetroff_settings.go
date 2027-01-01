@@ -214,7 +214,7 @@ func vetroffFirefoxName(name string) (string, error) {
 
 func validateVetroffOptions(inst Instance) error {
 	v := vetroffOptions(inst)
-	if err := v.VetroffCongestion.validate(true, v.HTTP3, v.Security == "reality"); err != nil {
+	if err := v.validate(true, v.HTTP3, v.Security == "reality"); err != nil {
 		return err
 	}
 	if v.ProtocolPolicy != "builtin" && v.ProtocolPolicy != "strict" {

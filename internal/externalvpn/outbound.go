@@ -585,7 +585,7 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 			cancel()
 			return fmt.Errorf("VetroffProxy outbound requires an installed VetroffProxy bundle: %w", err)
 		}
-		if err := s.VetroffCongestion.check(parent, command, profile.Security == "reality"); err != nil {
+		if err := s.check(parent, command, profile.Security == "reality"); err != nil {
 			cancel()
 			return err
 		}
@@ -629,7 +629,7 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 			args = append(args, "--bond-adaptive", "--bond-autotune", "--bond-traffic", "auto")
 		}
 		args = append(args, vetroffQUICOptions(s)...)
-		args = append(args, s.VetroffCongestion.clientArgs()...)
+		args = append(args, s.clientArgs()...)
 		proc.cmd = exec.CommandContext(ctx, command, args...)
 		proc.cmd.Dir = filepath.Dir(command)
 		// The core uses a local unauthenticated SOCKS bridge. Do not inherit
