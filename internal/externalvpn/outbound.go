@@ -28,6 +28,7 @@ import (
 )
 
 type OutboundSettings struct {
+	VetroffCongestion
 	CACert               string              `json:"caCert,omitempty"`
 	BrowserProfile       string              `json:"browserProfile,omitempty"`
 	H3Fallback           string              `json:"h3Fallback,omitempty"`
@@ -569,7 +570,8 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 		command := binary(model.VetroffProxy)
 		// Choose a runtime from the already validated client profile.
 		var profile struct {
-			Security string `json:"security"`
+			Transport string `json:"transport"`
+			Security  string `json:"security"`
 		}
 		raw, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimPrefix(s.Link, "vetroff://"))
 		if err != nil || json.Unmarshal(raw, &profile) != nil {
@@ -583,12 +585,28 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 			cancel()
 			return fmt.Errorf("VetroffProxy outbound requires an installed VetroffProxy bundle: %w", err)
 		}
+		if err := s.check(parent, command, profile.Security == "reality"); err != nil {
+			cancel()
+			return err
+		}
 		profileArgs := []string{"--link-file", connection}
 		if s.CACert != "" {
 			profileArgs = append(profileArgs, "--ca-cert", s.CACert)
 		}
+		// The bundled TLS client uses quic-go. Explicit sender profiles bypass
+		// the managed Necko transport, which owns its congestion controller.
+		if profile.Security != "reality" && strings.HasPrefix(profile.Transport, "h3-") &&
+			(manualVetroffCC(s.TCPCongestion) || manualVetroffCC(s.QUICCongestion)) {
+			profileArgs = append(profileArgs, "--engine", "builtin")
+		}
+		checkCC := s.VetroffCongestion
+		// check-config reads the link's fallback only. Local --h3-fallback
+		// takes effect at client start. The TCP option was probed above.
+		if s.H3Fallback == "h2" {
+			checkCC.TCPCongestion = ""
+		}
 		var runtimeProfile vetroffRuntimeProfile
-		if err := checkVetroffRuntime(parent, command, &runtimeProfile, profileArgs...); err != nil {
+		if err := checkVetroffRuntime(parent, command, &runtimeProfile, append(profileArgs, checkCC.clientArgs()...)...); err != nil {
 			cancel()
 			return err
 		}
@@ -611,6 +629,7 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 			args = append(args, "--bond-adaptive", "--bond-autotune", "--bond-traffic", "auto")
 		}
 		args = append(args, vetroffQUICOptions(s)...)
+		args = append(args, s.clientArgs()...)
 		proc.cmd = exec.CommandContext(ctx, command, args...)
 		proc.cmd.Dir = filepath.Dir(command)
 		// The core uses a local unauthenticated SOCKS bridge. Do not inherit

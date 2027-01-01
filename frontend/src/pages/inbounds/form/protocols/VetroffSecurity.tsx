@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Card, Flex, Radio, Tag, Typography, theme } from 'antd';
 import { KeyOutlined, LockOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { FormField } from '@/components/form/rhf';
-import type { VetroffOptions } from '@/schemas/protocols/inbound/vetroff';
+import { vetroffQUICSupported, type VetroffOptions } from '@/schemas/protocols/inbound/vetroff';
 import SniSearchInput from '../security/SniSearchInput';
 import VetroffTLS from './VetroffTLS';
 
@@ -39,6 +39,9 @@ export default function VetroffSecurity() {
       'settings.privateKey',
       'settings.vetroff.pin',
     ]);
+    if (!vetroffQUICSupported(current.quicCongestion || 'auto', next === 'reality')) {
+      set('vetroff.quicCongestion', 'auto');
+    }
     if (next === 'reality') {
       const { autoTLS, autoPin, pin, webRoot, transport, tlsBackend, bond, bondHub, discover } =
         current;

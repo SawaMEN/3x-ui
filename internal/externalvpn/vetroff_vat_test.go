@@ -132,12 +132,22 @@ func TestVetroffVATConfigAndLink(t *testing.T) {
 
 // Set VETROFF_VAT_BUNDLE to an absolute directory containing vetroff-necko/vetroff.
 func TestVetroffVATNative(t *testing.T) {
-	bundle := os.Getenv("VETROFF_VAT_BUNDLE")
+	testVetroffVAT(t, os.Getenv("VETROFF_VAT_BUNDLE"), false)
+}
+
+func TestVetroffCongestionVATNative(t *testing.T) {
+	testVetroffVAT(t, os.Getenv("VETROFF_CONGESTION_BUNDLE"), true)
+}
+
+func testVetroffVAT(t *testing.T, bundle string, congestion bool) {
 	if bundle == "" {
 		t.Skip("requires a VAT-enabled Vetroff binary")
 	}
 	dir := t.TempDir()
 	inst := vatInstance(t, dir)
+	if congestion {
+		inst.Settings.Vetroff.VetroffCongestion = VetroffCongestion{QUICCongestion: "brutal-fixed", BrutalMbps: 20, TCPCongestion: "reno"}
+	}
 	initVetroffTestDB(t)
 	inst = saveVetroffTestInbound(t, inst)
 	if err := os.Symlink(bundle, filepath.Join(dir, "vetroff-bundle")); err != nil {
@@ -168,6 +178,9 @@ func TestVetroffVATNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := map[string]any{"link": link, "caCert": inst.Settings.Certificate, "enableUDP": false}
+	if congestion {
+		settings["quicCongestion"], settings["tcpCongestion"] = "bbr-conservative", "reno"
+	}
 	raw := map[string]any{"tag": "vat-client", "protocol": "vetroff", "settings": settings}
 	finish, err := ApplyOutbounds([]map[string]any{raw})
 	if err != nil {
@@ -179,6 +192,9 @@ func TestVetroffVATNative(t *testing.T) {
 	proc := outboundProcesses["vat-client"]
 	if proc == nil {
 		t.Fatal("no VAT client process")
+	}
+	if congestion && !strings.Contains(strings.Join(proc.cmd.Args, " "), "--tcp-congestion reno --quic-congestion bbr-conservative") {
+		t.Fatal("local sender options missing on running VAT client")
 	}
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(proc.port))
 	dial, err := proxy.SOCKS5("tcp", addr, nil, &net.Dialer{Timeout: 5 * time.Second})

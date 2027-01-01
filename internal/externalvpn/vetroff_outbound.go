@@ -23,7 +23,10 @@ func vetroffQUICOptions(s OutboundSettings) []string {
 	case "none":
 		args = append(args, "--h3-fallback", "none")
 	case "h2":
-		args = append(args, "--engine", "builtin", "--quic-backend", "quic-go", "--h3-fallback", "h2")
+		if !manualVetroffCC(s.TCPCongestion) && !manualVetroffCC(s.QUICCongestion) {
+			args = append(args, "--engine", "builtin")
+		}
+		args = append(args, "--quic-backend", "quic-go", "--h3-fallback", "h2")
 	}
 	if s.QUICHandshakeTimeout != "" {
 		args = append(args, "--quic-handshake-timeout", s.QUICHandshakeTimeout)
@@ -242,6 +245,10 @@ func validateVetroffOutbound(s OutboundSettings) error {
 		(profile.Discover && (!profile.Bond || len(profile.Servers) != 1)) ||
 		(profile.Bond && (profile.Transport != "vat" && !profile.Discover && len(profile.Servers) < 2 || profile.Balance == "adaptive" || s.EnableUDP && !profile.BondUDP)) {
 		return fmt.Errorf("%s", bad)
+	}
+	tcp := !strings.HasPrefix(profile.Transport, "h3-") || profile.H3Fallback == "h2" || s.H3Fallback == "h2"
+	if err := s.validate(tcp, vetroffQUICTransport(profile.Transport), profile.Security == "reality"); err != nil {
+		return err
 	}
 	if err := validateVetroffQUICOptions(s, profile.Transport, profile.TLSBackend); err != nil {
 		return err

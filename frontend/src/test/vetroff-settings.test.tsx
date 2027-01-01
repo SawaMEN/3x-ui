@@ -48,6 +48,43 @@ function values() {
   return JSON.parse(screen.getByTestId('vetroff-settings').textContent || '{}');
 }
 describe('Vetroff automatic settings', () => {
+  it('validates sender rates, backend and transport before saving', () => {
+    const valid = (overrides: Record<string, unknown>) =>
+      VetroffOptionsSchema.safeParse({ http3: true, quicCongestion: 'brutal', ...overrides })
+        .success;
+    for (const brutalMbps of [0, -1, 10001, 1.2, '10', null])
+      expect(valid({ brutalMbps })).toBe(false);
+    for (const brutalMbps of [1, 20, 10000]) expect(valid({ brutalMbps })).toBe(true);
+    expect(valid({ quicCongestion: 'cubic-search' })).toBe(false);
+    expect(valid({ quicCongestion: 'cubic-search', security: 'reality' })).toBe(true);
+    expect(valid({ quicCongestion: 'prague', security: 'reality' })).toBe(false);
+    expect(valid({ quicCongestion: 'bbr', http3: false })).toBe(false);
+    expect(valid({ quicCongestion: 'brutal-fixed', brutalMbps: 20 })).toBe(true);
+    expect(valid({ quicCongestion: 'brutal:20' })).toBe(false);
+    expect(valid({ tcpCongestion: 'brutal', quicCongestion: 'auto' })).toBe(false);
+  });
+  it('keeps TCP independent of H3 and removes stale targets when HTTP/3 is disabled', () => {
+    renderWithProviders(<VetroffTestForm />);
+    const id = (name: string) => screen.getByRole('combobox', { name }).id;
+    chooseSelectOption(id('TCP profile'), 'Reno');
+    chooseSelectOption(id('Transport'), 'HTTP/3 CONNECT');
+    chooseSelectOption(id('QUIC profile'), 'Brutal');
+    expect(screen.getByText('Enter a whole number from 1 to 10,000 Mbps.')).toBeTruthy();
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Brutal target, Mbps' }), {
+      target: { value: '27' },
+    });
+    expect(values().vetroff).toMatchObject({
+      tcpCongestion: 'reno',
+      quicCongestion: 'brutal',
+      brutalMbps: 27,
+    });
+    chooseSelectOption(id('Transport'), 'WebSocket (TLS)');
+    expect(values().vetroff).toMatchObject({
+      tcpCongestion: 'reno',
+      quicCongestion: 'auto',
+      brutalMbps: 0,
+    });
+  });
   it('limits automatic domain selection to the current node and preserves typed names', () => {
     const queryClient = makeTestQueryClient();
     queryClient.setDefaultOptions({ queries: { staleTime: Infinity } });
@@ -483,6 +520,26 @@ describe('Vetroff outbound link settings', () => {
         .replace(/=+$/, '')
     );
   }
+  it('offers only applicable sender controls for outbound HTTP/3 and submits the target separately', () => {
+    const link = makeLink({ v: 1, transport: 'h3-post', tls: 'go', h3_fallback: 'none' });
+    const patches: Record<string, unknown>[] = [];
+    renderWithProviders(
+      <VetroffOutboundEditor
+        settings={{ link, quicCongestion: 'brutal-fixed', brutalMbps: 5 }}
+        update={(values) => patches.push(values)}
+      />,
+    );
+    expect(screen.queryByRole('combobox', { name: 'TCP profile' })).toBeNull();
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Brutal target, Mbps' }), {
+      target: { value: '12' },
+    });
+    expect(patches.at(-1)).toEqual({ brutalMbps: 12 });
+    chooseSelectOption(
+      screen.getByRole('combobox', { name: 'QUIC profile' }).id,
+      'BBR · Conservative',
+    );
+    expect(patches.at(-1)).toEqual({ quicCongestion: 'bbr-conservative', brutalMbps: 0 });
+  });
   it('shows a private outbound summary and flags incomplete or duplicate endpoints', () => {
     const link = makeLink({ v: 1, transport: 'vat', bond: true });
     const view = renderWithProviders(

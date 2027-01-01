@@ -616,6 +616,10 @@ func (m *Manager) prepareInboundCommand(inst Instance, metricsAddr string) (*exe
 		cmd.Env = vetroffEnvironment()
 		// Check the private server configuration before stopping the active listener.
 		v := vetroffOptions(inst)
+		if err := v.check(ctx, cmd.Path, v.Security == "reality"); err != nil {
+			cancel()
+			return nil, nil, err
+		}
 		var err error
 		if v.Security == "reality" {
 			err = checkVetroffReality(ctx, cmd.Path, v.HTTP3)
