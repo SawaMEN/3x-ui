@@ -181,23 +181,41 @@ func TestVetroffVATUDPOptIn(t *testing.T) {
 
 // Set VETROFF_VAT_BUNDLE to an absolute directory containing vetroff-necko/vetroff.
 func TestVetroffVATNative(t *testing.T) {
-	testVetroffVAT(t, os.Getenv("VETROFF_VAT_BUNDLE"), false, false)
+	testVetroffVAT(t, os.Getenv("VETROFF_VAT_BUNDLE"), vatTestOptions{})
 }
 
 func TestVetroffCongestionVATNative(t *testing.T) {
-	testVetroffVAT(t, os.Getenv("VETROFF_CONGESTION_BUNDLE"), true, false)
+	testVetroffVAT(t, os.Getenv("VETROFF_CONGESTION_BUNDLE"), vatTestOptions{congestion: true})
 }
 
 func TestVetroffVATUDPNative(t *testing.T) {
-	testVetroffVAT(t, os.Getenv("VETROFF_VAT_UDP_BUNDLE"), false, true)
+	testVetroffVAT(t, os.Getenv("VETROFF_VAT_UDP_BUNDLE"), vatTestOptions{udp: true})
 }
 
-func testVetroffVAT(t *testing.T, bundle string, congestion, udp bool) {
+func TestVetroffVATRealityNative(t *testing.T) {
+	testVetroffVAT(t, os.Getenv("XUI_TEST_VETROFF_VAT_REALITY"), vatTestOptions{udp: true, reality: true})
+}
+
+type vatTestOptions struct{ congestion, udp, reality bool }
+
+func testVetroffVAT(t *testing.T, bundle string, opts vatTestOptions) {
+	t.Helper()
+	congestion, udp := opts.congestion, opts.udp
 	if bundle == "" {
 		t.Skip("requires a VAT-enabled Vetroff binary")
 	}
 	dir := t.TempDir()
-	inst := vatInstance(t, dir)
+	var inst Instance
+	bundleName := "vetroff-bundle"
+	if opts.reality {
+		t.Setenv("XUI_BIN_FOLDER", dir)
+		inst = realityTestInstance(t)
+		v := inst.Settings.Vetroff
+		v.Transport, v.Bond, v.BondHub = "vat", true, true
+		bundleName = "vetroff-reality"
+	} else {
+		inst = vatInstance(t, dir)
+	}
 	if udp {
 		inst.Settings.Vetroff.EnableUDP = true
 		inst.Settings.Vetroff.UserPolicy.UDPPacketsPerSecond = 1000
@@ -207,7 +225,7 @@ func testVetroffVAT(t *testing.T, bundle string, congestion, udp bool) {
 	}
 	initVetroffTestDB(t)
 	inst = saveVetroffTestInbound(t, inst)
-	if err := os.Symlink(bundle, filepath.Join(dir, "vetroff-bundle")); err != nil {
+	if err := os.Symlink(bundle, filepath.Join(dir, bundleName)); err != nil {
 		t.Fatal(err)
 	}
 	manager := &Manager{procs: map[int]*running{}, lastErrors: map[int]string{}}

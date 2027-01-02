@@ -159,7 +159,7 @@ func binaryStatus(ctx context.Context, protocol model.Protocol, localOnly ...boo
 		if protocol == model.VetroffProxy && status.Installed {
 			// A local status request must not execute a binary or contact GitHub.
 			status.Version = vetroffBundleVersion(filepath.Dir(path))
-			status.UpdateAvailable = externalBaseVersionNewer(minVetroffVersion, status.Version)
+			status.UpdateAvailable = externalBaseVersionNewer(vetroffCongestionVersion, status.Version)
 		}
 		return status
 	}
@@ -182,7 +182,7 @@ func binaryStatus(ctx context.Context, protocol model.Protocol, localOnly ...boo
 		return status
 	}
 	status.LatestVersion = normalizeReleaseVersion(release.TagName)
-	if protocol == model.TrustTunnel && externalBaseVersionNewer(status.Version, status.LatestVersion) {
+	if (protocol == model.TrustTunnel || protocol == model.VetroffProxy) && externalBaseVersionNewer(status.Version, status.LatestVersion) {
 		status.LatestVersion = status.Version
 		return status
 	}

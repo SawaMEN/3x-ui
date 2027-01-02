@@ -123,6 +123,14 @@ func vetroffRealityArgs(folder, hostname string, v VetroffSettings, conf map[str
 }
 
 func checkVetroffFeatures(parent context.Context, binary string, v VetroffSettings) error {
+	features, err := readVetroffFeatures(parent, binary)
+	if err != nil {
+		return err
+	}
+	return requireVetroffFeatures(v, features)
+}
+
+func readVetroffFeatures(parent context.Context, binary string) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "version", "--json")
@@ -132,9 +140,9 @@ func checkVetroffFeatures(parent context.Context, binary string, v VetroffSettin
 		Features map[string]string `json:"feature_stability"`
 	}
 	if err != nil || json.Unmarshal(output, &version) != nil {
-		return fmt.Errorf("cannot read VetroffProxy capabilities")
+		return nil, fmt.Errorf("cannot read VetroffProxy capabilities")
 	}
-	return requireVetroffFeatures(v, version.Features)
+	return version.Features, nil
 }
 
 func (v VetroffSettings) hasUDPRateLimit() bool {
@@ -149,12 +157,19 @@ func (v VetroffSettings) hasUDPRateLimit() bool {
 	return false
 }
 
-func requireVetroffFeatures(v VetroffSettings, features map[string]string) error {
-	if v.hasUDPRateLimit() && features["udp-user-rate"] == "" {
+func requireVetroffUDPFeatures(vat, rate bool, features map[string]string) error {
+	if rate && features["udp-user-rate"] == "" {
 		return fmt.Errorf("update VetroffProxy on this node to enable per-user UDP rate limits")
 	}
-	if v.Transport == "vat" && v.EnableUDP && features["vat-udp"] == "" {
+	if vat && features["vat-udp"] == "" {
 		return fmt.Errorf("update VetroffProxy on this node to enable VAT UDP")
+	}
+	return nil
+}
+
+func requireVetroffFeatures(v VetroffSettings, features map[string]string) error {
+	if err := requireVetroffUDPFeatures(v.Transport == "vat" && v.EnableUDP, v.hasUDPRateLimit(), features); err != nil {
+		return err
 	}
 	if v.Security != "reality" {
 		return nil

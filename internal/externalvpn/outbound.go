@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/pbkdf2"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -569,14 +568,10 @@ func startOutboundContext(parent context.Context, tag string, proc *managedOutbo
 		}
 		command := binary(model.VetroffProxy)
 		// Choose a runtime from the already validated client profile.
-		var profile struct {
-			Transport string `json:"transport"`
-			Security  string `json:"security"`
-		}
-		raw, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimPrefix(s.Link, "vetroff://"))
-		if err != nil || json.Unmarshal(raw, &profile) != nil {
+		profile, err := vetroffLinkRuntime(s.Link)
+		if err != nil {
 			cancel()
-			return fmt.Errorf("invalid VetroffProxy connection profile")
+			return err
 		}
 		if profile.Security == "reality" {
 			command = vetroffRealityBinary()

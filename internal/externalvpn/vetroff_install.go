@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/SawaMEN/3x-ui/v3/internal/config"
 	"github.com/SawaMEN/3x-ui/v3/internal/database/model"
@@ -53,6 +54,17 @@ func installVetroff(ctx context.Context) error {
 	if !externalStableTag.MatchString(release.TagName) || externalBaseVersionNewer(minVetroffVersion, release.TagName) {
 		return fmt.Errorf("VetroffProxy requires version %s or newer", minVetroffVersion)
 	}
+	// A release can be withdrawn between the scheduler's check and install.
+	installed := binary(model.VetroffProxy)
+	current := vetroffBundleVersion(filepath.Dir(installed))
+	if current == "" {
+		if _, statErr := os.Stat(installed); statErr == nil {
+			current, _ = binaryVersion(ctx, installed, spec.versionArgs)
+		}
+	}
+	if externalBaseVersionNewer(current, release.TagName) {
+		return fmt.Errorf("refusing VetroffProxy downgrade from %s to %s", current, release.TagName)
+	}
 	asset, err := pickReleaseAsset(spec, release, runtime.GOARCH)
 	if err != nil {
 		return err
@@ -68,7 +80,12 @@ func installVetroff(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(stage)
+	keepPrevious := false
+	defer func() {
+		if !keepPrevious {
+			_ = os.RemoveAll(stage)
+		}
+	}()
 	archive := filepath.Join(stage, "release.tar.gz")
 	if err := downloadReleaseAsset(ctx, asset.URL, archive); err != nil {
 		return err
@@ -93,15 +110,28 @@ func installVetroff(ctx context.Context) error {
 	}
 	target := filepath.Join(dir, "vetroff-bundle")
 	previous := filepath.Join(stage, "previous")
-	// Stop clients before replacing the bundle to avoid executing unlinked files.
-	stopOutboundProtocol(model.VetroffProxy)
+	// Freeze both supervisors through validation and swap. A failed
+	// preflight must not stop even a single active client or listener.
+	if err := outboundMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer outboundMu.Unlock()
 	manager := GetManager()
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
-	for id, proc := range manager.procs {
-		if proc.protocol == model.VetroffProxy {
-			manager.removeLocked(id)
-		}
+	plan, err := planVetroffUpdate(ctx, executable, manager.procs, outboundProcesses)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, proc := range plan.clients {
+		stopOutbound(proc)
+		proc.nextRetry = time.Time{}
+	}
+	for _, id := range plan.servers {
+		manager.removeLocked(id)
 	}
 	if _, err := os.Lstat(target); err == nil {
 		if err := os.Rename(target, previous); err != nil {
@@ -112,6 +142,8 @@ func installVetroff(ctx context.Context) error {
 	}
 	if err := os.Rename(bundle, target); err != nil {
 		if restoreErr := os.Rename(previous, target); restoreErr != nil && !os.IsNotExist(restoreErr) {
+			// Leave the old bundle for cleanupVetroffStages to recover.
+			keepPrevious = true
 			return fmt.Errorf("install: %w; restore: %w", err, restoreErr)
 		}
 		return err
