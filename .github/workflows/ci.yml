@@ -697,6 +697,7 @@ jobs:
           tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$RUNNER_TEMP/vetroff-bundle"
           test -x "$RUNNER_TEMP/vetroff-bundle/vetroff-necko/vetroff"
           echo "VETROFF_VAT_BUNDLE=$RUNNER_TEMP/vetroff-bundle" >> "$GITHUB_ENV"
+          echo "VETROFF_CONGESTION_BUNDLE=$RUNNER_TEMP/vetroff-bundle" >> "$GITHUB_ENV"
           echo "STAGE8_VETROFF_BUNDLE=$RUNNER_TEMP/vetroff-bundle" >> "$GITHUB_ENV"
           echo "VETROFF_TEST_ARCHIVE=$archive" >> "$GITHUB_ENV"
           echo "VETROFF_TEST_BINARY=$RUNNER_TEMP/vetroff-bundle/vetroff-necko/vetroff" >> "$GITHUB_ENV"
@@ -704,7 +705,7 @@ jobs:
         run: |
           mkdir -p internal/web/dist
           touch internal/web/dist/.gitkeep
-          go test ./internal/externalvpn -run '^(TestOfficialVetroffBundle|TestVetroffConfigurationAndLink|TestVetroffAllTransportProfilesAndServerOptions|TestVetroffBondClusterGeneratedAndChecked|TestVetroffVATNative|TestVetroff017LinkModes|TestStage8VetroffNativePayload)$' -count=1 -timeout=5m -v
+          go test ./internal/externalvpn -run '^(TestOfficialVetroffBundle|TestVetroffConfigurationAndLink|TestVetroffAllTransportProfilesAndServerOptions|TestVetroffBondClusterGeneratedAndChecked|TestVetroffVATNative|TestVetroffCongestionVATNative|TestVetroff017LinkModes|TestStage8VetroffNativePayload)$' -count=1 -timeout=5m -v
           go test ./internal/sub -run '^TestVetroffHTTPSubscriptionAndNativeBinary$' -count=1 -timeout=5m -v
 
   telemt-web-frontends:

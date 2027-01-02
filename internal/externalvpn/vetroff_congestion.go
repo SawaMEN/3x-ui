@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+// This is an update hint for local status. Query the actual sender catalog
+// before startup, since custom builds and kernel support can differ.
+const vetroffCongestionVersion = "0.1.8"
+
 // VetroffCongestion belongs to a local sender. Never serialize it in a share link.
 type VetroffCongestion struct {
 	TCPCongestion  string `json:"tcpCongestion,omitempty"`
@@ -109,7 +113,7 @@ func (c VetroffCongestion) check(parent context.Context, binary string, neqo boo
 		Backends  []string `json:"backends"`
 	}
 	if err != nil || json.Unmarshal(data, &catalog) != nil || len(catalog) == 0 {
-		return fmt.Errorf("update VetroffProxy on the selected node to use congestion profiles or select Auto")
+		return fmt.Errorf("update VetroffProxy to %s or newer on the selected node to use congestion profiles or select Auto", vetroffCongestionVersion)
 	}
 	backend := "quic-go"
 	if neqo {
