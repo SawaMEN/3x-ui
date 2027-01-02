@@ -66,8 +66,8 @@ func validateVetroffReality(s Settings) error {
 	if v.AutoTLS || v.AutoPin || v.Pin != "" || s.Certificate != "" || s.PrivateKey != "" || v.WebRoot != "" {
 		return fmt.Errorf("VetroffProxy REALITY does not use a TLS certificate, pin or web root")
 	}
-	if v.Transport == "vat" || v.Transport == "wss" || v.TLSBackend == "go" || v.Discover {
-		return fmt.Errorf("VetroffProxy REALITY requires H2, H3 or XHTTP with Auto/NSS and no discovery")
+	if v.Transport == "wss" || v.TLSBackend == "go" || v.Discover {
+		return fmt.Errorf("VetroffProxy REALITY requires H2, H3, VAT or XHTTP with Auto/NSS and no discovery")
 	}
 	// The native REALITY server only accepts CLI flags. Never put SOCKS
 	// credentials on the process command line.
@@ -122,7 +122,7 @@ func vetroffRealityArgs(folder, hostname string, v VetroffSettings, conf map[str
 	return args, nil
 }
 
-func checkVetroffReality(parent context.Context, binary string, h3 bool) error {
+func checkVetroffFeatures(parent context.Context, binary string, v VetroffSettings) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "version", "--json")
@@ -131,10 +131,41 @@ func checkVetroffReality(parent context.Context, binary string, h3 bool) error {
 	var version struct {
 		Features map[string]string `json:"feature_stability"`
 	}
-	if err != nil || json.Unmarshal(output, &version) != nil || version.Features["nss-reality"] == "" {
+	if err != nil || json.Unmarshal(output, &version) != nil {
+		return fmt.Errorf("cannot read VetroffProxy capabilities")
+	}
+	return requireVetroffFeatures(v, version.Features)
+}
+
+func (v VetroffSettings) hasUDPRateLimit() bool {
+	if v.UserPolicy.UDPPacketsPerSecond > 0 {
+		return true
+	}
+	for _, p := range v.UserPolicies {
+		if p.UDPPacketsPerSecond > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func requireVetroffFeatures(v VetroffSettings, features map[string]string) error {
+	if v.hasUDPRateLimit() && features["udp-user-rate"] == "" {
+		return fmt.Errorf("update VetroffProxy on this node to enable per-user UDP rate limits")
+	}
+	if v.Transport == "vat" && v.EnableUDP && features["vat-udp"] == "" {
+		return fmt.Errorf("update VetroffProxy on this node to enable VAT UDP")
+	}
+	if v.Security != "reality" {
+		return nil
+	}
+	if v.Transport == "vat" && features["vat-reality"] == "" {
+		return fmt.Errorf("update VetroffProxy on this node to enable VAT REALITY")
+	}
+	if features["nss-reality"] == "" {
 		return fmt.Errorf("VetroffProxy REALITY requires the NSS REALITY bundle on the selected node (bin/vetroff-reality)")
 	}
-	if h3 && version.Features["neqo-reality-quic-v1"] == "" {
+	if v.HTTP3 && features["neqo-reality-quic-v1"] == "" {
 		return fmt.Errorf("VetroffProxy REALITY HTTP/3 requires Neqo REALITY QUIC v1 on the selected node")
 	}
 	return nil

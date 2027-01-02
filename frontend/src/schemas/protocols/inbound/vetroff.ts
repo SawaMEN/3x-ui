@@ -54,6 +54,7 @@ export const VetroffUserPolicySchema = z.object({
   maxTunnels: z.number().int().min(1).max(4096).default(32),
   requestsPerSecond: z.number().min(0.1).max(10000).default(100),
   burst: z.number().int().min(1).max(20000).default(200),
+  udpPacketsPerSecond: z.number().int().min(0).max(1000000).default(0),
   quotaBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
 });
 const message = (key: string) => 'pages.inbounds.form.vetroffOptions.' + key;
@@ -147,14 +148,13 @@ export const VetroffOptionsSchema = z
       issue(['quicCongestion'], 'congestion.unsupported');
     if (vetroffNeedsRate(v.quicCongestion) && !v.brutalMbps)
       issue(['brutalMbps'], 'congestion.invalidRate');
+    if (
+      v.transport === 'vat' &&
+      (!v.bond || !v.http3 || v.padding || v.adaptivePadding || v.protocolPolicy === 'strict')
+    )
+      issue(['transport'], 'vatConflict');
     if (v.security === 'reality') {
-      if (
-        v.transport === 'vat' ||
-        v.transport === 'wss' ||
-        v.tlsBackend === 'go' ||
-        v.discover ||
-        v.webRoot
-      )
+      if (v.transport === 'wss' || v.tlsBackend === 'go' || v.discover || v.webRoot)
         issue(['security'], 'realityCompatibility');
       if (v.egressProxy.includes('@')) issue(['egressProxy'], 'realityProxy');
     }

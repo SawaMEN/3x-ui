@@ -74,10 +74,10 @@ export function vetroffLinkInfo(link: string) {
     if (
       transport === 'vat' &&
       (data.bond !== true ||
-        bondUDP ||
         data.h3_fallback === 'none' ||
         (data.tls === 'nss' && !data.browser_profile) ||
-        data.security === 'reality' ||
+        (data.security === 'reality' &&
+          (!data.reality || data.discover || data.tls === 'go' || data.pin_sha256 || data.sni)) ||
         data.padding ||
         data.adaptive_padding)
     )

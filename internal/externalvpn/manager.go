@@ -621,8 +621,14 @@ func (m *Manager) prepareInboundCommand(inst Instance, metricsAddr string) (*exe
 			return nil, nil, err
 		}
 		var err error
+		if v.Security == "reality" || (v.Transport == "vat" && v.EnableUDP) || v.hasUDPRateLimit() {
+			err = checkVetroffFeatures(ctx, cmd.Path, v)
+			if err != nil {
+				cancel()
+				return nil, nil, err
+			}
+		}
 		if v.Security == "reality" {
-			err = checkVetroffReality(ctx, cmd.Path, v.HTTP3)
 			cmd.Env = append(cmd.Env, "VETROFF_PROBE_KEY="+v.ProbeKey)
 		} else {
 			err = checkVetroffConfig(ctx, cmd.Path, cmd.Args[2:]...)
