@@ -46,9 +46,9 @@ export default function VetroffSecurity() {
       const { autoTLS, autoPin, pin, webRoot, transport, tlsBackend, bond, bondHub, discover } =
         current;
       const incompatible: Partial<VetroffOptions> = {};
-      if (transport === 'wss' || transport === 'vat') incompatible.transport = transport;
+      if (transport === 'wss') incompatible.transport = transport;
       if (tlsBackend === 'go') incompatible.tlsBackend = tlsBackend;
-      if (transport === 'vat' || discover) Object.assign(incompatible, { bond, bondHub, discover });
+      if (discover) Object.assign(incompatible, { bond, bondHub, discover });
       tlsDraft.current = {
         node,
         hostname,
@@ -56,8 +56,7 @@ export default function VetroffSecurity() {
         privateKey: getValues('settings.privateKey') || '',
         options: { autoTLS, autoPin, pin, webRoot },
         incompatible,
-        expectedTransport:
-          transport === 'vat' ? 'h3-connect' : transport === 'wss' ? 'h2-connect' : transport,
+        expectedTransport: transport === 'wss' ? 'h2-connect' : transport,
       };
       set('hostname', realityName.current ?? hostname);
       set('certificate', '');
@@ -68,10 +67,12 @@ export default function VetroffSecurity() {
       set('vetroff.webRoot', '');
       if (incompatible.transport) set('vetroff.transport', tlsDraft.current.expectedTransport);
       if (incompatible.tlsBackend) set('vetroff.tlsBackend', 'auto');
-      if (transport === 'vat' || discover) {
+      if (discover) {
         set('vetroff.discover', false);
-        set('vetroff.bond', false);
-        if (!current.nodes?.length) set('vetroff.bondHub', false);
+        if (transport !== 'vat') {
+          set('vetroff.bond', false);
+          if (!current.nodes?.length) set('vetroff.bondHub', false);
+        }
       }
     } else {
       realityName.current = hostname;
@@ -88,20 +89,11 @@ export default function VetroffSecurity() {
         saved &&
         current.transport === draft?.expectedTransport &&
         !(
-          saved.transport === 'vat' &&
-          (current.enableUDP ||
-            current.h3Listen ||
-            current.padding ||
-            current.adaptivePadding ||
-            current.protocolPolicy === 'strict')
-        ) &&
-        !(
           saved.discover &&
           (current.fallbackServers?.length || current.protocolPolicy === 'strict')
         )
       ) {
         for (const [key, value] of Object.entries(saved)) set('vetroff.' + key, value);
-        if (saved.transport === 'vat') set('vetroff.h3Fallback', '');
         if (saved.transport === 'wss' || saved.tlsBackend === 'go')
           set('vetroff.browserProfile', 'auto');
       }

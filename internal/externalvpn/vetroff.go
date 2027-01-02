@@ -70,7 +70,11 @@ func vetroffFiles(inst Instance) ([]string, error) {
 				break
 			}
 		}
-		users = append(users, map[string]any{"id": FPTNUsername(c.Email), "username": FPTNUsername(c.Email), "password": c.Password, "disabled": !c.Enable || c.ExpiryTime > 0 && c.ExpiryTime <= time.Now().UnixMilli(), "max_requests": policy.MaxRequests, "max_tunnels": policy.MaxTunnels, "requests_per_second": policy.RequestsPerSecond, "burst": policy.Burst, "quota_bytes": policy.QuotaBytes})
+		user := map[string]any{"id": FPTNUsername(c.Email), "username": FPTNUsername(c.Email), "password": c.Password, "disabled": !c.Enable || c.ExpiryTime > 0 && c.ExpiryTime <= time.Now().UnixMilli(), "max_requests": policy.MaxRequests, "max_tunnels": policy.MaxTunnels, "requests_per_second": policy.RequestsPerSecond, "burst": policy.Burst, "quota_bytes": policy.QuotaBytes}
+		if policy.UDPPacketsPerSecond > 0 {
+			user["udp_packets_per_second"] = policy.UDPPacketsPerSecond
+		}
+		users = append(users, user)
 	}
 	usersPath := filepath.Join(folder, "vetroff-users.json")
 	raw, err := json.Marshal(map[string]any{"v": 1, "users": users, "attempts_per_second": v.AttemptsPerSecond, "attempt_burst": v.AttemptBurst, "max_requests": v.AccessMaxRequests})

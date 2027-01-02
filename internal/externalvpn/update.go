@@ -182,7 +182,7 @@ func binaryStatus(ctx context.Context, protocol model.Protocol, localOnly ...boo
 		return status
 	}
 	status.LatestVersion = normalizeReleaseVersion(release.TagName)
-	if protocol == model.TrustTunnel && externalBaseVersionNewer(status.Version, status.LatestVersion) {
+	if (protocol == model.TrustTunnel || protocol == model.VetroffProxy) && externalBaseVersionNewer(status.Version, status.LatestVersion) {
 		status.LatestVersion = status.Version
 		return status
 	}

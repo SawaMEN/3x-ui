@@ -117,7 +117,7 @@ func TestVetroffVATConfigAndLink(t *testing.T) {
 	for _, modify := range []func(*VetroffSettings){
 		func(v *VetroffSettings) { v.HTTP3 = false }, func(v *VetroffSettings) { v.H3Listen = "127.0.0.1:1" },
 		func(v *VetroffSettings) { v.BondHub = false }, func(v *VetroffSettings) { v.Bond = false },
-		func(v *VetroffSettings) { v.EnableUDP = true }, func(v *VetroffSettings) { v.Transport = "h2-connect" },
+		func(v *VetroffSettings) { v.AdaptivePadding = true }, func(v *VetroffSettings) { v.Transport = "h2-connect" },
 		func(v *VetroffSettings) { v.ProtocolPolicy = "strict" }, func(v *VetroffSettings) { v.Padding = true },
 	} {
 		bad := inst
@@ -130,27 +130,102 @@ func TestVetroffVATConfigAndLink(t *testing.T) {
 	}
 }
 
+func TestVetroffVATUDPOptIn(t *testing.T) {
+	inst := vatInstance(t, t.TempDir())
+	inst.Settings.Vetroff.EnableUDP = true
+	inst.Settings.Vetroff.UserPolicy.UDPPacketsPerSecond = 1000001
+	if validateVetroffOptions(inst) == nil {
+		t.Fatal("oversized limit accepted")
+	}
+	inst.Settings.Vetroff.UserPolicy.UDPPacketsPerSecond = 2500
+	if requireVetroffFeatures(*inst.Settings.Vetroff, map[string]string{"vat-udp": "experimental"}) == nil {
+		t.Fatal("missing limit capability")
+	}
+	if err := requireVetroffFeatures(*inst.Settings.Vetroff, map[string]string{"vat-udp": "experimental", "udp-user-rate": "experimental"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateVetroffOptions(inst); err != nil {
+		t.Fatal(err)
+	}
+	args, err := vetroffFiles(inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(args[2])
+	var conf map[string]any
+	if err != nil || json.Unmarshal(raw, &conf) != nil || conf["enable_udp"] != true || conf["bond_hub"] != true {
+		t.Fatal("VAT hub lost UDP permission", err)
+	}
+	users, err := os.ReadFile(conf["users_file"].(string))
+	var limits struct {
+		Users []struct {
+			Rate int `json:"udp_packets_per_second"`
+		} `json:"users"`
+	}
+	if err != nil || json.Unmarshal(users, &limits) != nil || len(limits.Users) == 0 || limits.Users[0].Rate != 2500 {
+		t.Fatal("lost UDP rate policy", err)
+	}
+	link, err := exportVetroffLink(inst, "alice", "127.0.0.1", inst.Port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateVetroffOutbound(OutboundSettings{Link: link, EnableUDP: true, UDPStream: true}); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, "vetroff://"))
+	var fields map[string]any
+	if err != nil || json.Unmarshal(wire, &fields) != nil || fields["bond_udp"] != true || fields["transport"] != "vat" || fields["h3_fallback"] != nil {
+		t.Fatal("incorrect VAT UDP profile")
+	}
+}
+
 // Set VETROFF_VAT_BUNDLE to an absolute directory containing vetroff-necko/vetroff.
 func TestVetroffVATNative(t *testing.T) {
-	testVetroffVAT(t, os.Getenv("VETROFF_VAT_BUNDLE"), false)
+	testVetroffVAT(t, os.Getenv("VETROFF_VAT_BUNDLE"), vatTestOptions{})
 }
 
 func TestVetroffCongestionVATNative(t *testing.T) {
-	testVetroffVAT(t, os.Getenv("VETROFF_CONGESTION_BUNDLE"), true)
+	testVetroffVAT(t, os.Getenv("VETROFF_CONGESTION_BUNDLE"), vatTestOptions{congestion: true})
 }
 
-func testVetroffVAT(t *testing.T, bundle string, congestion bool) {
+func TestVetroffVATUDPNative(t *testing.T) {
+	testVetroffVAT(t, os.Getenv("VETROFF_VAT_UDP_BUNDLE"), vatTestOptions{udp: true})
+}
+
+func TestVetroffVATRealityNative(t *testing.T) {
+	testVetroffVAT(t, os.Getenv("XUI_TEST_VETROFF_VAT_REALITY"), vatTestOptions{udp: true, reality: true})
+}
+
+type vatTestOptions struct{ congestion, udp, reality bool }
+
+func testVetroffVAT(t *testing.T, bundle string, opts vatTestOptions) {
+	t.Helper()
+	congestion, udp := opts.congestion, opts.udp
 	if bundle == "" {
 		t.Skip("requires a VAT-enabled Vetroff binary")
 	}
 	dir := t.TempDir()
-	inst := vatInstance(t, dir)
+	var inst Instance
+	bundleName := "vetroff-bundle"
+	if opts.reality {
+		t.Setenv("XUI_BIN_FOLDER", dir)
+		inst = realityTestInstance(t)
+		v := inst.Settings.Vetroff
+		v.Transport, v.Bond, v.BondHub = "vat", true, true
+		bundleName = "vetroff-reality"
+	} else {
+		inst = vatInstance(t, dir)
+	}
+	if udp {
+		inst.Settings.Vetroff.EnableUDP = true
+		inst.Settings.Vetroff.UserPolicy.UDPPacketsPerSecond = 1000
+	}
 	if congestion {
 		inst.Settings.Vetroff.VetroffCongestion = VetroffCongestion{QUICCongestion: "brutal-fixed", BrutalMbps: 20, TCPCongestion: "reno"}
 	}
 	initVetroffTestDB(t)
 	inst = saveVetroffTestInbound(t, inst)
-	if err := os.Symlink(bundle, filepath.Join(dir, "vetroff-bundle")); err != nil {
+	if err := os.Symlink(bundle, filepath.Join(dir, bundleName)); err != nil {
 		t.Fatal(err)
 	}
 	manager := &Manager{procs: map[int]*running{}, lastErrors: map[int]string{}}
@@ -177,7 +252,7 @@ func testVetroffVAT(t *testing.T, bundle string, congestion bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := map[string]any{"link": link, "caCert": inst.Settings.Certificate, "enableUDP": false}
+	settings := map[string]any{"link": link, "caCert": inst.Settings.Certificate, "enableUDP": udp, "udpStream": udp}
 	if congestion {
 		settings["quicCongestion"], settings["tcpCongestion"] = "bbr-conservative", "reno"
 	}
@@ -197,6 +272,21 @@ func testVetroffVAT(t *testing.T, bundle string, congestion bool) {
 		t.Fatal("local sender options missing on running VAT client")
 	}
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(proc.port))
+	if udp {
+		target, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer target.Close()
+		go func() {
+			var buf [2048]byte
+			n, from, err := target.ReadFrom(buf[:])
+			if err == nil {
+				_, _ = target.WriteTo(buf[:n], from)
+			}
+		}()
+		stage8SocksUDP(t, addr, target.LocalAddr().(*net.UDPAddr).Port)
+	}
 	dial, err := proxy.SOCKS5("tcp", addr, nil, &net.Dialer{Timeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
@@ -322,7 +412,7 @@ func TestVetroff017IncompatibleLinks(t *testing.T) {
 	const prefix = `{"v":1,"servers":["https://vpn.test"],"username":"alice","password":"private-test-only",`
 	for _, fields := range []string{
 		`"bond_udp":true`, `"bond_udp":null`, `"h3_fallback":null`,
-		`"transport":"vat","bond":true,"bond_udp":true`,
+		`"transport":"vat","bond_udp":true`,
 		`"transport":"vat","bond":true,"padding":true`,
 		`"transport":"vat","bond":true,"tls":"nss"`,
 		`"transport":"vat","bond":true,"h3_fallback":"none"`,

@@ -207,14 +207,14 @@ describe('Vetroff automatic settings', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'REALITY' }));
     expect(values().hostname).toBe('separate.test');
   });
-  it('uses H3 for REALITY from VAT and never downgrades a profile without Firefox to v1', () => {
+  it('keeps VAT for REALITY and never downgrades a profile without Firefox to v1', () => {
     renderWithProviders(<VetroffTestForm savedVAT />);
     fireEvent.click(screen.getByRole('radio', { name: 'REALITY' }));
     expect(values().vetroff).toMatchObject({
-      transport: 'h3-connect',
+      transport: 'vat',
       http3: true,
-      bond: false,
-      bondHub: false,
+      bond: true,
+      bondHub: true,
     });
     const id = screen.getByRole('combobox', { name: 'Browser profile' }).id;
     chooseSelectOption(id, 'No browser profile');
@@ -560,7 +560,7 @@ describe('Vetroff outbound link settings', () => {
     ])
       expect(vetroffLinkInfo(makeLink({ v: 1, ...bad }))).toBeNull();
   });
-  it('keeps VAT transport selection automatic and disables UDP relay', () => {
+  it('requires explicit Bond UDP permission for VAT', () => {
     const link = makeLink({ v: 1, transport: 'vat', bond: true });
     expect(vetroffLinkInfo(link)).toMatchObject({
       transport: 'vat',
@@ -571,6 +571,13 @@ describe('Vetroff outbound link settings', () => {
     expect(vetroffLinkChange(link)).toMatchObject({
       enableUDP: false,
       udpStream: false,
+      h3Fallback: '',
+      quicHandshakeTimeout: '',
+    });
+    const udp = makeLink({ v: 1, transport: 'vat', bond: true, bond_udp: true });
+    expect(vetroffLinkChange(udp)).toMatchObject({
+      enableUDP: true,
+      udpStream: true,
       h3Fallback: '',
       quicHandshakeTimeout: '',
     });
@@ -639,7 +646,7 @@ describe('Vetroff outbound link settings', () => {
     });
     for (const fields of [
       { bond_udp: true },
-      { transport: 'vat', bond: true, bond_udp: true },
+      { transport: 'vat', bond: true, bond_udp: 'true' },
       { transport: 'vat', bond: true, h3_fallback: 'none' },
       { transport: 'h2-connect', h3_fallback: 'h2' },
     ]) {

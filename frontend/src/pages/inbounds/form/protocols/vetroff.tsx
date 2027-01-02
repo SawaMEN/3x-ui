@@ -117,20 +117,35 @@ export function VetroffFields({ status }: { status?: VetroffStatus }) {
         columnGap: 12,
       }}
     >
-      {['maxRequests', 'maxTunnels', 'requestsPerSecond', 'burst', 'quotaBytes'].map((key) => (
+      {[
+        'maxRequests',
+        'maxTunnels',
+        'requestsPerSecond',
+        'burst',
+        'udpPacketsPerSecond',
+        'quotaBytes',
+      ].map((key) => (
         <FormField key={key} name={`${path}.${key}`} label={label(key)}>
           <InputNumber
             style={{ width: '100%' }}
-            min={key === 'quotaBytes' ? 0 : key === 'requestsPerSecond' ? 0.1 : 1}
+            min={
+              key === 'quotaBytes' || key === 'udpPacketsPerSecond'
+                ? 0
+                : key === 'requestsPerSecond'
+                  ? 0.1
+                  : 1
+            }
             step={key === 'requestsPerSecond' ? 0.1 : 1}
             max={
-              key === 'quotaBytes'
-                ? Number.MAX_SAFE_INTEGER
-                : key === 'maxRequests' || key === 'maxTunnels'
-                  ? 4096
-                  : key === 'burst'
-                    ? 20000
-                    : 10000
+              key === 'udpPacketsPerSecond'
+                ? 1000000
+                : key === 'quotaBytes'
+                  ? Number.MAX_SAFE_INTEGER
+                  : key === 'maxRequests' || key === 'maxTunnels'
+                    ? 4096
+                    : key === 'burst'
+                      ? 20000
+                      : 10000
             }
           />
         </FormField>
@@ -260,13 +275,13 @@ export function VetroffFields({ status }: { status?: VetroffStatus }) {
           <Select
             aria-label={label('transport')}
             virtual={false}
-            options={VETROFF_TRANSPORTS.filter(
-              (value) => !reality || (value !== 'wss' && value !== 'vat'),
-            ).map((value) => ({
-              value,
-              disabled: value === 'vat' && !!vatConflict,
-              label: t(`pages.inbounds.form.vetroffOptions.transportNames.${value}`),
-            }))}
+            options={VETROFF_TRANSPORTS.filter((value) => !reality || value !== 'wss').map(
+              (value) => ({
+                value,
+                disabled: value === 'vat' && !!vatConflict,
+                label: t(`pages.inbounds.form.vetroffOptions.transportNames.${value}`),
+              }),
+            )}
           />
         </FormField>
 
@@ -321,17 +336,15 @@ export function VetroffFields({ status }: { status?: VetroffStatus }) {
               />
             </FormField>
           )}
-          {!isVAT && (
-            <FormField
-              name={`${prefix}.enableUDP`}
-              label={label('enableUDP')}
-              valueProp="checked"
-              style={{ marginBottom: 12 }}
-              tooltip={options?.bond ? label('bondUDP') : label('udpHint')}
-            >
-              <Switch aria-label={label('enableUDP')} />
-            </FormField>
-          )}
+          <FormField
+            name={`${prefix}.enableUDP`}
+            label={label('enableUDP')}
+            valueProp="checked"
+            style={{ marginBottom: 12 }}
+            tooltip={options?.bond ? label('bondUDP') : label('udpHint')}
+          >
+            <Switch aria-label={label('enableUDP')} />
+          </FormField>
         </div>
         <Flex gap={8} wrap align="center">
           <Tag color={reality || (browser && supportsBrowser) ? 'green' : 'default'}>

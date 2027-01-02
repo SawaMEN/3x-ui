@@ -22,12 +22,13 @@ type VetroffNode struct {
 }
 
 type VetroffUserPolicy struct {
-	Email             string  `json:"email"`
-	MaxRequests       int     `json:"maxRequests"`
-	MaxTunnels        int     `json:"maxTunnels"`
-	RequestsPerSecond float64 `json:"requestsPerSecond"`
-	Burst             int     `json:"burst"`
-	QuotaBytes        int64   `json:"quotaBytes"`
+	UDPPacketsPerSecond int     `json:"udpPacketsPerSecond,omitempty"`
+	Email               string  `json:"email"`
+	MaxRequests         int     `json:"maxRequests"`
+	MaxTunnels          int     `json:"maxTunnels"`
+	RequestsPerSecond   float64 `json:"requestsPerSecond"`
+	Burst               int     `json:"burst"`
+	QuotaBytes          int64   `json:"quotaBytes"`
 }
 
 type VetroffSettings struct {
@@ -225,8 +226,8 @@ func validateVetroffOptions(inst Instance) error {
 	}
 	switch v.Transport {
 	case "vat":
-		if !v.HTTP3 || !v.Bond || v.EnableUDP || v.Padding || v.AdaptivePadding || (!v.BondHub && v.BondUpstream == "") || (v.H3Listen != "" && v.H3Listen != inst.Bind()) {
-			return fmt.Errorf("VAT requires a Bond hub or relay, TCP-only payloads and HTTP/3 on the TCP listener address and port")
+		if !v.HTTP3 || !v.Bond || v.Padding || v.AdaptivePadding || (!v.BondHub && v.BondUpstream == "") || (v.H3Listen != "" && v.H3Listen != inst.Bind()) {
+			return fmt.Errorf("VAT requires a Bond hub or relay and HTTP/3 on the TCP listener address and port")
 		}
 	case "h2-connect", "h2-post", "wss", "h3-post", "h3-connect", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up":
 	default:
@@ -367,7 +368,7 @@ func validateVetroffOptions(inst Instance) error {
 	}
 	overrides := map[string]bool{}
 	for i, p := range append([]VetroffUserPolicy{v.UserPolicy}, v.UserPolicies...) {
-		if p.MaxRequests < 1 || p.MaxRequests > 4096 || p.MaxTunnels < 1 || p.MaxTunnels > 4096 || p.RequestsPerSecond < 0.1 || p.RequestsPerSecond > 10000 || p.Burst < 1 || p.Burst > 20000 || p.QuotaBytes < 0 || p.QuotaBytes > 1<<60 || v.BondUpstream != "" && p.QuotaBytes > 0 {
+		if p.UDPPacketsPerSecond < 0 || p.UDPPacketsPerSecond > 1000000 || p.MaxRequests < 1 || p.MaxRequests > 4096 || p.MaxTunnels < 1 || p.MaxTunnels > 4096 || p.RequestsPerSecond < 0.1 || p.RequestsPerSecond > 10000 || p.Burst < 1 || p.Burst > 20000 || p.QuotaBytes < 0 || p.QuotaBytes > 1<<60 || v.BondUpstream != "" && p.QuotaBytes > 0 {
 			return fmt.Errorf("invalid VetroffProxy user access policy")
 		}
 		if i > 0 {

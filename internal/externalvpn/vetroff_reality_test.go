@@ -84,6 +84,46 @@ func TestVetroffRealityIsolation(t *testing.T) {
 	}
 }
 
+func TestVetroffVATRequiresMatchingRuntime(t *testing.T) {
+	t.Setenv("XUI_BIN_FOLDER", t.TempDir())
+	inst := realityTestInstance(t)
+	v := inst.Settings.Vetroff
+	v.Transport, v.Bond, v.BondHub, v.EnableUDP = "vat", true, true, true
+	args, err := vetroffFiles(inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--enable-udp", "--bond-hub", "--h3-listen", "--reality-config"} {
+		if !strings.Contains(strings.Join(args, " "), flag) {
+			t.Fatal("missing", flag)
+		}
+	}
+	link, err := exportVetroffLink(inst, "alice", "127.0.0.1", inst.Port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateVetroffOutbound(OutboundSettings{Link: link, EnableUDP: true, UDPStream: true}); err != nil {
+		t.Fatal(err)
+	}
+	features := map[string]string{}
+	for _, feature := range []string{"nss-reality", "neqo-reality-quic-v1", "vat-reality", "vat-udp"} {
+		if requireVetroffFeatures(*v, features) == nil {
+			t.Fatal("accepted incomplete build")
+		}
+		features[feature] = "experimental"
+	}
+	if err := requireVetroffFeatures(*v, features); err != nil {
+		t.Fatal(err)
+	}
+	for f := range features {
+		delete(features, f)
+		if requireVetroffFeatures(*v, features) == nil {
+			t.Fatalf("missing %s", f)
+		}
+		features[f] = "experimental"
+	}
+}
+
 // Use the panel's actual process manager, exported links and outbound bridge.
 // No DNS lookup, external target, certificate or pre-existing credential.
 func TestVetroffRealityNative(t *testing.T) {

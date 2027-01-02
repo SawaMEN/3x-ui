@@ -137,3 +137,44 @@ func TestComponentJobReportsProgressAndRejectsConcurrentOperations(t *testing.T)
 		t.Fatalf("completed job not exposed: %+v, %v", snapshot, err)
 	}
 }
+
+func TestVetroffScheduledUpdateRespectsOptIn(t *testing.T) {
+	t.Setenv("XUI_DB_FOLDER", t.TempDir())
+	m := newComponentUpdateManager()
+	m.ctx = t.Context()
+	installed, available := true, true
+	m.inspect = func(_ context.Context, key string, _ bool) (componentInspection, error) {
+		return componentInspection{installed: installed, eligible: key == "vetroff", update: available}, nil
+	}
+	runs := 0
+	m.apply = func(_ context.Context, key, op string) error {
+		if key != "vetroff" || op != "update" {
+			t.Errorf("unexpected operation %q on %q", op, key)
+		}
+		runs++
+		return nil
+	}
+	tick := func() {
+		m.next["vetroff"] = time.Time{}
+		m.scheduleDue()
+		m.wg.Wait()
+	}
+	tick()
+	if runs != 0 {
+		t.Fatal("auto-update enabled without user choice")
+	}
+	if err := m.setAuto(m.ctx, "vetroff", true); err != nil {
+		t.Fatal(err)
+	}
+	tick()
+	if runs != 1 {
+		t.Fatal("scheduled update did not run")
+	}
+	available = false
+	tick()
+	installed, available = false, true
+	tick()
+	if runs != 1 || m.enabled["vetroff"] {
+		t.Fatal("current or removed core was installed again")
+	}
+}

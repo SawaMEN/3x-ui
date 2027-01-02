@@ -442,6 +442,21 @@ func TestVetroffBinaryInstallUpdateAndDigestFailure(t *testing.T) {
 	if status.Version != version || status.UpdateAvailable {
 		t.Fatalf("update failed: %+v", status)
 	}
+	// The latest release may be withdrawn after the scheduler selected it.
+	installedVersion := version
+	version = pinnedVetroffRelease(t).Version
+	makeArchive()
+	if status := binaryStatus(t.Context(), model.VetroffProxy); status.UpdateAvailable || status.Version != installedVersion {
+		t.Fatalf("older release offered as an update: %+v", status)
+	}
+	if err := Update(t.Context(), model.VetroffProxy); err == nil || !strings.Contains(err.Error(), "downgrade") {
+		t.Fatalf("installed a withdrawn version: %v", err)
+	}
+	if status := binaryStatus(t.Context(), model.VetroffProxy); status.Version != installedVersion {
+		t.Fatal("newer installation lost")
+	}
+	version = installedVersion
+	makeArchive()
 	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
 		t.Fatalf("legacy compact runtime retained after update: %v", err)
 	}
